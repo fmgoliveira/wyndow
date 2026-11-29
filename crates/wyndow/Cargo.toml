@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Trace spans for `wyndow-bench`; not in release builds by default.
+bench = []
+
 [dependencies]
 crossbeam-channel = "0.5"
 log = { version = "0.4", features = ["std"] }

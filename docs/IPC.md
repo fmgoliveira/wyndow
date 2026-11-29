@@ -1,0 +1,116 @@
+# IPC
+
+Wyndow serves a named pipe, `\\.\pipe\wyndow`, to the current user on this PC only. `ipc.pipe: false` turns it off. The GlazeWM-compatible WebSocket for Nutch is separate (T22).
+
+Each message is one line of UTF-8 JSON ending in `\n`. A client may send any number of requests on one connection. Up to 16 clients can be connected at once. A client that stops reading is disconnected once 1 MB is queued for it.
+
+## CLI
+
+```
+wyndow command <command...>      # e.g. wyndow command focus --direction left
+wyndow query <what>
+wyndow subscribe <event...>      # prints one line per event until interrupted
+```
+
+Each prints the reply line, and exits with code 1 on an error or when Wyndow is not running. `wyndow.exe` has no console window of its own, so PowerShell does not wait for it unless its output is used: pipe it (`wyndow query windows | ConvertFrom-Json`) or end it with `| Out-String` when the exit code matters.
+
+## Requests
+
+A request has exactly one of `command`, `query` or `subscribe`.
+
+### `command`
+
+Any command of `docs/CONFIG.md#commands`, acting on the focused window. The reply is sent after the screen is updated.
+
+```json
+{"command": "focus --direction left"}
+{"ok": true}
+
+{"command": "frobnicate"}
+{"ok": false, "error": "unknown command `frobnicate`"}
+```
+
+### `query`
+
+```json
+{"query": "monitors"}
+{"ok": true, "data": {"monitors": [Monitor]}}
+
+{"query": "workspaces"}
+{"ok": true, "data": {"workspaces": [Workspace]}}
+
+{"query": "windows"}
+{"ok": true, "data": {"windows": [Window]}}
+
+{"query": "focused"}
+{"ok": true, "data": {"focused": Window | Workspace}}
+
+{"query": "binding_modes"}
+{"ok": true, "data": {"bindingModes": [{"name": "resize", "displayName": null}]}}
+
+{"query": "config_path"}
+{"ok": true, "data": {"configPath": "C:\\Users\\me\\.config\\wyndow\\config.yaml"}}
+```
+
+### `subscribe`
+
+After the reply, the connection receives one line per matching event. Sending `subscribe` again adds events.
+
+```json
+{"subscribe": ["focus_changed", "workspace_activated"]}
+{"ok": true}
+{"event": "focus_changed", "data": {"focusedContainer": Window}}
+```
+
+## Containers
+
+Field names follow GlazeWM's. Rects are physical pixels.
+
+```json
+Window = {
+  "type": "window", "handle": 197204, "title": "…", "className": "…",
+  "processName": "zen", "workspace": "1",
+  "state": {"type": "tiling"},
+  "displayState": "shown", "hasFocus": true,
+  "x": 0, "y": 0, "width": 960, "height": 1040
+}
+```
+
+`state` is `{"type": "tiling"}`, `{"type": "floating", "centered": true, "shownOnTop": false}`, `{"type": "fullscreen", "maximized": true, "shownOnTop": false}` or `{"type": "minimized"}`. `displayState` is `shown`, `hidden` (on a workspace that is not displayed) or `minimized`.
+
+```json
+Workspace = {
+  "type": "workspace", "name": "1", "displayName": null,
+  "monitor": "\\\\.\\DISPLAY1", "isDisplayed": true, "hasFocus": true,
+  "children": [Window], "x": 0, "y": 0, "width": 1920, "height": 1040
+}
+
+Monitor = {
+  "type": "monitor", "deviceName": "\\\\.\\DISPLAY1", "dpi": 96,
+  "primary": true, "hasFocus": true, "children": [Workspace],
+  "x": 0, "y": 0, "width": 1920, "height": 1080
+}
+```
+
+`children` of a workspace is in focus order, most recently focused first.
+
+## Events
+
+| Event | `data` |
+|---|---|
+| `focus_changed` | `{"focusedContainer": Window \| Workspace}` |
+| `workspace_activated` | `{"activatedWorkspace": Workspace}` |
+| `workspace_deactivated` | `{"deactivatedName": "3"}` |
+| `workspace_updated` | `{"updatedWorkspace": Workspace}` |
+| `window_managed` | `{"managedWindow": Window}` |
+| `window_unmanaged` | `{"unmanagedHandle": 197204}` |
+| `layout_changed` | `{"workspace": Workspace}` |
+| `binding_mode_changed` | `{"newBindingModes": [{"name": "resize", "displayName": null}]}` |
+| `config_reloaded` | `{"warnings": ["…"]}` |
+| `paused_changed` | `{"isPaused": true}` |
+
+`scratchpad_toggled` comes with T33.
+
+## Debug builds
+
+A debug build also accepts the commands `debug-panic` (panics, to test the restore) and `debug-unhook` (removes the keyboard hook, to test the watchdog).

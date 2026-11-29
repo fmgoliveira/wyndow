@@ -21,6 +21,8 @@ use wyndow_platform::place::Batch;
 use wyndow_platform::restore::Guard;
 use wyndow_platform::{cursor, monitor, shell, window};
 
+use crate::trace;
+
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
 /// <https://github.com/glzr-io/glazewm/blob/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src/events/handle_window_focused.rs>
@@ -615,6 +617,7 @@ impl Core {
             match effect {
                 Effect::Place(hwnd, Placement::Rect(rect)) => {
                     if let Some(queued) = self.batch.push(hwnd, rect) {
+                        trace::record(trace::Kind::Place, hwnd.0 as u64);
                         self.filter.expect(hwnd, queued.outer);
                         self.placed_at.insert(hwnd, Instant::now());
                     }

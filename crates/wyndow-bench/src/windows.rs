@@ -1,0 +1,178 @@
+//! The harness's own test windows, on their own thread so they keep answering
+//! while the harness waits.
+
+#![allow(unsafe_code)]
+
+use std::cell::RefCell;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SW_SHOWNORMAL, SWP_NOMOVE,
+    SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
+    WM_QUIT, WM_USER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+};
+use windows::core::w;
+use wyndow_platform::window::Hwnd;
+
+const OPEN: u32 = WM_APP;
+const CLOSE_ALL: u32 = WM_APP + 1;
+
+thread_local! {
+    static MOVED: RefCell<Option<Sender<Hwnd>>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn procedure(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_WINDOWPOSCHANGED => MOVED.with_borrow(|moved| {
+            if let Some(moved) = moved {
+                let _ = moved.send(Hwnd(hwnd.0 as isize));
+            }
+        }),
+        // SAFETY: our own window.
+        WM_CLOSE => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    // SAFETY: forwarding the arguments we were given.
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+fn create(index: usize, resize_after_show: bool) -> Option<HWND> {
+    let title: Vec<u16> = format!("wyndow-bench {index}\0").encode_utf16().collect();
+    // SAFETY: the class is registered below and the title outlives the call.
+    unsafe {
+        let instance = GetModuleHandleW(None).ok()?;
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("wyndow-bench"),
+            windows::core::PCWSTR(title.as_ptr()),
+            WS_OVERLAPPEDWINDOW,
+            100,
+            100,
+            640,
+            480,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        if resize_after_show {
+            // As Firefox does: a second size once it is already visible.
+            let _ = SetWindowPos(hwnd, None, 0, 0, 900, 700, SWP_NOMOVE | SWP_NOZORDER);
+        }
+        Some(hwnd)
+    }
+}
+
+fn run(ready: Sender<u32>, opened: Sender<Hwnd>, moved: Sender<Hwnd>) {
+    let mut message = MSG::default();
+    // SAFETY: creates the message queue; registers a class with a static proc.
+    unsafe {
+        let _ = PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE);
+        if let Ok(instance) = GetModuleHandleW(None) {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: instance.into(),
+                lpszClassName: w!("wyndow-bench"),
+                ..Default::default()
+            });
+        }
+    }
+    MOVED.set(Some(moved));
+    // SAFETY: no arguments.
+    let _ = ready.send(unsafe { GetCurrentThreadId() });
+    let mut windows: Vec<HWND> = Vec::new();
+    let mut created = 0;
+    // SAFETY: standard message loop.
+    unsafe {
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            match message.message {
+                OPEN if message.hwnd.0.is_null() => {
+                    created += 1;
+                    if let Some(hwnd) = create(created, message.wParam.0 != 0) {
+                        windows.push(hwnd);
+                        let _ = opened.send(Hwnd(hwnd.0 as isize));
+                    }
+                }
+                CLOSE_ALL if message.hwnd.0.is_null() => {
+                    for hwnd in windows.drain(..) {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                }
+                _ => {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+        for hwnd in windows {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
+pub struct TestWindows {
+    thread: u32,
+    opened: Receiver<Hwnd>,
+    /// Every `WM_WINDOWPOSCHANGED` of a test window.
+    pub moved: Receiver<Hwnd>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl TestWindows {
+    pub fn new() -> Result<TestWindows, String> {
+        let (ready, started) = channel();
+        let (opened_sender, opened) = channel();
+        let (moved_sender, moved) = channel();
+        let join = std::thread::spawn(move || run(ready, opened_sender, moved_sender));
+        let thread = started.recv().map_err(|error| error.to_string())?;
+        Ok(TestWindows {
+            thread,
+            opened,
+            moved,
+            join: Some(join),
+        })
+    }
+
+    fn post(&self, message: u32, argument: usize) -> Result<(), String> {
+        // SAFETY: a thread message with no pointers.
+        unsafe { PostThreadMessageW(self.thread, message, WPARAM(argument), LPARAM(0)) }
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn open(&self, resize_after_show: bool) -> Result<Hwnd, String> {
+        self.post(OPEN, usize::from(resize_after_show))?;
+        self.opened
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|error| format!("no test window: {error}"))
+    }
+
+    pub fn close_all(&self) -> Result<(), String> {
+        self.post(CLOSE_ALL, 0)
+    }
+}
+
+impl Drop for TestWindows {
+    fn drop(&mut self) {
+        if self.post(WM_QUIT, 0).is_ok()
+            && let Some(join) = self.join.take()
+        {
+            let _ = join.join();
+        }
+    }
+}

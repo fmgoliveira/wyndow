@@ -7,6 +7,7 @@ mod cli;
 mod commands;
 mod core;
 mod logger;
+mod trace;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -155,6 +156,10 @@ impl Events {
                         {
                             log::error!("restore at logoff: {error}");
                         }
+                        if let Event::Shown(hwnd) = event {
+                            trace::record(trace::Kind::Shown, hwnd.0 as u64);
+                        }
+                        trace::record(trace::Kind::Event, 0);
                         let _ = sender.send(Message::Event(event));
                     }),
                     window::enum_top_level(),
@@ -209,6 +214,7 @@ fn run(options: Options) -> ExitCode {
     let Some(_instance) = process::single_instance() else {
         return fail("wyndow is already running");
     };
+    trace::record(trace::Kind::Main, 0);
     logger::init(options.verbose);
     monitor::set_dpi_aware();
     log::info!("wyndow {} starting", env!("CARGO_PKG_VERSION"));
@@ -260,6 +266,7 @@ fn run(options: Options) -> ExitCode {
     let input = Input::spawn(
         active_table(&config, &[], false),
         Box::new(move |commands| {
+            trace::record(trace::Kind::Hotkey, 0);
             // The hook must not block: a full queue drops the key press.
             let _ = bound.try_send(Message::Bound(commands.clone()));
         }),
@@ -269,6 +276,7 @@ fn run(options: Options) -> ExitCode {
         Err(error) => return fail(&format!("cannot install the keyboard hook: {error}")),
     }
     core.adopt_existing();
+    trace::record(trace::Kind::LaidOut, 0);
     core.run(&receiver);
     drop(events);
     ExitCode::SUCCESS
