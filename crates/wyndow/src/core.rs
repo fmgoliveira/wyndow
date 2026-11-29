@@ -1,0 +1,660 @@
+//! The Core thread: owns the model and turns events and commands into effects.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::Receiver;
+use wyndow_core::bindings::active_table;
+use wyndow_core::command::Command;
+use wyndow_core::config::{self, Commands, Config};
+use wyndow_core::event::Event;
+use wyndow_core::layout::WindowId;
+use wyndow_core::model::{Effect, Hwnd, Model, Neighbourhood, NewWindow, Placement, WindowState};
+use wyndow_core::rules::manageable::{Verdict, manageable};
+use wyndow_core::rules::{WindowFacts, matching_commands};
+use wyndow_platform::hooks::Filter;
+use wyndow_platform::input::Input;
+use wyndow_platform::pipe::{ClientId, Incoming, Outbox};
+use wyndow_platform::place::Batch;
+use wyndow_platform::restore::Guard;
+use wyndow_platform::{cursor, monitor, shell, window};
+
+use crate::trace;
+
+/// Focus the system moves right after a window goes is its own idea, not the
+/// user's. GlazeWM uses the same 100 ms:
+/// <https://github.com/glzr-io/glazewm/blob/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src/events/handle_window_focused.rs>
+const FOCUS_OVERRIDE: Duration = Duration::from_millis(100);
+
+/// Reports of a maximized state this soon after we placed a window are the
+/// state it is still leaving.
+const SETTLING: Duration = Duration::from_millis(500);
+
+pub enum Message {
+    Event(Event),
+    /// A binding was pressed.
+    Bound(Commands),
+    Pipe(Incoming),
+}
+
+#[derive(Default)]
+struct Client {
+    subscriptions: u32,
+}
+
+pub struct Core {
+    model: Model,
+    config_path: PathBuf,
+    guard: Guard,
+    batch: Batch,
+    filter: Filter,
+    input: Option<Input>,
+    outbox: Option<Outbox>,
+    clients: HashMap<ClientId, Client>,
+    binding_modes: Vec<String>,
+    process_names: HashMap<u32, Arc<str>>,
+    elevated_logged: HashSet<u32>,
+    placed_at: HashMap<Hwnd, Instant>,
+    removed_at: Option<Instant>,
+    /// The window being moved or resized with the mouse.
+    dragging: Option<Hwnd>,
+    exit: bool,
+}
+
+impl Core {
+    pub fn new(
+        config: Arc<Config>,
+        config_path: PathBuf,
+        guard: Guard,
+        filter: Filter,
+        outbox: Option<Outbox>,
+    ) -> Core {
+        filter.set_follow_cursor(config.general.focus_follows_cursor);
+        let model = Model::new(config, monitor::monitors());
+        Core {
+            model,
+            config_path,
+            guard,
+            batch: Batch::new(),
+            filter,
+            input: None,
+            outbox,
+            clients: HashMap::new(),
+            binding_modes: Vec::new(),
+            process_names: HashMap::new(),
+            elevated_logged: HashSet::new(),
+            placed_at: HashMap::new(),
+            removed_at: None,
+            dragging: None,
+            exit: false,
+        }
+    }
+
+    pub fn attach_input(&mut self, input: Input) {
+        self.input = Some(input);
+    }
+
+    /// Manages every window already open, bottom of the z-order first, and lays
+    /// out once.
+    pub fn adopt_existing(&mut self) {
+        let foreground = window::foreground();
+        self.read_cursor();
+        for hwnd in window::enum_top_level().into_iter().rev() {
+            self.try_manage(hwnd, Neighbourhood::Startup);
+        }
+        if let Some(id) = self.model.window_by_hwnd(foreground) {
+            self.model.focused(id);
+        }
+        self.apply();
+        log::info!("managing {} window(s)", self.model.windows.len());
+    }
+
+    pub fn run(mut self, messages: &Receiver<Message>) {
+        let startup = self.model.config().general.startup_commands.clone();
+        self.run_commands(&startup, None);
+        self.apply();
+        while !self.exit {
+            let Ok(message) = messages.recv() else { break };
+            match message {
+                Message::Event(Event::EndSession) => break,
+                Message::Event(event) => self.event(event),
+                Message::Bound(commands) => {
+                    self.read_cursor();
+                    self.run_commands(&commands, None);
+                }
+                Message::Pipe(incoming) => self.pipe(incoming),
+            }
+            self.apply();
+        }
+        self.shut_down();
+    }
+
+    fn shut_down(&mut self) {
+        let commands = self.model.config().general.shutdown_commands.clone();
+        for command in commands.iter() {
+            if let Command::ShellExec(line) = command {
+                shell_exec(line);
+            }
+        }
+        // Show everything again. Windows stay where they are.
+        let hidden: Vec<Hwnd> = self.model.cloaked_windows().collect();
+        for hwnd in hidden {
+            self.guard.uncloak(hwnd);
+        }
+        let all: Vec<Hwnd> = self.model.windows.values().map(|w| w.hwnd).collect();
+        for hwnd in all {
+            self.guard.unmanage(hwnd);
+        }
+        self.input = None;
+        log::info!("exiting");
+    }
+
+    fn read_cursor(&mut self) {
+        if let Some(point) = cursor::position() {
+            self.model.cursor = point;
+        }
+    }
+
+    fn process_name(&mut self, pid: u32) -> Arc<str> {
+        if let Some(name) = self.process_names.get(&pid) {
+            return name.clone();
+        }
+        let name: Arc<str> = window::process_name(pid).unwrap_or_default().into();
+        // Process ids are reused; do not let the cache grow without end.
+        if self.process_names.len() >= 256 {
+            self.process_names.clear();
+        }
+        self.process_names.insert(pid, name.clone());
+        name
+    }
+
+    fn try_manage(&mut self, hwnd: Hwnd, at: Neighbourhood) {
+        if self.model.paused || self.model.window_by_hwnd(hwnd).is_some() {
+            return;
+        }
+        let pid = window::process_id(hwnd);
+        if pid == std::process::id() {
+            return;
+        }
+        match manageable(window::facts(hwnd)) {
+            Verdict::Leave => return,
+            Verdict::Elevated => {
+                if self.elevated_logged.insert(pid) {
+                    log::info!(
+                        "leaving an elevated window of `{}` alone",
+                        self.process_name(pid)
+                    );
+                }
+                return;
+            }
+            Verdict::Manage => {}
+        }
+        let Some(frame) = window::frame_bounds(hwnd) else {
+            return;
+        };
+        let styles = window::styles(hwnd);
+        let new = NewWindow {
+            hwnd,
+            process: self.process_name(pid).to_string(),
+            class: window::class_name(hwnd),
+            title: window::title(hwnd),
+            rect: frame.visual,
+            resizable: styles.resizable(),
+            maximizable: styles.maximize_box(),
+            minimized: window::is_minimized(hwnd),
+            maximized: window::is_maximized(hwnd),
+        };
+        let config = self.model.config().clone();
+        let facts = WindowFacts {
+            process: &new.process,
+            class: &new.class,
+            title: &new.title,
+        };
+        let rules = matching_commands(&config.window_rules, facts);
+        // Watched either way, so its end is reported.
+        self.filter.watch(hwnd);
+        if rules.first().is_some_and(|(_, c)| **c == Command::Ignore) {
+            log::debug!("ignoring {:#x} ({})", hwnd.0, new.process);
+            self.model.manage_ignored(new);
+            return;
+        }
+        self.read_cursor();
+        log::debug!(
+            "managing {:#x} process={} class={} title={}",
+            hwnd.0,
+            new.process,
+            new.class,
+            new.title
+        );
+        let rect = frame.window;
+        let Some(id) = self.model.manage(new, at) else {
+            return;
+        };
+        if !self.guard.manage(hwnd, rect) {
+            log::warn!("the restore record is full");
+        }
+        for (rule, command) in rules {
+            self.run_rule(id, rule, command);
+        }
+    }
+
+    fn run_rule(&mut self, window: WindowId, rule: usize, command: &Command) {
+        if !self.model.windows.contains_key(window) {
+            return;
+        }
+        let rule = rule as u16;
+        if !self.model.windows[window].done_rules.contains(&rule) {
+            self.model.windows[window].done_rules.push(rule);
+        }
+        if *command == Command::Ignore {
+            let hwnd = self.model.windows[window].hwnd;
+            self.guard.unmanage(hwnd);
+            self.model.ignore(window);
+            return;
+        }
+        self.run_command(command, Some(window));
+    }
+
+    /// GlazeWM runs each rule once per window, on managing it and when its title
+    /// changes.
+    fn title_changed(&mut self, id: WindowId) {
+        let hwnd = self.model.windows[id].hwnd;
+        let title = window::title(hwnd);
+        if *self.model.windows[id].title == *title {
+            return;
+        }
+        self.model.title_changed(id, title);
+        if self.model.windows[id].state == WindowState::Ignored {
+            return;
+        }
+        let config = self.model.config().clone();
+        let entry = &self.model.windows[id];
+        let facts = WindowFacts {
+            process: &entry.process,
+            class: &entry.class,
+            title: &entry.title,
+        };
+        let done = entry.done_rules.clone();
+        for (rule, command) in matching_commands(&config.window_rules, facts) {
+            if !done.contains(&(rule as u16)) {
+                self.run_rule(id, rule, command);
+            }
+        }
+    }
+
+    fn remove(&mut self, id: WindowId) {
+        let hwnd = self.model.windows[id].hwnd;
+        // Show it before forgetting it, should it still exist.
+        self.guard.unmanage(hwnd);
+        self.filter.unwatch(hwnd);
+        self.placed_at.remove(&hwnd);
+        self.model.unmanage(id);
+        self.removed_at = Some(Instant::now());
+        if self.dragging == Some(hwnd) {
+            self.dragging = None;
+        }
+    }
+
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Destroyed(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd) {
+                    self.remove(id);
+                }
+            }
+            Event::DisplayChanged | Event::SettingChanged => {
+                if !self.model.update_monitors(&monitor::monitors()) {
+                    log::warn!("the set of monitors changed; restart to pick it up (T18)");
+                }
+            }
+            // Handled by the caller, or nothing to do until T18.
+            Event::EndSession
+            | Event::Suspended
+            | Event::Resumed
+            | Event::SessionLocked
+            | Event::SessionUnlocked => {}
+            _ if self.model.paused => {}
+            Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
+                self.try_manage(hwnd, Neighbourhood::Cursor);
+            }
+            Event::Foreground(hwnd) => self.foreground(hwnd),
+            Event::Hidden(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd)
+                    && !self.model.is_cloaked(id)
+                    && !window::is_visible(hwnd)
+                {
+                    self.remove(id);
+                }
+            }
+            // Cloaked by someone else: another virtual desktop, or the app.
+            Event::Cloaked(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd)
+                    && !self.model.is_cloaked(id)
+                    && window::is_cloaked(hwnd)
+                {
+                    self.remove(id);
+                }
+            }
+            Event::MinimizeStart(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd)
+                    && window::is_minimized(hwnd)
+                {
+                    self.model.minimized(id);
+                    self.removed_at = Some(Instant::now());
+                }
+            }
+            Event::MinimizeEnd(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd)
+                    && !window::is_minimized(hwnd)
+                {
+                    self.read_cursor();
+                    self.model.unminimized(id);
+                }
+            }
+            Event::MoveSizeStart(hwnd) => self.dragging = Some(hwnd),
+            Event::MoveSizeEnd(hwnd) => {
+                self.dragging = None;
+                if let Some(id) = self.model.window_by_hwnd(hwnd)
+                    && let Some(frame) = window::frame_bounds(hwnd)
+                    && !window::is_maximized(hwnd)
+                {
+                    self.model.moved_by_user(id, frame.visual);
+                }
+            }
+            Event::LocationChanged(hwnd) => self.location_changed(hwnd),
+            Event::TitleChanged(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd) {
+                    self.title_changed(id);
+                }
+            }
+            Event::CursorEntered(hwnd) => {
+                if self.model.config().general.focus_follows_cursor
+                    && let Some(id) = self.model.window_by_hwnd(hwnd)
+                    && self.model.windows[id].state != WindowState::Ignored
+                    && self.model.focused_window() != Some(id)
+                {
+                    self.model.focus_window(id);
+                    // The cursor is already there.
+                    self.model.cancel_cursor_jump();
+                }
+            }
+        }
+    }
+
+    fn foreground(&mut self, hwnd: Hwnd) {
+        // An event for focus that has since moved on is stale.
+        if window::foreground() != hwnd {
+            return;
+        }
+        let known = self.model.window_by_hwnd(hwnd);
+        if self
+            .removed_at
+            .is_some_and(|at| at.elapsed() < FOCUS_OVERRIDE)
+            && known != self.model.focused_window()
+        {
+            self.model.request_focus();
+            return;
+        }
+        match known {
+            Some(id) => self.model.focused(id),
+            None => self.try_manage(hwnd, Neighbourhood::Cursor),
+        }
+    }
+
+    fn location_changed(&mut self, hwnd: Hwnd) {
+        if self.dragging == Some(hwnd) || window::is_minimized(hwnd) {
+            return;
+        }
+        let Some(id) = self.model.window_by_hwnd(hwnd) else {
+            return;
+        };
+        if self
+            .placed_at
+            .get(&hwnd)
+            .is_some_and(|at| at.elapsed() < SETTLING)
+        {
+            return;
+        }
+        self.model.maximized_changed(id, window::is_maximized(hwnd));
+    }
+
+    fn run_commands(&mut self, commands: &Commands, subject: Option<WindowId>) {
+        for command in commands.iter() {
+            if !self.run_command(command, subject) {
+                break;
+            }
+        }
+    }
+
+    /// False if the command failed, which ends its list.
+    fn run_command(&mut self, command: &Command, subject: Option<WindowId>) -> bool {
+        match crate::commands::run(self, command, subject) {
+            Ok(()) => true,
+            Err(message) => {
+                log::warn!("{command:?}: {message}");
+                false
+            }
+        }
+    }
+
+    pub fn model_mut(&mut self) -> &mut Model {
+        &mut self.model
+    }
+
+    pub fn request_exit(&mut self) {
+        self.exit = true;
+    }
+
+    pub fn enable_binding_mode(&mut self, name: &str) -> Result<(), String> {
+        if !self
+            .model
+            .config()
+            .binding_modes
+            .iter()
+            .any(|mode| mode.name == name)
+        {
+            return Err(format!("there is no binding mode `{name}`"));
+        }
+        self.binding_modes.retain(|mode| mode != name);
+        self.binding_modes.push(name.to_owned());
+        self.bindings_changed();
+        Ok(())
+    }
+
+    pub fn disable_binding_mode(&mut self, name: &str) {
+        let before = self.binding_modes.len();
+        self.binding_modes.retain(|mode| mode != name);
+        if self.binding_modes.len() != before {
+            self.bindings_changed();
+        }
+    }
+
+    /// Sends the Input thread the table now in force.
+    pub fn refresh_bindings(&mut self) {
+        let table = active_table(self.model.config(), &self.binding_modes, self.model.paused);
+        if let Some(input) = &self.input {
+            input.set_table(table);
+        }
+    }
+
+    fn bindings_changed(&mut self) {
+        self.refresh_bindings();
+        self.publish(
+            wyndow_core::ipc::proto::EventName::BindingModeChanged,
+            serde_json::json!({ "newBindingModes": self.binding_mode_list() }),
+        );
+    }
+
+    fn binding_mode_list(&self) -> serde_json::Value {
+        let config = self.model.config();
+        self.binding_modes
+            .iter()
+            .filter_map(|name| config.binding_modes.iter().find(|m| m.name == *name))
+            .map(|mode| serde_json::json!({ "name": mode.name, "displayName": mode.display_name }))
+            .collect()
+    }
+
+    /// Parses and validates the whole file before swapping it in.
+    pub fn reload_config(&mut self) -> Result<(), String> {
+        let loaded = std::fs::read_to_string(&self.config_path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| config::load(&text).map_err(|error| error.to_string()))
+            .map_err(|error| format!("the config was not reloaded: {error}"))?;
+        for warning in &loaded.warnings {
+            log::warn!("config: {warning}");
+        }
+        let config = Arc::new(loaded.config);
+        self.filter
+            .set_follow_cursor(config.general.focus_follows_cursor);
+        self.model.set_config(config.clone());
+        self.binding_modes
+            .retain(|name| config.binding_modes.iter().any(|m| m.name == *name));
+        self.refresh_bindings();
+        self.publish(
+            wyndow_core::ipc::proto::EventName::ConfigReloaded,
+            serde_json::json!({ "warnings": loaded.warnings }),
+        );
+        log::info!("config reloaded");
+        self.run_commands(&config.general.config_reload_commands, None);
+        Ok(())
+    }
+
+    fn publish(&mut self, name: wyndow_core::ipc::proto::EventName, data: serde_json::Value) {
+        let Some(outbox) = &self.outbox else { return };
+        let mut line = None;
+        for (id, client) in &self.clients {
+            if client.subscriptions & name.bit() != 0 {
+                let line =
+                    line.get_or_insert_with(|| wyndow_core::ipc::proto::event(name, data.clone()));
+                outbox.send(*id, line.clone());
+            }
+        }
+    }
+
+    fn pipe(&mut self, incoming: Incoming) {
+        let (client, line) = match incoming {
+            Incoming::Line(client, line) => (client, line),
+            Incoming::Closed(client) => {
+                self.clients.remove(&client);
+                return;
+            }
+        };
+        let reply = self.request(client, &line);
+        if let Some(outbox) = &self.outbox {
+            outbox.send(client, reply);
+        }
+    }
+
+    fn request(&mut self, client: ClientId, line: &str) -> Vec<u8> {
+        use wyndow_core::ipc::proto::{self, Query, Request};
+        let request = match proto::parse_request(line) {
+            Ok(request) => request,
+            Err(message) => return proto::error(&message),
+        };
+        match request {
+            Request::Command(text) => {
+                #[cfg(debug_assertions)]
+                if let Some(reply) = self.debug_command(&text) {
+                    return reply;
+                }
+                let command: Command = match text.parse() {
+                    Ok(command) => command,
+                    Err(error) => return proto::error(&error.to_string()),
+                };
+                self.read_cursor();
+                let result = crate::commands::run(self, &command, None);
+                // The screen is up to date by the time the reply is read.
+                self.apply();
+                match result {
+                    Ok(()) => proto::ok(),
+                    Err(message) => proto::error(&message),
+                }
+            }
+            Request::Query(query) => proto::data(match query {
+                Query::Monitors => proto::monitors(&self.model),
+                Query::Workspaces => proto::workspaces(&self.model),
+                Query::Windows => proto::windows(&self.model),
+                Query::Focused => proto::focused(&self.model),
+                Query::BindingModes => {
+                    serde_json::json!({ "bindingModes": self.binding_mode_list() })
+                }
+                Query::ConfigPath => {
+                    serde_json::json!({ "configPath": self.config_path.display().to_string() })
+                }
+            }),
+            Request::Subscribe(events) => {
+                let entry = self.clients.entry(client).or_default();
+                entry.subscriptions |= events.iter().fold(0, |all, e| all | e.bit());
+                proto::ok()
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn debug_command(&mut self, text: &str) -> Option<Vec<u8>> {
+        match text {
+            "debug-panic" => panic!("panic requested over IPC"),
+            "debug-unhook" => {
+                if let Some(input) = &self.input {
+                    input.remove_hook_for_testing();
+                }
+                Some(wyndow_core::ipc::proto::ok())
+            }
+            _ => None,
+        }
+    }
+
+    /// Puts the model's changes on screen and tells subscribers.
+    pub fn apply(&mut self) {
+        let effects = self.model.commit();
+        let mut changes = Vec::new();
+        for effect in effects {
+            if !matches!(effect, Effect::Place(..)) {
+                self.batch.apply();
+            }
+            match effect {
+                Effect::Place(hwnd, Placement::Rect(rect)) => {
+                    if let Some(queued) = self.batch.push(hwnd, rect) {
+                        trace::record(trace::Kind::Place, hwnd.0 as u64);
+                        self.filter.expect(hwnd, queued.outer);
+                        self.placed_at.insert(hwnd, Instant::now());
+                    }
+                }
+                Effect::Place(hwnd, Placement::Maximized) => window::maximize(hwnd),
+                Effect::Place(hwnd, Placement::Minimized) => window::minimize(hwnd),
+                Effect::Uncloak(hwnd) => self.guard.uncloak(hwnd),
+                Effect::Cloak(hwnd) => self.guard.cloak(hwnd),
+                Effect::SetOnTop(hwnd, on_top) => self.guard.set_topmost(hwnd, on_top),
+                Effect::Focus(target) => shell::focus(target.unwrap_or_else(window::desktop)),
+                Effect::CursorTo(point) => cursor::set_position(point),
+                Effect::Event(change) => changes.push(change),
+            }
+        }
+        self.batch.apply();
+        if self.clients.is_empty() {
+            return;
+        }
+        for change in changes {
+            if let Some((name, data)) = wyndow_core::ipc::proto::model_event(&self.model, &change) {
+                self.publish(name, data);
+            }
+        }
+    }
+}
+
+pub fn shell_exec(line: &str) {
+    let line = shell::expand_environment(line);
+    let Some((program, arguments)) =
+        wyndow_core::command::split_program(&line, |path| std::path::Path::new(path).is_file())
+    else {
+        log::warn!("shell-exec: cannot find the program in `{line}`");
+        return;
+    };
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let directory = home.unwrap_or_else(|| PathBuf::from("."));
+    if let Err(error) = shell::execute(&program, &arguments, &directory) {
+        log::warn!("shell-exec `{program}`: {error}");
+    }
+}

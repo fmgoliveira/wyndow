@@ -45,7 +45,7 @@ impl Batch {
         // A maximized or minimized window ignores its rect until restored.
         let restoring = window::is_maximized(hwnd) || window::is_minimized(hwnd);
         if restoring {
-            window::restore_down(hwnd);
+            window::restore_down_now(hwnd);
         }
         let frame = window::frame_bounds(hwnd)?;
         if !restoring && frame.visual == target {

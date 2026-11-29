@@ -1,16 +1,49 @@
 //! `wyndow.exe`: the window manager and its CLI client.
 
-// No console flashes on start. The CLI path (T13) attaches to the parent console.
+// No console flashes on start. The CLI path attaches to the parent console.
 #![windows_subsystem = "windows"]
 
+mod cli;
+mod commands;
+mod core;
+mod logger;
+mod trace;
+
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
+
+use crossbeam_channel::{Receiver, Sender};
+use wyndow_core::bindings::active_table;
+use wyndow_core::config::{self, Config};
+use wyndow_core::event::Event;
+use wyndow_platform::hooks::{Filter, Hooks};
+use wyndow_platform::input::Input;
+use wyndow_platform::{monitor, pipe, process, restore, wait, window};
+
+use crate::core::{Core, Message};
+
+const USAGE: &str = "usage: wyndow [--config <path>] [--verbose]
+       wyndow command <command...>
+       wyndow query <monitors|workspaces|windows|focused|binding_modes|config_path>
+       wyndow subscribe <event...>
+       wyndow recover
+       wyndow schema";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    process::attach_parent_console();
     match arguments.first().map(String::as_str) {
-        Some("schema") => print(&wyndow_core::config::schema::json()),
-        _ => ExitCode::FAILURE,
+        Some("command") => cli::command(&arguments[1..]),
+        Some("query") => cli::query(&arguments[1..]),
+        Some("subscribe") => cli::subscribe(&arguments[1..]),
+        Some("schema") => print(&config::schema::json()),
+        Some("recover") => recover(),
+        _ => match Options::parse(&arguments) {
+            Some(options) => run(options),
+            None => fail(USAGE),
+        },
     }
 }
 
@@ -19,4 +52,232 @@ fn print(text: &str) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }
+}
+
+fn fail(message: &str) -> ExitCode {
+    log::error!("{message}");
+    let _ = writeln!(std::io::stderr(), "{message}");
+    ExitCode::FAILURE
+}
+
+#[derive(Default)]
+struct Options {
+    config: Option<PathBuf>,
+    verbose: bool,
+}
+
+impl Options {
+    fn parse(arguments: &[String]) -> Option<Options> {
+        let mut options = Options::default();
+        let mut rest = arguments.iter();
+        while let Some(argument) = rest.next() {
+            match argument.as_str() {
+                "--verbose" => options.verbose = true,
+                "--config" => options.config = Some(rest.next()?.into()),
+                _ => return None,
+            }
+        }
+        Some(options)
+    }
+}
+
+/// Shows the windows a killed instance left hidden, without starting.
+fn recover() -> ExitCode {
+    let Some(_instance) = process::single_instance() else {
+        return fail("wyndow is running; use `wyndow command wm-exit` instead");
+    };
+    let Some(path) = restore::default_path() else {
+        return fail("LOCALAPPDATA is not set");
+    };
+    match restore::restore_all(&path) {
+        Ok(count) => print(&format!("restored {count} window(s)\n")),
+        Err(error) => fail(&format!("{}: {error}", path.display())),
+    }
+}
+
+fn load_config(argument: Option<PathBuf>) -> Result<(Arc<Config>, PathBuf), String> {
+    let home = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .ok_or("USERPROFILE is not set")?;
+    let found = config::path::resolve(
+        argument.as_deref(),
+        std::env::var_os("WYNDOW_CONFIG"),
+        &home,
+    );
+    match config::path::first_run_copy(&found, &home) {
+        Ok(Some(source)) => log::info!("copied {} to {}", source.display(), found.path.display()),
+        Ok(None) => {}
+        Err(error) => log::warn!("first-run copy: {error}"),
+    }
+    let text = match std::fs::read_to_string(&found.path) {
+        Ok(text) => text,
+        // Nothing to copy either: all defaults.
+        Err(error) if found.is_default && error.kind() == std::io::ErrorKind::NotFound => {
+            log::warn!("{} does not exist; using defaults", found.path.display());
+            String::new()
+        }
+        Err(error) => return Err(format!("{}: {error}", found.path.display())),
+    };
+    let loaded =
+        config::load(&text).map_err(|error| format!("{}:\n{error}", found.path.display()))?;
+    for warning in &loaded.warnings {
+        log::warn!("config: {warning}");
+    }
+    if !loaded.config.general.show_all_in_taskbar {
+        log::warn!("general.show_all_in_taskbar: false is not implemented yet");
+    }
+    Ok((Arc::new(loaded.config), found.path))
+}
+
+/// The Events thread: hooks, broadcast messages and the pipe on one wait.
+struct Events {
+    thread: u32,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Events {
+    fn spawn(
+        messages: Sender<Message>,
+        filter: Filter,
+        server: Option<pipe::Setup>,
+        record: PathBuf,
+    ) -> Result<Events, String> {
+        let (ready, started) = crossbeam_channel::bounded(1);
+        let join = std::thread::Builder::new()
+            .name("events".into())
+            .spawn(move || {
+                let sender = messages.clone();
+                let hooks = Hooks::install(
+                    filter,
+                    Box::new(move |event| {
+                        // The process may end as soon as this returns.
+                        if event == Event::EndSession
+                            && let Err(error) = restore::restore_all(&record)
+                        {
+                            log::error!("restore at logoff: {error}");
+                        }
+                        if let Event::Shown(hwnd) = event {
+                            trace::record(trace::Kind::Shown, hwnd.0 as u64);
+                        }
+                        trace::record(trace::Kind::Event, 0);
+                        let _ = sender.send(Message::Event(event));
+                    }),
+                    window::enum_top_level(),
+                );
+                let hooks = match hooks {
+                    Ok(hooks) => hooks,
+                    Err(error) => {
+                        let _ = ready.send(Err(error.to_string()));
+                        return;
+                    }
+                };
+                let mut registry = wait::Registry::default();
+                if let Some(setup) = server {
+                    let served = pipe::serve(
+                        &mut registry,
+                        setup,
+                        pipe::NAME,
+                        Box::new(move |incoming| {
+                            let _ = messages.send(Message::Pipe(incoming));
+                        }),
+                    );
+                    if let Err(error) = served {
+                        log::error!("no IPC pipe: {error}");
+                    }
+                }
+                let _ = ready.send(Ok(process::current_thread_id()));
+                if let Err(error) = wait::run(registry) {
+                    log::error!("events thread: {error}");
+                }
+                drop(hooks);
+            })
+            .map_err(|error| error.to_string())?;
+        let thread = started.recv().map_err(|error| error.to_string())??;
+        Ok(Events {
+            thread,
+            join: Some(join),
+        })
+    }
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        if process::post_quit(self.thread)
+            && let Some(join) = self.join.take()
+        {
+            let _ = join.join();
+        }
+    }
+}
+
+fn run(options: Options) -> ExitCode {
+    let Some(_instance) = process::single_instance() else {
+        return fail("wyndow is already running");
+    };
+    trace::record(trace::Kind::Main, 0);
+    logger::init(options.verbose);
+    monitor::set_dpi_aware();
+    log::info!("wyndow {} starting", env!("CARGO_PKG_VERSION"));
+
+    let Some(record) = restore::default_path() else {
+        return fail("LOCALAPPDATA is not set");
+    };
+    // Before anything else: put back what a killed instance left hidden.
+    let guard = match restore::Guard::open(&record) {
+        Ok(guard) => guard,
+        Err(error) => return fail(&format!("{}: {error}", record.display())),
+    };
+    // From here on, no way out leaves a window hidden. `panic = "abort"` runs
+    // this hook before the process ends.
+    let for_panic = record.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        let restored = restore::restore_all(&for_panic);
+        log::error!("{info}; restored {restored:?}");
+    }));
+    let for_interrupt = record.clone();
+    process::on_interrupt(move || {
+        let _ = restore::restore_all(&for_interrupt);
+    });
+
+    let (config, config_path) = match load_config(options.config) {
+        Ok(loaded) => loaded,
+        Err(error) => return fail(&error),
+    };
+
+    let (messages, receiver): (Sender<Message>, Receiver<Message>) =
+        crossbeam_channel::bounded(4096);
+    let filter = Filter::new();
+    let (outbox, server) = match config.ipc.pipe.then(pipe::channel) {
+        Some(Ok((outbox, setup))) => (Some(outbox), Some(setup)),
+        Some(Err(error)) => {
+            log::error!("no IPC pipe: {error}");
+            (None, None)
+        }
+        None => (None, None),
+    };
+    // Hooks go in before the windows are listed, so none is missed.
+    let events = match Events::spawn(messages.clone(), filter.clone(), server, record) {
+        Ok(events) => events,
+        Err(error) => return fail(&format!("cannot install the window hooks: {error}")),
+    };
+
+    let mut core = Core::new(config.clone(), config_path, guard, filter, outbox);
+    let bound = messages.clone();
+    let input = Input::spawn(
+        active_table(&config, &[], false),
+        Box::new(move |commands| {
+            trace::record(trace::Kind::Hotkey, 0);
+            // The hook must not block: a full queue drops the key press.
+            let _ = bound.try_send(Message::Bound(commands.clone()));
+        }),
+    );
+    match input {
+        Ok(input) => core.attach_input(input),
+        Err(error) => return fail(&format!("cannot install the keyboard hook: {error}")),
+    }
+    core.adopt_existing();
+    trace::record(trace::Kind::LaidOut, 0);
+    core.run(&receiver);
+    drop(events);
+    ExitCode::SUCCESS
 }

@@ -60,7 +60,7 @@ No new command has a default binding (D18).
 Defaults shown. Tokens (`theme:`) are listed in `docs/design/tokens.yaml`.
 
 ```yaml
-theme: {}                    # any token override, e.g. color.accent: "#ff9900"
+theme: {}                    # token overrides as flat keys, e.g. color.accent: "#ff9900"
 
 layout:
   split: cursor              # cursor | longest            (D6)

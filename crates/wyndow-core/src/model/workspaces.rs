@@ -229,7 +229,10 @@ impl Model {
                     && ws.windows.is_empty()
                     && !self.is_displayed(*id)
                     && *id != self.focused_workspace
-                    && !self.windows.values().any(|w| w.workspace == *id)
+                    && !self
+                        .windows
+                        .values()
+                        .any(|w| w.workspace == *id && w.state != WindowState::Ignored)
             })
             .map(|(id, _)| id)
             .collect();

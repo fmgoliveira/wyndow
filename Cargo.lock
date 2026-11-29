@@ -968,12 +968,23 @@ dependencies = [
 name = "wyndow"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-channel",
+ "log",
+ "serde_json",
  "wyndow-core",
+ "wyndow-platform",
 ]
 
 [[package]]
 name = "wyndow-bench"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "slotmap",
+ "windows",
+ "wyndow-core",
+ "wyndow-platform",
+]
 
 [[package]]
 name = "wyndow-core"

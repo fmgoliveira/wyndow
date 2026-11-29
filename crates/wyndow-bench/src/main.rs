@@ -1,3 +1,503 @@
-//! Perf harness (T15).
+//! Perf harness (T15). Starts a `bench` build of `wyndow.exe` next to itself,
+//! drives it with its own test windows and synthetic keys, and checks the
+//! budgets of `docs/ARCHITECTURE.md#budgets`. Writes `target/bench/*.json` and
+//! exits with 1 when a number is over budget.
+//!
+//! Wyndow runs with a config that ignores every window but the harness's.
 
-fn main() {}
+mod system;
+mod windows;
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use wyndow_platform::trace::{Kind, Record, Ring, ticks_per_second};
+
+use crate::windows::TestWindows;
+
+const USAGE: &str =
+    "usage: wyndow-bench [idle|latency|open-close|startup|layout|all] [--idle-seconds <n>]";
+
+const CONFIG: &str = r#"
+general:
+  cursor_jump: { enabled: false }
+gaps: { inner_gap: 4px }
+workspaces: [{ name: "1" }, { name: "2" }]
+window_rules:
+  - commands: [ignore]
+    match:
+      - window_process: { not_equals: wyndow-bench }
+keybindings:
+  - commands: ["resize --width +2%"]
+    bindings: ["ctrl+alt+shift+f9"]
+  - commands: ["resize --width -2%"]
+    bindings: ["ctrl+alt+shift+f10"]
+"#;
+
+const CTRL: u16 = 0x11;
+const ALT: u16 = 0x12;
+const SHIFT: u16 = 0x10;
+const F9: u16 = 0x78;
+const F10: u16 = 0x79;
+
+/// One measured number against its budget.
+struct Check {
+    name: &'static str,
+    value: f64,
+    budget: f64,
+    unit: &'static str,
+}
+
+impl Check {
+    fn passed(&self) -> bool {
+        self.value <= self.budget
+    }
+
+    fn json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "value": self.value,
+            "budget": self.budget,
+            "unit": self.unit,
+            "passed": self.passed(),
+        })
+    }
+}
+
+struct Wm {
+    child: Child,
+    ring: Ring,
+    /// Records before this one are from earlier runs.
+    start: u64,
+    exe: PathBuf,
+}
+
+fn exe_dir() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    exe.parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "no folder for the harness".into())
+}
+
+impl Wm {
+    /// Starts Wyndow and waits until the existing windows are laid out.
+    fn start() -> Result<Wm, String> {
+        let exe = exe_dir()?.join("wyndow.exe");
+        if !exe.is_file() {
+            return Err(format!(
+                "{} not found: cargo build --release -p wyndow --features bench",
+                exe.display()
+            ));
+        }
+        let config = std::env::temp_dir().join("wyndow-bench-config.yaml");
+        fs::write(&config, CONFIG).map_err(|error| error.to_string())?;
+        let ring = Ring::open().map_err(|error| error.to_string())?;
+        let start = ring.count();
+        let child = Command::new(&exe)
+            .arg("--config")
+            .arg(&config)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let mut wm = Wm {
+            child,
+            ring,
+            start,
+            exe,
+        };
+        wm.wait_for(|records| records.iter().any(|r| r.kind == Kind::LaidOut as u64))
+            .map_err(|_| {
+                "wyndow did not start (is it running already, or built without \
+                 --features bench?)"
+                    .to_owned()
+            })?;
+        Ok(wm)
+    }
+
+    fn records(&self) -> Vec<Record> {
+        self.ring.since(self.start)
+    }
+
+    /// The harness may sleep while it waits; the measured process never does.
+    fn wait_for(&mut self, ready: impl Fn(&[Record]) -> bool) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready(&self.records()) {
+            if Instant::now() > deadline || self.child.try_wait().ok().flatten().is_some() {
+                return Err("timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    }
+
+    fn command(&self, command: &str) -> Result<(), String> {
+        let status = Command::new(&self.exe)
+            .arg("command")
+            .args(command.split_whitespace())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|error| error.to_string())?;
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| format!("`{command}` failed"))
+    }
+}
+
+impl Drop for Wm {
+    fn drop(&mut self) {
+        let _ = self.command("wm-exit");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.child.try_wait().ok().flatten().is_none() {
+            if Instant::now() > deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn milliseconds(ticks: i64) -> f64 {
+    ticks as f64 * 1000.0 / ticks_per_second() as f64
+}
+
+fn percentile(values: &mut [f64], percent: f64) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let rank = (percent / 100.0 * values.len() as f64).ceil() as usize;
+    values
+        .get(rank.saturating_sub(1))
+        .copied()
+        .unwrap_or(f64::NAN)
+}
+
+fn open_windows(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<(), String> {
+    for _ in 0..count {
+        let hwnd = test.open(false)?;
+        wm.wait_for(|records| {
+            records
+                .iter()
+                .any(|r| r.kind == Kind::Place as u64 && r.argument == hwnd.0 as u64)
+        })
+        .map_err(|_| "a test window was not tiled".to_owned())?;
+    }
+    Ok(())
+}
+
+fn startup() -> Result<Vec<Check>, String> {
+    let test = TestWindows::new()?;
+    for _ in 0..30 {
+        test.open(false)?;
+    }
+    let wm = Wm::start()?;
+    let records = wm.records();
+    let at = |kind: Kind| {
+        records
+            .iter()
+            .find(|r| r.kind == kind as u64)
+            .map(|r| r.ticks)
+    };
+    let (Some(main), Some(laid_out)) = (at(Kind::Main), at(Kind::LaidOut)) else {
+        return Err("startup spans are missing".into());
+    };
+    Ok(vec![Check {
+        name: "startup: main to first layout, 30 windows",
+        value: milliseconds(laid_out - main),
+        budget: 150.0,
+        unit: "ms",
+    }])
+}
+
+fn latency() -> Result<Vec<Check>, String> {
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start()?;
+    open_windows(&test, &mut wm, 2)?;
+    let mut samples = Vec::with_capacity(1000);
+    for press in 0..1000 {
+        // Let the moves of the last press finish before listening again.
+        while test.moved.recv_timeout(Duration::from_millis(2)).is_ok() {}
+        let before = wm.ring.count();
+        let key = if press % 2 == 0 { F9 } else { F10 };
+        system::chord(&[CTRL, ALT, SHIFT, key])?;
+        test.moved
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| format!("press {press} moved nothing"))?;
+        let records = wm.ring.since(before);
+        let hotkey = records.iter().find(|r| r.kind == Kind::Hotkey as u64);
+        let place = records.iter().find(|r| r.kind == Kind::Place as u64);
+        if let (Some(hotkey), Some(place)) = (hotkey, place) {
+            samples.push(milliseconds(place.ticks - hotkey.ticks));
+        }
+    }
+    if samples.len() < 990 {
+        return Err(format!(
+            "only {} of 1000 presses were traced",
+            samples.len()
+        ));
+    }
+
+    // Command round trips over the pipe, without the CLI's process start.
+    let mut switches = Vec::new();
+    let mut pipe = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(wyndow_platform::pipe::NAME)
+        .map_err(|error| error.to_string())?;
+    let mut reader = std::io::BufReader::new(pipe.try_clone().map_err(|e| e.to_string())?);
+    for turn in 0..100 {
+        let name = if turn % 2 == 0 { "2" } else { "1" };
+        let started = Instant::now();
+        pipe.write_all(format!("{{\"command\":\"focus --workspace {name}\"}}\n").as_bytes())
+            .map_err(|error| error.to_string())?;
+        let mut reply = String::new();
+        std::io::BufRead::read_line(&mut reader, &mut reply).map_err(|e| e.to_string())?;
+        switches.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(vec![
+        Check {
+            name: "hotkey to first SetWindowPos, p99",
+            value: percentile(&mut samples, 99.0),
+            budget: 2.0,
+            unit: "ms",
+        },
+        Check {
+            name: "workspace switch over the pipe, median",
+            value: percentile(&mut switches, 50.0),
+            budget: 5.0,
+            unit: "ms",
+        },
+    ])
+}
+
+fn open_close() -> Result<Vec<Check>, String> {
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start()?;
+    let mut samples = Vec::with_capacity(200);
+    for round in 0..200 {
+        let before = wm.ring.count();
+        let hwnd = test.open(false)?;
+        let argument = hwnd.0 as u64;
+        let place = move |records: &[Record]| {
+            records
+                .iter()
+                .find(|r| r.kind == Kind::Place as u64 && r.argument == argument)
+                .copied()
+        };
+        let start = wm.start;
+        wm.start = before;
+        let placed = wm.wait_for(|records| place(records).is_some());
+        let records = wm.records();
+        wm.start = start;
+        placed.map_err(|_| format!("window {round} was not tiled"))?;
+        let shown = records
+            .iter()
+            .find(|r| r.kind == Kind::Shown as u64 && r.argument == argument);
+        if let (Some(shown), Some(place)) = (shown, place(&records)) {
+            samples.push(milliseconds(place.ticks - shown.ticks));
+        }
+        test.close_all()?;
+        // Wait for the manager to hear of the close.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if samples.len() < 195 {
+        return Err(format!("only {} of 200 windows were traced", samples.len()));
+    }
+    Ok(vec![Check {
+        name: "window shown to tiled, p99",
+        value: percentile(&mut samples, 99.0),
+        budget: 5.0,
+        unit: "ms",
+    }])
+}
+
+fn idle(seconds: u64) -> Result<Vec<Check>, String> {
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start()?;
+    open_windows(&test, &mut wm, 30)?;
+    // Let the last of the work drain before counting.
+    std::thread::sleep(Duration::from_secs(5));
+    let pid = wm.child.id();
+    let before = system::process(pid).ok_or("wyndow is gone")?;
+    let events_before = wm.ring.count();
+    std::thread::sleep(Duration::from_secs(seconds));
+    let after = system::process(pid).ok_or("wyndow is gone")?;
+    let events = wm.ring.since(events_before).len();
+
+    let mut input = 0.0;
+    let mut others = 0.0;
+    for thread in &after.threads {
+        let earlier = before
+            .threads
+            .iter()
+            .find(|t| t.id == thread.id)
+            .map_or(0, |t| t.context_switches);
+        let rate = f64::from(thread.context_switches - earlier) / seconds as f64;
+        let name = system::thread_name(thread.id);
+        println!("  thread {} {name:8} {rate:.3} wakeups/s", thread.id);
+        if name == "input" {
+            input += rate;
+        } else {
+            others += rate;
+        }
+    }
+    println!("  window events from other processes during the run: {events}");
+    let cpu = (after.cpu_100ns - before.cpu_100ns) as f64 / 1e7 / seconds as f64 * 100.0;
+    Ok(vec![
+        Check {
+            name: "idle wakeups, input thread",
+            value: input,
+            budget: 0.0,
+            unit: "/s",
+        },
+        // D25: other processes' window events wake the Events and Core threads.
+        Check {
+            name: "idle wakeups, other threads (D25 allows event wakeups)",
+            value: others,
+            budget: 2.0,
+            unit: "/s",
+        },
+        Check {
+            name: "idle CPU",
+            value: cpu,
+            budget: 0.01,
+            unit: "%",
+        },
+        Check {
+            name: "idle private working set, 30 windows",
+            value: after.private_working_set as f64 / (1024.0 * 1024.0),
+            budget: 12.0,
+            unit: "MB",
+        },
+        Check {
+            name: "idle commit",
+            value: after.commit as f64 / (1024.0 * 1024.0),
+            budget: 20.0,
+            unit: "MB",
+        },
+        Check {
+            name: "Wyndow threads at idle",
+            value: after.threads.len() as f64,
+            budget: 3.0,
+            unit: "",
+        },
+    ])
+}
+
+fn layout() -> Vec<Check> {
+    use wyndow_core::geom::{Direction, Rect};
+    use wyndow_core::layout::{Gaps, Tree, WindowId};
+
+    let mut ids: slotmap::SlotMap<WindowId, ()> = slotmap::SlotMap::with_key();
+    let mut tree = Tree::new();
+    let mut all = vec![ids.insert(())];
+    tree.insert_root(all[0]);
+    for index in 1..50 {
+        let new = ids.insert(());
+        let side = if index % 2 == 0 {
+            Direction::Right
+        } else {
+            Direction::Down
+        };
+        tree.insert_beside(all[index / 2], new, side, 0.5);
+        all.push(new);
+    }
+    let gaps = Gaps {
+        inner: 4,
+        outer: [0; 4],
+        smart: false,
+    };
+    let area = Rect::new(0, 0, 3840, 2160);
+    let started = Instant::now();
+    for _ in 0..10_000 {
+        std::hint::black_box(std::hint::black_box(&tree).compute(area, &gaps));
+    }
+    vec![Check {
+        name: "layout compute, 50 windows, mean",
+        value: started.elapsed().as_secs_f64() * 1e6 / 10_000.0,
+        budget: 50.0,
+        unit: "µs",
+    }]
+}
+
+fn report(name: &str, checks: &[Check]) -> Result<bool, String> {
+    for check in checks {
+        println!(
+            "{} {}: {:.3} {} (budget {})",
+            if check.passed() { "ok  " } else { "OVER" },
+            check.name,
+            check.value,
+            check.unit,
+            check.budget
+        );
+    }
+    // `target/bench`, next to the release folder the harness runs from.
+    let folder = exe_dir()?
+        .parent()
+        .map(|target| target.join("bench"))
+        .ok_or("no target folder")?;
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let body: Vec<Value> = checks.iter().map(Check::json).collect();
+    fs::write(
+        folder.join(format!("{name}.json")),
+        format!("{}\n", Value::Array(body)),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(checks.iter().all(Check::passed))
+}
+
+fn run(arguments: &[String]) -> Result<bool, String> {
+    let mut what = "all";
+    let mut idle_seconds = 60;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        match argument.as_str() {
+            "--idle-seconds" => {
+                idle_seconds = rest
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or(USAGE)?;
+            }
+            name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "all") => {
+                what = name;
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+    wyndow_platform::monitor::set_dpi_aware();
+    let mut passed = true;
+    for name in ["layout", "startup", "latency", "open-close", "idle"] {
+        if what != "all" && what != name {
+            continue;
+        }
+        println!("# {name}");
+        let checks = match name {
+            "layout" => layout(),
+            "startup" => startup()?,
+            "latency" => latency()?,
+            "open-close" => open_close()?,
+            _ => idle(idle_seconds)?,
+        };
+        passed &= report(name, &checks)?;
+    }
+    Ok(passed)
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match run(&arguments) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

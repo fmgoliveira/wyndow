@@ -4,8 +4,16 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Trace spans for `wyndow-bench`; not in release builds by default.
+bench = []
+
 [dependencies]
+crossbeam-channel = "0.5"
+log = { version = "0.4", features = ["std"] }
+serde_json = "1"
 wyndow-core = { path = "../wyndow-core" }
+wyndow-platform = { path = "../wyndow-platform" }
 
 [lints.rust]
 unsafe_code = "forbid"

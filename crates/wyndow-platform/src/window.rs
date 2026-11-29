@@ -16,11 +16,11 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
     GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow,
-    IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendNotifyMessageW, SetWindowPos, ShowWindowAsync,
-    WM_CLOSE, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
-    WS_THICKFRAME,
+    GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWNOACTIVATE,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendNotifyMessageW, SetWindowPos,
+    ShowWindow, ShowWindowAsync, WM_CLOSE, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PWSTR};
 use wyndow_core::geom::Rect;
@@ -141,8 +141,9 @@ fn token_is_elevated(process: HANDLE) -> Option<bool> {
 
 /// Whether we are elevated ourselves.
 pub fn self_is_elevated() -> bool {
+    static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // SAFETY: a pseudo handle that needs no closing.
-    token_is_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false)
+    *ELEVATED.get_or_init(|| token_is_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false))
 }
 
 /// Whether the process is elevated and we are not. A process we may not even
@@ -370,6 +371,19 @@ pub fn minimize(hwnd: Hwnd) {
 pub fn maximize(hwnd: Hwnd) {
     // SAFETY: as above.
     let _ = unsafe { ShowWindowAsync(raw(hwnd), SW_MAXIMIZE) };
+}
+
+/// Like [`restore_down`], but done when it returns, so the frame can be read.
+/// A hung window is only asked.
+pub fn restore_down_now(hwnd: Hwnd) {
+    // SAFETY: plain calls.
+    unsafe {
+        if IsHungAppWindow(raw(hwnd)).as_bool() {
+            restore_down(hwnd);
+        } else {
+            let _ = ShowWindow(raw(hwnd), SW_SHOWNOACTIVATE);
+        }
+    }
 }
 
 /// Leaves the minimized or maximized state without activating.
