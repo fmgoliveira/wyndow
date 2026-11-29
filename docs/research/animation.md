@@ -1,6 +1,6 @@
 # T02 · Animation proxy and composition API
 
-Measured on 2026-11-29 with `crates/spike-anim` (throwaway). **P2 is not decided: this document only recommends.**
+Measured on 2026-11-29 with `crates/spike-anim` (throwaway). The owner decided P2 from these results: variant A (`DECISIONS.md`).
 
 ## Setup
 
@@ -74,7 +74,7 @@ Both composed every frame, and their memory is the same. B uses less CPU while a
 - A can change source rect and opacity every frame. B has to rebuild its visual to change the source, and its retargeting and opacity are unproven.
 - A had the earlier first frame (6 to 13 ms against 18 to 22 ms).
 
-The case for B, besides CPU, is that DWM keeps animating when Wyndow's thread is delayed. Under full CPU load A needed a raised thread priority to keep up, so **recommending A includes running the Animator thread at highest priority** (a T23 choice for the owner).
+The case for B, besides CPU, is that DWM keeps animating when Wyndow's thread is delayed. Under full CPU load A needed a raised thread priority to keep up, so **recommending A includes running the Animator thread at highest priority** (both accepted by the owner).
 
 ## Naming
 
