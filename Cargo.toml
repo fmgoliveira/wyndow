@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/wyndow",
+    "crates/wyndow-core",
+    "crates/wyndow-platform",
+    "crates/wyndow-bench",
+]
+default-members = [
+    "crates/wyndow",
+    "crates/wyndow-core",
+    "crates/wyndow-platform",
+    "crates/wyndow-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `panic = "abort"` skips unwinding and `Drop`: the restore guard (T14) must run
+# from a panic hook.
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3
