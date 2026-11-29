@@ -1,0 +1,11 @@
+[package]
+name = "wyndow-bench"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+# Test windows opt in with `#![allow(unsafe_code)]` where they need it.
+[lints.rust]
+unsafe_code = "deny"
