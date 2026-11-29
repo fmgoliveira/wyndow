@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -72,6 +72,81 @@ impl Drop for Overlay {
     }
 }
 
+/// A plain dark window over the whole monitor, so that clips show nothing but
+/// the test window. The target is raised above it by the caller.
+pub struct Backdrop(HWND);
+
+impl Backdrop {
+    pub fn new(area: RECT) -> Result<Self> {
+        // SAFETY: standard class registration and window creation. The brush
+        // belongs to the class for the life of the process.
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: instance.into(),
+                lpszClassName: w!("spike-anim-backdrop"),
+                hbrBackground: CreateSolidBrush(COLORREF(0x0024_1f1e)),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class.lpszClassName,
+                w!(""),
+                WS_POPUP,
+                area.left,
+                area.top,
+                area.right - area.left,
+                area.bottom - area.top,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?;
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            Ok(Self(hwnd))
+        }
+    }
+}
+
+impl Drop for Backdrop {
+    fn drop(&mut self) {
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+/// Covers the primary monitor until the process is killed, so that a recording
+/// never shows the desktop between two runs.
+pub fn cover() -> Result<()> {
+    // SAFETY: a null window gives the primary monitor.
+    let _backdrop = Backdrop::new(work_area(HWND::default()))?;
+    loop {
+        wait(Duration::from_secs(3600));
+    }
+}
+
+pub fn set_topmost(hwnd: HWND, topmost: bool) -> Result<()> {
+    let after = if topmost {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    // SAFETY: plain window call; a stale handle returns an error.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+    }
+}
+
 /// Dispatches whatever is queued for this thread, once.
 pub fn drain_messages() {
     let mut message = MSG::default();
@@ -128,7 +203,7 @@ pub fn work_area(hwnd: HWND) -> RECT {
     };
     // SAFETY: `cbSize` is set.
     let _ =
-        unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) };
+        unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mut info) };
     info.rcWork
 }
 

@@ -7,6 +7,11 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::*;
 
 pub fn save(area: RECT, path: &Path) -> std::io::Result<()> {
+    std::fs::write(path, capture(area))
+}
+
+/// The region as the bytes of a BMP file.
+pub fn capture(area: RECT) -> Vec<u8> {
     let (width, height) = (area.right - area.left, area.bottom - area.top);
     let mut pixels = vec![0u8; width as usize * height as usize * 4];
     let mut info = BITMAPINFO {
@@ -64,5 +69,5 @@ pub fn save(area: RECT, path: &Path) -> std::io::Result<()> {
     file.extend_from_slice(&32u16.to_le_bytes());
     file.extend_from_slice(&[0; 24]);
     file.extend_from_slice(&pixels);
-    std::fs::write(path, file)
+    file
 }
