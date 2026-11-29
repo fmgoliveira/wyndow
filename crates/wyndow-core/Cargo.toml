@@ -1,0 +1,10 @@
+[package]
+name = "wyndow-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,11 @@
+[package]
+name = "wyndow-platform"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+# Wrapper modules opt in with `#![allow(unsafe_code)]`.
+[lints.rust]
+unsafe_code = "deny"
