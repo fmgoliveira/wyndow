@@ -1,0 +1,102 @@
+# Config
+
+Path: D13. Format: YAML. The JSON Schema is generated from the Rust types (`cargo run -p wyndow -- schema > docs/config.schema.json`) and must be regenerated in any PR that changes a config type.
+
+Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, toast once T32 exists) and ignored. Invalid values → the whole load fails; at startup Wyndow exits with the error, on hot reload it keeps the old config.
+
+## GlazeWM keys
+
+Everything in `docs/reference/glazewm-config.yaml` must load and behave as in GlazeWM 3.x.
+
+| Key | Status | Notes |
+|---|---|---|
+| `general.startup_commands`, `shutdown_commands`, `config_reload_commands` | Supported | Run in order; `shell-exec` uses `ShellExecuteW` |
+| `general.focus_follows_cursor` | Supported | Uses the Events thread's existing hooks; no polling (T12) |
+| `general.toggle_workspace_on_refocus` | Supported | |
+| `general.cursor_jump.enabled`, `.trigger` | Supported | `monitor_focus` / `window_focus` |
+| `general.hide_method` | Supported | `cloak`; `hide` accepted, treated as `cloak`, warning |
+| `general.show_all_in_taskbar` | Supported | `true`: cloaked windows stay in the taskbar; `false`: Pending detail, ask in T12 if the cloak API does not cover it |
+| `gaps.scale_with_dpi`, `inner_gap`, `outer_gap` | Supported | Feed `gap.*` tokens |
+| `window_effects.focused_window.*`, `other_windows.*` (`border`, `hide_title_bar`, `corner_style`, `transparency`) | Supported | Feed `color.*`, `corner.style`, `opacity.*` tokens (T19) |
+| `window_behavior.initial_state`, `state_defaults.floating.{centered, shown_on_top}`, `state_defaults.fullscreen.{maximized, shown_on_top}` | Supported | |
+| `workspaces[].name` | Supported | Plus optional GlazeWM keys `display_name`, `bind_to_monitor`, `keep_alive`; plus Wyndow keys `layout`, `scroll` |
+| `window_rules[].commands`, `.match[]` with `window_process`, `window_class`, `window_title` and `equals`/`includes`/`regex`/`not_equals`/`not_regex` | Supported | First matching `ignore` wins; other commands run in order |
+| `binding_modes[]` | Supported | |
+| `keybindings[]` | Supported | Key names as GlazeWM (`lwin`, `shift`, `alt`, `ctrl`, letters, digits, arrows, `space`, `enter`, `escape`, `f1`–`f24`, ...) |
+
+Note: the owner's file has rules like `regex: "* Remote Desktop Connection"`, and `regex: "*Properties"`, which are not valid regex. Per D24 they log a warning and never match.
+
+## Commands
+
+GlazeWM syntax. Unknown command in a keybinding or rule → warning, that binding/rule is skipped. Unknown command over IPC → error reply.
+
+| Command | Source | Task |
+|---|---|---|
+| `focus --direction <left\|right\|up\|down>` | GlazeWM | T11 |
+| `focus --workspace <name>`, `--next-active-workspace`, `--prev-active-workspace`, `--next-workspace`, `--prev-workspace`, `--recent-workspace` | GlazeWM | T12 |
+| `move --direction <dir>` | GlazeWM | T11, T21 |
+| `move --workspace <name>` | GlazeWM | T12 |
+| `move-workspace --direction <dir>` | GlazeWM | T12 |
+| `resize --width <±n%\|±npx>`, `--height ...` | GlazeWM | T11 |
+| `toggle-floating [--centered]`, `toggle-tiling`, `toggle-fullscreen`, `toggle-minimized`, `set-floating`, `set-tiling` | GlazeWM | T11 |
+| `close` | GlazeWM | T11 (animated in T26) |
+| `ignore` (rules only) | GlazeWM | T10 |
+| `toggle-tiling-direction` | GlazeWM, mapped | T21: presel on the axis opposite to the focused window's parent split |
+| `wm-enable-binding-mode --name`, `wm-disable-binding-mode --name` | GlazeWM | T06 |
+| `wm-toggle-pause`, `wm-exit`, `wm-reload-config`, `wm-redraw`, `wm-cycle-focus` | GlazeWM | T11 |
+| `shell-exec <cmd>` | GlazeWM | T11 |
+| `presel --direction <dir>`, `presel --cancel` | Wyndow | T21 |
+| `equalize`, `rotate` | Wyndow | T21 |
+| `toggle-layout <tree\|scroll>` | Wyndow | T30 |
+| `scroll --direction <left\|right>`, `scroll --to-focused` | Wyndow | T31 |
+| `toggle-scratchpad --name <n>`, `move --scratchpad <n>` | Wyndow | T33 |
+| `settle --ms <n> [--max <n>] [--enforce <ms>] [--retries <n>]` (rules only) | Wyndow | T16 |
+| `set-animation <proxy\|direct\|none>` (rules only) | Wyndow | T29 |
+
+No new command has a default binding (D18).
+
+## Wyndow keys
+
+Defaults shown. Tokens (`theme:`) are listed in `docs/design/tokens.yaml`.
+
+```yaml
+theme: {}                    # any token override, e.g. color.accent: "#ff9900"
+
+layout:
+  split: cursor              # cursor | longest            (D6)
+  default_split_ratio: 0.5   # 0.1..0.9
+
+workspaces:
+  - name: "1"
+    layout: tree             # tree | scroll               (D7)
+    scroll:
+      column_width: 50%      # 10%..100%
+      center_focused: on_overflow   # never | always | on_overflow
+
+animations:
+  enabled: true              # default false if Windows animation effects are off
+  events: {}                 # per-event overrides of tokens.yaml `events`, same shape
+
+scratchpads:
+  - name: term
+    edge: top                # top | bottom | left | right | center
+    size: [70%, 70%]
+    hide_on_focus_loss: true
+
+overlays:
+  presel: true
+  resize_guide: true
+  binding_mode_pill: true
+  scroll_previews: true
+  toasts: errors             # errors | all | none
+
+ipc:
+  pipe: true                 # \\.\pipe\wyndow             (T13)
+  glazewm_compat: true       # WebSocket 127.0.0.1:6123 for Nutch (T22, D17)
+
+perf:
+  device_idle_release: 30s
+  keep_device_warm: false
+```
+
+Window-rule additions use the `commands` list: `settle ...`, `set-animation ...`, `move --scratchpad <n>`.

@@ -1,0 +1,79 @@
+# Wyndow design tokens. The single source of truth for colours, sizes, curves and durations.
+# Every token can be overridden under `theme:` in the user's config (see docs/CONFIG.md).
+# Values marked `# from user config` take their default from the GlazeWM config when present.
+
+color:
+  accent: "#8dbcff"          # from user config: window_effects.focused_window.border.color
+  inactive: "#a1a1a1"        # from user config: window_effects.other_windows.border.color
+  urgent: "#ff8a80"
+  floating: "$color.accent@60%"
+  backdrop: "#000000@35%"
+  surface: "#1e1f24@92%"
+  on_surface: "#e6e6e6"
+  error: "#ff6b6b"
+
+border:
+  width: native              # native | <px>; > native needs overlays (D19, T35)
+  fade_ms: 120
+
+corner:
+  style: rounded             # square | rounded | small_rounded
+
+radius:
+  overlay: 8px
+
+gap:
+  inner: 4px                 # from user config: gaps.inner_gap
+  outer: 0px                 # from user config: gaps.outer_gap
+  smart: false
+
+opacity:
+  focused: 100%              # from user config
+  unfocused: 100%
+
+scroll:
+  column_width: 50%
+
+scratchpad:
+  size: [70%, 70%]
+  edge: top                  # top | bottom | left | right | center
+
+overlay:
+  presel_fill: "$color.accent@20%"
+  presel_edge: 2px
+  resize_guide: 2px
+  pill_height: 28px
+  toast_timeout: 4s
+  scroll_preview_scrim: "#000000@30%"
+
+text:
+  family: "Segoe UI Variable"
+  size: 12px
+
+curve:
+  standard:   [0.2, 0.0, 0.0, 1.0]
+  emphasized: [0.05, 0.7, 0.1, 1.0]
+  decelerate: [0.0, 0.0, 0.2, 1.0]
+  accelerate: [0.3, 0.0, 1.0, 1.0]
+  linear:     [0.0, 0.0, 1.0, 1.0]
+
+spring:
+  snappy: { stiffness: 700, damping: 1.0 }   # damping ratio; 1.0 = critically damped
+  bouncy: { stiffness: 500, damping: 0.75 }
+  rest_px: 0.5                                # a spring is done below this displacement and 0.5 px/frame
+
+duration:
+  fast: 120ms
+  base: 180ms
+  slow: 260ms
+
+events:
+  window_open:      { from: { scale: 0.92, opacity: 0 }, curve: decelerate, duration: fast }
+  window_close:     { to:   { scale: 0.92, opacity: 0 }, curve: accelerate, duration: fast }
+  window_move:      { curve: spring.snappy }
+  window_resize:    { curve: spring.snappy }
+  workspace_switch: { style: slide, curve: emphasized, duration: base }   # slide | fade | none
+  scroll:           { curve: spring.snappy }
+  scratchpad_in:    { curve: decelerate, duration: base }
+  scratchpad_out:   { curve: accelerate, duration: base }
+  focus_border:     { curve: linear, duration: "$border.fade_ms" }

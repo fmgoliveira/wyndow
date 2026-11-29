@@ -1,0 +1,73 @@
+# Design
+
+Every visual value lives in `docs/design/tokens.yaml`. Code reads tokens through `wyndow_core::config::Theme`; never hard-code a colour, size, curve or duration.
+
+## Principles
+
+1. **Native first.** Borders, corners and transparency use DWM attributes, which cost nothing at rest. Wyndow draws its own pixels only for transient overlays.
+2. **Motion explains state.** Every animation shows where a window came from or went. Nothing animates for decoration and nothing loops.
+3. **Fast by default.** Durations are 120–260 ms. Hotkey-driven motion is interruptible and never queues: a new target retargets from the current position and velocity.
+4. **Zero cost at rest.** No token may need a continuously running effect: no rotating gradients, pulsing borders or cursor-following blur.
+5. **One source of truth.** WM, overlays and any future settings UI read the same token names.
+
+## Colour tokens
+
+| Token | Default | Used for |
+|---|---|---|
+| `color.accent` | `#8dbcff` | Focused border, presel indicator, scratchpad edge, resize guide |
+| `color.inactive` | `#a1a1a1` | Unfocused borders |
+| `color.urgent` | `#ff8a80` | Border of a window flashing for attention (`FlashWindowEx`) |
+| `color.floating` | accent at 60 % | Border of a focused floating window |
+| `color.backdrop` | black at 35 % | Dim layer behind an open scratchpad |
+| `color.surface` | `#1e1f24` at 92 % | Toasts, pills, the resize-guide ratio label |
+| `color.on_surface` | `#e6e6e6` | Text on surfaces |
+| `color.error` | `#ff6b6b` | Config error toast accent |
+
+Colour syntax: `#rrggbb`, `#rrggbbaa`, or `<colour>@<percent>` for alpha; `$token` references another token.
+
+## Shape and space
+
+| Token | Default | Note |
+|---|---|---|
+| `border.width` | `native` | Fixed thin DWM border, free. A number above native needs one overlay per window (≈1–2 MB, some CPU per move), opt-in (T35) |
+| `border.fade_ms` | 120 | Focus colour crossfade via `DWMWA_BORDER_COLOR` |
+| `corner.style` | `rounded` | `square`, `rounded`, `small_rounded` |
+| `radius.overlay` | 8 px | Wyndow's own surfaces |
+| `gap.inner` / `gap.outer` | 4 px / 0 px | Scaled with DPI when `gaps.scale_with_dpi` |
+| `gap.smart` | false | One window on a workspace gets no gaps |
+| `scroll.column_width` | 50 % | New column width in scroll mode |
+| `scratchpad.size` / `.edge` | 70 % × 70 % / top | Size and slide-in edge |
+
+## Motion
+
+A curve is a cubic bezier `[x1, y1, x2, y2]` or a spring `{stiffness, damping}` (damping is the damping ratio). Springs keep velocity across interruptions and suit hotkey moves; beziers suit fades.
+
+| Event | Animates | Curve | Duration |
+|---|---|---|---|
+| `window_open` | scale 0.92 → 1, opacity 0 → 1 | `curve.decelerate` | `fast` |
+| `window_close` | scale 1 → 0.92, opacity 1 → 0 | `curve.accelerate` | `fast` |
+| `window_move`, `window_resize` | rect | `spring.snappy` | until rest |
+| `workspace_switch` | slide along the monitor's long axis (or fade/none) | `curve.emphasized` | `base` |
+| `scroll` | strip offset | `spring.snappy` | until rest |
+| `scratchpad_in` / `_out` | slide from `scratchpad.edge`, backdrop fade | decelerate / accelerate | `base` |
+| `focus_border` | border colour | `curve.linear` | `border.fade_ms` |
+
+When Windows' "Animation effects" setting is off (`SPI_GETCLIENTAREAANIMATION`), `animations.enabled` defaults to false unless the config sets it.
+
+Close through the app's own X cannot animate the closing window (it is gone before Wyndow hears of it); its neighbours still animate into the gap. Close through Wyndow's `close` command animates first, then posts `WM_CLOSE`.
+
+## Overlays
+
+All overlays share one click-through, top-most, per-monitor composition window, created on demand and released with the animation devices.
+
+| Overlay | When | Look | Default |
+|---|---|---|---|
+| Presel indicator | After `presel --direction` | Target's half filled `overlay.presel_fill`, `overlay.presel_edge` accent edge | On |
+| Resize guide | In a binding mode named `resize` | `overlay.resize_guide` accent line on the split being moved, ratio in a pill | On |
+| Scratchpad backdrop | Scratchpad open | `color.backdrop` over the monitor | On |
+| Scroll edge previews | Scroll mode, partly visible columns | Cropped live thumbnail with `overlay.scroll_preview_scrim` | On |
+| Binding-mode pill | A binding mode is active | `color.surface` pill, top centre, mode name | On (`overlays.binding_mode_pill: false` turns it off) |
+| Toast | Config reload error (and success if enabled) | `color.surface`, `radius.overlay`, bottom-right, `overlay.toast_timeout` | Errors only |
+| Insert preview | Mouse drag of a tiled window | Like the presel indicator | Pending (P4) |
+
+Text: `text.family` at `text.size` via DirectWrite, loaded only when a pill or toast first shows.
