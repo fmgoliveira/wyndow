@@ -72,6 +72,8 @@ impl Core {
         outbox: Option<Outbox>,
     ) -> Core {
         filter.set_follow_cursor(config.general.focus_follows_cursor);
+        let mut guard = guard;
+        guard.hide_from_taskbar = !config.general.show_all_in_taskbar;
         let model = Model::new(config, monitor::monitors());
         Core {
             model,
@@ -417,7 +419,16 @@ impl Core {
         {
             return;
         }
-        self.model.maximized_changed(id, window::is_maximized(hwnd));
+        let maximized = window::is_maximized(hwnd);
+        self.model.maximized_changed(id, maximized);
+        // A floating window its app moved: remember where it is.
+        if !maximized
+            && !self.model.is_cloaked(id)
+            && matches!(self.model.windows[id].state, WindowState::Floating { .. })
+            && let Some(frame) = window::frame_bounds(hwnd)
+        {
+            self.model.moved_by_user(id, frame.visual);
+        }
     }
 
     fn run_commands(&mut self, commands: &Commands, subject: Option<WindowId>) {
@@ -508,6 +519,7 @@ impl Core {
         let config = Arc::new(loaded.config);
         self.filter
             .set_follow_cursor(config.general.focus_follows_cursor);
+        self.guard.hide_from_taskbar = !config.general.show_all_in_taskbar;
         self.model.set_config(config.clone());
         self.binding_modes
             .retain(|name| config.binding_modes.iter().any(|m| m.name == *name));

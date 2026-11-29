@@ -8,14 +8,14 @@ Wyndow is one process with three blocking threads at idle (four while animating)
 |---|---|---|---|
 | `crates/wyndow` | bin `wyndow.exe` | `main`, thread wiring, CLI client (`wyndow command ...`, `wyndow query ...`, `wyndow debug window`) | No |
 | `crates/wyndow-core` | lib | Pure logic, no Win32: `model` (monitors, workspaces, windows, states), `layout` (tree and scroll strip to rects), `config` (types, YAML, GlazeWM shim, validation, schema), `command` (parser and AST), `rules` (window matching), `anim` (curves, springs, timelines), `ipc::proto` (message types) | No |
-| `crates/wyndow-platform` | lib | Every Win32/DWM/COM call behind safe wrappers: `window`, `monitor`, `cursor`, `place`, `cloak`, `restore`, `hooks`, `wait`, `input`, `shell`, `pipe`, `process`, `trace`; later `dwm`, `thumbnail`, `composition`, `fs_watch`, `timer` | Yes, only here |
+| `crates/wyndow-platform` | lib | Every Win32/DWM/COM call behind safe wrappers: `window`, `monitor`, `cursor`, `place`, `cloak`, `restore`, `taskbar`, `hooks`, `wait`, `input`, `shell`, `pipe`, `process`, `trace`; later `dwm`, `thumbnail`, `composition`, `fs_watch`, `timer` | Yes, only here |
 | `crates/wyndow-bench` | bin | Perf harness (T15): spawns test windows, scripts input, writes JSON | Minimal, for test windows |
 
 `wyndow-core` builds and tests on any OS; CI runs everything on `windows-latest`.
 
 ## Crates
 
-Allowed without asking: `windows` (Win32, DWM, DComp, Composition features as needed), `crossbeam-channel`, `slotmap`, `serde`, `serde_json`, `serde_yaml_ng` (or another maintained serde YAML crate: ask if this one is unsuitable), `schemars`, `tungstenite` (blocking, no TLS), `log`, `bitflags`, `smallvec`, `thiserror`, `criterion` (dev), `insta` (dev). Anything else: ask.
+Allowed without asking: `windows` (Win32, DWM, DComp, Composition features as needed), `crossbeam-channel`, `slotmap`, `serde`, `serde_json`, `serde_yaml_ng` (or another maintained serde YAML crate: ask if this one is unsuitable), `schemars`, `tungstenite` (blocking, no TLS), `log`, `bitflags`, `smallvec`, `regex-lite` (D26), `thiserror`, `criterion` (dev), `insta` (dev). Anything else: ask.
 
 ## Threads
 

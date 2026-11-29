@@ -452,3 +452,34 @@ fn memory_of_100_windows() {
     println!("model for 100 windows: {total} bytes");
     assert!(total < 64 * 1024, "{total}");
 }
+
+#[test]
+fn floating_windows_nudge_and_cross_monitors() {
+    let mut model = model("", 2);
+    let a = open(&mut model, 1);
+    model.set_state(a, model.default_state(StateKind::Floating).into());
+    let at = |model: &Model| {
+        let rect = model.windows[a].floating_rect;
+        (rect.x, rect.y)
+    };
+    // 800x600 centred on 1920x1040.
+    assert_eq!(at(&model), (560, 220));
+    // 800 is 0.42 of the width: a third of the free 1120 px.
+    assert!(model.move_direction(a, Direction::Right));
+    assert_eq!(at(&model), (933, 220));
+    // Within reach of the edge: snaps to it.
+    assert!(model.move_direction(a, Direction::Right));
+    assert_eq!(at(&model), (1120, 220));
+    // From the edge: onto the next monitor, at its near edge.
+    assert!(model.move_direction(a, Direction::Right));
+    assert_eq!(at(&model), (1920, 220));
+    assert_eq!(focused_name(&model), "2");
+    assert_eq!(model.focused_window(), Some(a));
+    // 600 is 0.58 of the height: a third of the free 440 px.
+    assert!(model.move_direction(a, Direction::Up));
+    assert_eq!(at(&model), (1920, 74));
+    assert!(model.move_direction(a, Direction::Up));
+    assert_eq!(at(&model), (1920, 0));
+    // Nothing above.
+    assert!(!model.move_direction(a, Direction::Up));
+}

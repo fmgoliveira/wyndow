@@ -123,9 +123,6 @@ fn load_config(argument: Option<PathBuf>) -> Result<(Arc<Config>, PathBuf), Stri
     for warning in &loaded.warnings {
         log::warn!("config: {warning}");
     }
-    if !loaded.config.general.show_all_in_taskbar {
-        log::warn!("general.show_all_in_taskbar: false is not implemented yet");
-    }
     Ok((Arc::new(loaded.config), found.path))
 }
 

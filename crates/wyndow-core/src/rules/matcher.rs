@@ -3,19 +3,20 @@
 use crate::command::Command;
 use crate::config::Commands;
 
-/// A compiled regular expression.
-// Waiting on the choice of regex crate: until then no pattern compiles, which is
-// the D24 behaviour (warn, never match) applied to all of them.
+/// A compiled expression (`regex-lite`: the `regex` syntax without Unicode
+/// classes).
 #[derive(Clone, Debug)]
-pub enum Regex {}
+pub struct Regex(regex_lite::Regex);
 
 impl Regex {
-    pub fn new(_source: &str) -> Result<Regex, String> {
-        Err("regex support is not built in yet".into())
+    pub fn new(source: &str) -> Result<Regex, String> {
+        regex_lite::Regex::new(source)
+            .map(Regex)
+            .map_err(|error| error.to_string())
     }
 
-    fn is_match(&self, _value: &str) -> bool {
-        match *self {}
+    fn is_match(&self, value: &str) -> bool {
+        self.0.is_match(value)
     }
 }
 
@@ -158,6 +159,34 @@ mod tests {
         assert!(!matcher.is_match(window("Zebar", "a bar")));
         assert!(!matcher.is_match(window("zebar", "other")));
         assert!(!Matcher::default().is_match(window("zebar", "a bar")));
+    }
+
+    /// The expressions of the reference config, and the two that D24 is about.
+    #[test]
+    fn reference_expressions() {
+        let matches = |source: &str, value: &str| Pattern::regex(source, false).0.is_match(value);
+        assert!(matches("[Pp]icture.in.[Pp]icture", "Picture-in-Picture"));
+        assert!(matches(
+            r"HwndWrapper\[PowerToys\.PowerAccent.*?\]",
+            "HwndWrapper[PowerToys.PowerAccent;;1f]"
+        ));
+        assert!(matches(r".*? - Peek", "photo.png - Peek"));
+        assert!(!matches(r".*? - Peek", "Peekaboo"));
+        assert!(matches("spacedesk*", "spacedesk viewer"));
+        for (source, negated) in [
+            ("*Properties", false),
+            ("* Remote Desktop Connection", false),
+            ("*", true),
+        ] {
+            let (pattern, problem) = Pattern::regex(source, negated);
+            assert!(problem.is_some(), "{source}");
+            for value in ["", "x Properties", "pc - Remote Desktop Connection"] {
+                assert!(!pattern.is_match(value), "{source} {value}");
+            }
+        }
+        let excel = Pattern::regex("XLMAIN", true).0;
+        assert!(excel.is_match("NUIDialog"));
+        assert!(!excel.is_match("XLMAIN"));
     }
 
     #[test]

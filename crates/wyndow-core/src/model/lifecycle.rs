@@ -491,8 +491,10 @@ impl Model {
     /// `move --direction` within a workspace: swap with the neighbour. At the
     /// workspace's edge nothing happens until T21.
     pub fn move_direction(&mut self, window: WindowId, direction: Direction) -> bool {
-        if self.windows[window].state != WindowState::Tiling {
-            return false;
+        match self.windows[window].state.kind() {
+            StateKind::Tiling => {}
+            StateKind::Floating => return self.nudge(window, direction),
+            _ => return false,
         }
         let workspace = self.windows[window].workspace;
         let rects = self.tiled_rects(workspace);
@@ -505,6 +507,90 @@ impl Model {
             return false;
         };
         self.workspaces[workspace].tree.swap(window, other);
+        self.events.push(ModelEvent::LayoutChanged(workspace));
+        true
+    }
+
+    /// `move --direction` on a floating window, as GlazeWM does: a step that
+    /// depends on the window's share of the monitor, snapping to the edge when
+    /// close, and on to the next monitor from the edge.
+    /// <https://github.com/glzr-io/glazewm/blob/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src/commands/window/move_window_in_direction.rs>
+    fn nudge(&mut self, window: WindowId, direction: Direction) -> bool {
+        /// GlazeWM's snapping distance.
+        const SNAP: i32 = 15;
+        let workspace = self.windows[window].workspace;
+        let monitor = self.workspaces[workspace].monitor;
+        let area = self.monitors[monitor].work_area;
+        let rect = self.windows[window].floating_rect;
+        let snap = |rect: Rect, area: Rect, edge: Direction| match edge {
+            Direction::Up => Rect::new(rect.x, area.y, rect.w, rect.h),
+            Direction::Down => Rect::new(rect.x, area.bottom() - rect.h, rect.w, rect.h),
+            Direction::Left => Rect::new(area.x, rect.y, rect.w, rect.h),
+            Direction::Right => Rect::new(area.right() - rect.w, rect.y, rect.w, rect.h),
+        };
+        let on_edge = match direction {
+            Direction::Up => rect.y == area.y,
+            Direction::Down => rect.bottom() == area.bottom(),
+            Direction::Left => rect.x == area.x,
+            Direction::Right => rect.right() == area.right(),
+        };
+        if on_edge {
+            let Some(next) = self.monitor_in_direction(monitor, direction) else {
+                return false;
+            };
+            let Some(target) = self.displayed(next) else {
+                return false;
+            };
+            let area = self.monitors[next].work_area;
+            let snapped = snap(rect, area, direction.inverse());
+            let moved = Rect::new(
+                snapped.x.max(area.x),
+                snapped.y.max(area.y),
+                rect.w.min(area.w),
+                rect.h.min(area.h),
+            );
+            self.move_window_to(window, target);
+            self.windows[window].floating_rect = moved;
+            self.focus_window(window);
+            return true;
+        }
+        let (whole, length) = match direction.axis() {
+            Axis::Horizontal => (area.w, rect.w),
+            Axis::Vertical => (area.h, rect.h),
+        };
+        let share = length as f32 / whole.max(1) as f32;
+        let divisor = if share < 0.2 {
+            5
+        } else if share < 0.4 {
+            4
+        } else if share < 0.6 {
+            3
+        } else {
+            2
+        };
+        let step = (whole - length) / divisor;
+        let close_to_edge = match direction {
+            Direction::Up => rect.y - step - SNAP < area.y,
+            Direction::Down => rect.bottom() + step + SNAP > area.bottom(),
+            Direction::Left => rect.x - step - SNAP < area.x,
+            Direction::Right => rect.right() + step + SNAP > area.right(),
+        };
+        let beyond_the_other_edge = match direction {
+            Direction::Up => rect.bottom() > area.bottom(),
+            Direction::Down => rect.y < area.y,
+            Direction::Left => rect.right() > area.right(),
+            Direction::Right => rect.x < area.x,
+        };
+        let signed = if direction.is_forward() { step } else { -step };
+        self.windows[window].floating_rect = if close_to_edge {
+            snap(rect, area, direction)
+        } else if beyond_the_other_edge {
+            snap(rect, area, direction.inverse())
+        } else if direction.axis() == Axis::Horizontal {
+            Rect::new(rect.x + signed, rect.y, rect.w, rect.h)
+        } else {
+            Rect::new(rect.x, rect.y + signed, rect.w, rect.h)
+        };
         self.events.push(ModelEvent::LayoutChanged(workspace));
         true
     }
