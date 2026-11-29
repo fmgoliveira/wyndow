@@ -1,0 +1,819 @@
+{
+  "$defs": {
+    "Animations": {
+      "properties": {
+        "enabled": {
+          "default": null,
+          "description": "Absent: off when Windows' animation effects are off.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "events": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EventAnimation"
+          },
+          "description": "Per-event overrides of the `events` section of `tokens.yaml`.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "BindingMode": {
+      "properties": {
+        "display_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keybindings": {
+          "items": {
+            "$ref": "#/$defs/Keybinding"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BorderEffect": {
+      "properties": {
+        "color": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CenterFocused": {
+      "enum": [
+        "never",
+        "always",
+        "on_overflow"
+      ],
+      "type": "string"
+    },
+    "CornerEffect": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CornerStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CornerStyle": {
+      "enum": [
+        "square",
+        "rounded",
+        "small_rounded"
+      ],
+      "type": "string"
+    },
+    "CursorJump": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "trigger": {
+          "$ref": "#/$defs/CursorJumpTrigger"
+        }
+      },
+      "type": "object"
+    },
+    "CursorJumpTrigger": {
+      "enum": [
+        "monitor_focus",
+        "window_focus"
+      ],
+      "type": "string"
+    },
+    "Edge": {
+      "enum": [
+        "top",
+        "bottom",
+        "left",
+        "right",
+        "center"
+      ],
+      "type": "string"
+    },
+    "EventAnimation": {
+      "properties": {
+        "curve": {
+          "default": null,
+          "description": "4 numbers, a `curve.*` or `spring.*` token name, or `{stiffness, damping}`."
+        },
+        "duration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A `duration.*` token name, `$token` or a duration such as `180ms`."
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Keyframe"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Keyframe"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FloatingDefaults": {
+      "properties": {
+        "centered": {
+          "default": true,
+          "type": "boolean"
+        },
+        "shown_on_top": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "FullscreenDefaults": {
+      "properties": {
+        "maximized": {
+          "default": true,
+          "type": "boolean"
+        },
+        "shown_on_top": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Gaps": {
+      "properties": {
+        "inner_gap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outer_gap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OuterGap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale_with_dpi": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "General": {
+      "properties": {
+        "config_reload_commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cursor_jump": {
+          "$ref": "#/$defs/CursorJump"
+        },
+        "focus_follows_cursor": {
+          "default": false,
+          "type": "boolean"
+        },
+        "hide_method": {
+          "$ref": "#/$defs/HideMethod"
+        },
+        "show_all_in_taskbar": {
+          "default": false,
+          "type": "boolean"
+        },
+        "shutdown_commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "startup_commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "toggle_workspace_on_refocus": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "HideMethod": {
+      "enum": [
+        "cloak",
+        "hide"
+      ],
+      "type": "string"
+    },
+    "HideTitleBar": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "InitialState": {
+      "enum": [
+        "tiling",
+        "floating"
+      ],
+      "type": "string"
+    },
+    "Ipc": {
+      "properties": {
+        "glazewm_compat": {
+          "default": true,
+          "type": "boolean"
+        },
+        "pipe": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Keybinding": {
+      "properties": {
+        "bindings": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Keyframe": {
+      "properties": {
+        "opacity": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "scale": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Layout": {
+      "properties": {
+        "default_split_ratio": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "split": {
+          "$ref": "#/$defs/SplitMode"
+        }
+      },
+      "type": "object"
+    },
+    "MatchValue": {
+      "description": "Exactly one of the keys must be set.",
+      "properties": {
+        "equals": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "includes": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "not_equals": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "not_regex": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "regex": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OuterGap": {
+      "properties": {
+        "bottom": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Overlays": {
+      "properties": {
+        "binding_mode_pill": {
+          "default": true,
+          "type": "boolean"
+        },
+        "presel": {
+          "default": true,
+          "type": "boolean"
+        },
+        "resize_guide": {
+          "default": true,
+          "type": "boolean"
+        },
+        "scroll_previews": {
+          "default": true,
+          "type": "boolean"
+        },
+        "toasts": {
+          "$ref": "#/$defs/Toasts"
+        }
+      },
+      "type": "object"
+    },
+    "Perf": {
+      "properties": {
+        "device_idle_release": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keep_device_warm": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Scalar": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        }
+      ],
+      "description": "A value written as a string or as a bare number."
+    },
+    "Scratchpad": {
+      "properties": {
+        "edge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Edge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hide_on_focus_loss": {
+          "default": true,
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "items": {
+            "$ref": "#/$defs/Scalar"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Scroll": {
+      "properties": {
+        "center_focused": {
+          "$ref": "#/$defs/CenterFocused"
+        },
+        "column_width": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SplitMode": {
+      "enum": [
+        "cursor",
+        "longest"
+      ],
+      "type": "string"
+    },
+    "StateDefaults": {
+      "properties": {
+        "floating": {
+          "$ref": "#/$defs/FloatingDefaults"
+        },
+        "fullscreen": {
+          "$ref": "#/$defs/FullscreenDefaults"
+        }
+      },
+      "type": "object"
+    },
+    "SwitchStyle": {
+      "enum": [
+        "slide",
+        "fade",
+        "none"
+      ],
+      "type": "string"
+    },
+    "Toasts": {
+      "enum": [
+        "errors",
+        "all",
+        "none"
+      ],
+      "type": "string"
+    },
+    "Transparency": {
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "opacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Scalar"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WindowBehavior": {
+      "properties": {
+        "initial_state": {
+          "$ref": "#/$defs/InitialState"
+        },
+        "state_defaults": {
+          "$ref": "#/$defs/StateDefaults"
+        }
+      },
+      "type": "object"
+    },
+    "WindowEffect": {
+      "properties": {
+        "border": {
+          "$ref": "#/$defs/BorderEffect"
+        },
+        "corner_style": {
+          "$ref": "#/$defs/CornerEffect"
+        },
+        "hide_title_bar": {
+          "$ref": "#/$defs/HideTitleBar"
+        },
+        "transparency": {
+          "$ref": "#/$defs/Transparency"
+        }
+      },
+      "type": "object"
+    },
+    "WindowEffects": {
+      "properties": {
+        "focused_window": {
+          "$ref": "#/$defs/WindowEffect"
+        },
+        "other_windows": {
+          "$ref": "#/$defs/WindowEffect"
+        }
+      },
+      "type": "object"
+    },
+    "WindowMatch": {
+      "properties": {
+        "window_class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatchValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "window_process": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatchValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "window_title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MatchValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WindowRule": {
+      "properties": {
+        "commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "match": {
+          "items": {
+            "$ref": "#/$defs/WindowMatch"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Workspace": {
+      "properties": {
+        "bind_to_monitor": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "display_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keep_alive": {
+          "default": false,
+          "type": "boolean"
+        },
+        "layout": {
+          "$ref": "#/$defs/WorkspaceLayout"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scroll": {
+          "$ref": "#/$defs/Scroll"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "WorkspaceLayout": {
+      "enum": [
+        "tree",
+        "scroll"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "animations": {
+      "$ref": "#/$defs/Animations"
+    },
+    "binding_modes": {
+      "items": {
+        "$ref": "#/$defs/BindingMode"
+      },
+      "type": "array"
+    },
+    "gaps": {
+      "$ref": "#/$defs/Gaps"
+    },
+    "general": {
+      "$ref": "#/$defs/General"
+    },
+    "ipc": {
+      "$ref": "#/$defs/Ipc"
+    },
+    "keybindings": {
+      "items": {
+        "$ref": "#/$defs/Keybinding"
+      },
+      "type": "array"
+    },
+    "layout": {
+      "$ref": "#/$defs/Layout"
+    },
+    "overlays": {
+      "$ref": "#/$defs/Overlays"
+    },
+    "perf": {
+      "$ref": "#/$defs/Perf"
+    },
+    "scratchpads": {
+      "items": {
+        "$ref": "#/$defs/Scratchpad"
+      },
+      "type": "array"
+    },
+    "theme": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "Token overrides, e.g. `color.accent: \"#ff9900\"` (`docs/design/tokens.yaml`).",
+      "type": "object"
+    },
+    "window_behavior": {
+      "$ref": "#/$defs/WindowBehavior"
+    },
+    "window_effects": {
+      "$ref": "#/$defs/WindowEffects"
+    },
+    "window_rules": {
+      "items": {
+        "$ref": "#/$defs/WindowRule"
+      },
+      "type": "array"
+    },
+    "workspaces": {
+      "items": {
+        "$ref": "#/$defs/Workspace"
+      },
+      "type": "array"
+    }
+  },
+  "title": "Config",
+  "type": "object"
+}
