@@ -225,6 +225,27 @@ impl<'a> Args<'a> {
     }
 }
 
+/// Splits a `shell-exec` line into the program and its arguments, as GlazeWM
+/// does: a quoted program, else a first word without a path separator, else the
+/// shortest run of words naming a file.
+/// <https://github.com/glzr-io/glazewm/blob/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src/commands/general/shell_exec.rs>
+pub fn split_program(line: &str, is_file: impl Fn(&str) -> bool) -> Option<(String, String)> {
+    let line = line.trim();
+    if let Some(rest) = line.strip_prefix('"') {
+        let (program, arguments) = rest.split_once('"')?;
+        return Some((program.to_owned(), arguments.trim().to_owned()));
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let first = words.first()?;
+    if !first.contains(['/', '\\']) {
+        return Some(((*first).to_owned(), words[1..].join(" ")));
+    }
+    (1..=words.len()).find_map(|count| {
+        let program = words[..count].join(" ");
+        is_file(&program).then(|| (program, words[count..].join(" ")))
+    })
+}
+
 impl FromStr for Command {
     type Err = ParseError;
 
@@ -452,6 +473,25 @@ mod tests {
             parse("shell-exec taskkill /IM  Raycast.exe /F"),
             Command::ShellExec("taskkill /IM  Raycast.exe /F".into())
         );
+    }
+
+    #[test]
+    fn splits_the_program_from_its_arguments() {
+        let split =
+            |line: &str| split_program(line, |path| path == r"C:\Program Files\Git\git-bash.exe");
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(
+            split("taskkill /IM Raycast.exe /F"),
+            pair("taskkill", "/IM Raycast.exe /F")
+        );
+        assert_eq!(split(r#""C:\a b\c.exe" -x"#), pair(r"C:\a b\c.exe", "-x"));
+        assert_eq!(
+            split(r"C:\Program Files\Git\git-bash.exe --cd=x"),
+            pair(r"C:\Program Files\Git\git-bash.exe", "--cd=x")
+        );
+        assert_eq!(split(r"C:\nope\x.exe"), None);
+        assert_eq!(split("  "), None);
+        assert_eq!(split("\"unterminated"), None);
     }
 
     #[test]

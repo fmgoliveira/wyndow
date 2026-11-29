@@ -5,13 +5,14 @@
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, SYSTEMTIME,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, SYSTEMTIME, WPARAM,
 };
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, SetConsoleCtrlHandler,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
+use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
 use windows::core::{BOOL, w};
 
 /// Holds the named mutex that marks the running instance (D23).
@@ -63,7 +64,18 @@ pub fn on_interrupt(action: impl Fn() + Send + Sync + 'static) {
     }
 }
 
-pub fn local_time() -> SYSTEMTIME {
+pub fn current_thread_id() -> u32 {
+    // SAFETY: no arguments.
+    unsafe { GetCurrentThreadId() }
+}
+
+/// Ends the message loop of a thread.
+pub fn post_quit(thread: u32) -> bool {
+    // SAFETY: a thread message with no pointers.
+    unsafe { PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
+fn local_time() -> SYSTEMTIME {
     // SAFETY: no arguments.
     unsafe { GetLocalTime() }
 }

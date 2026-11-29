@@ -101,6 +101,32 @@ impl Model {
         Some(id)
     }
 
+    /// Remembers a window an `ignore` rule matched, without touching it.
+    pub fn manage_ignored(&mut self, new: NewWindow) {
+        if self.by_hwnd.contains_key(&new.hwnd) {
+            return;
+        }
+        let workspace = self.focused_workspace;
+        let id = self.windows.insert(Window {
+            hwnd: new.hwnd,
+            process: new.process.into(),
+            class: new.class.into(),
+            title: new.title.into(),
+            state: WindowState::Ignored,
+            prev_state: None,
+            floating_rect: new.rect,
+            min_size: None,
+            maximizable: new.maximizable,
+            workspace,
+            done_rules: Vec::new(),
+            position: None,
+            applied: None,
+            cloaked: false,
+            on_top: false,
+        });
+        self.by_hwnd.insert(new.hwnd, id);
+    }
+
     fn initial_state(&self, new: &NewWindow, monitor: MonitorId) -> WindowState {
         let restored = {
             let covers = {
