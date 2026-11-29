@@ -1,0 +1,337 @@
+//! The state Core owns: monitors, workspaces, windows and focus.
+//!
+//! Operations change the model; [`Model::commit`] then returns the [`Effect`]s
+//! that make the screen match it, and only those that changed.
+//!
+//! Workspace and window behaviour follows GlazeWM (D14), as read in its source
+//! at commit `5709ad0a`:
+//! <https://github.com/glzr-io/glazewm/tree/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src>
+
+mod lifecycle;
+mod sync;
+mod workspaces;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use slotmap::{SlotMap, new_key_type};
+
+use crate::config::{Config, raw};
+use crate::geom::{Point, Rect};
+use crate::layout::{Gaps, Position, Tree, WindowId};
+
+pub use lifecycle::{Neighbourhood, NewWindow};
+pub use sync::{Effect, ModelEvent, Placement};
+
+new_key_type! {
+    pub struct MonitorId;
+    pub struct WorkspaceId;
+}
+
+/// A top-level window handle. Windows handles fit in 32 bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Hwnd(pub isize);
+
+/// What a window goes back to after being minimized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restored {
+    Tiling,
+    Floating { centered: bool, on_top: bool },
+    Fullscreen { maximized: bool, on_top: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowState {
+    Tiling,
+    Floating {
+        centered: bool,
+        on_top: bool,
+    },
+    Fullscreen {
+        maximized: bool,
+        on_top: bool,
+    },
+    Minimized {
+        prev: Restored,
+    },
+    /// Shown but not yet settled (T16).
+    Pending,
+    /// Matched an `ignore` rule: left alone.
+    Ignored,
+}
+
+/// The state without its options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateKind {
+    Tiling,
+    Floating,
+    Fullscreen,
+    Minimized,
+    Other,
+}
+
+impl WindowState {
+    pub fn kind(self) -> StateKind {
+        match self {
+            WindowState::Tiling => StateKind::Tiling,
+            WindowState::Floating { .. } => StateKind::Floating,
+            WindowState::Fullscreen { .. } => StateKind::Fullscreen,
+            WindowState::Minimized { .. } => StateKind::Minimized,
+            WindowState::Pending | WindowState::Ignored => StateKind::Other,
+        }
+    }
+
+    fn restored(self) -> Option<Restored> {
+        match self {
+            WindowState::Tiling => Some(Restored::Tiling),
+            WindowState::Floating { centered, on_top } => {
+                Some(Restored::Floating { centered, on_top })
+            }
+            WindowState::Fullscreen { maximized, on_top } => {
+                Some(Restored::Fullscreen { maximized, on_top })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl From<Restored> for WindowState {
+    fn from(restored: Restored) -> WindowState {
+        match restored {
+            Restored::Tiling => WindowState::Tiling,
+            Restored::Floating { centered, on_top } => WindowState::Floating { centered, on_top },
+            Restored::Fullscreen { maximized, on_top } => {
+                WindowState::Fullscreen { maximized, on_top }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Window {
+    pub hwnd: Hwnd,
+    pub process: Box<str>,
+    pub class: Box<str>,
+    pub title: Box<str>,
+    pub state: WindowState,
+    /// The state before the current one, for toggles.
+    pub prev_state: Option<Restored>,
+    /// Visual rect used while floating.
+    pub floating_rect: Rect,
+    /// Set by T17.
+    pub min_size: Option<(i32, i32)>,
+    pub maximizable: bool,
+    pub workspace: WorkspaceId,
+    /// Indices of the window rules already run on it.
+    pub done_rules: Vec<u16>,
+    /// Where it was in the tree, while it is not tiled.
+    position: Option<Position>,
+    /// What was last applied to the screen.
+    applied: Option<Placement>,
+    cloaked: bool,
+    on_top: bool,
+}
+
+#[derive(Debug)]
+pub struct Workspace {
+    pub name: Arc<str>,
+    pub display_name: Option<Arc<str>>,
+    pub monitor: MonitorId,
+    pub layout: raw::WorkspaceLayout,
+    pub tree: Tree,
+    /// Most recently focused first; ignored windows are not listed.
+    pub windows: Vec<WindowId>,
+    /// Position in `workspaces:` of the config.
+    pub order: usize,
+    pub keep_alive: bool,
+}
+
+#[derive(Debug)]
+pub struct Monitor {
+    pub device: String,
+    pub rect: Rect,
+    pub work_area: Rect,
+    pub dpi: u32,
+    pub primary: bool,
+    /// Most recently displayed first: the first one is on screen.
+    pub workspaces: Vec<WorkspaceId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MonitorInfo {
+    pub device: String,
+    pub rect: Rect,
+    pub work_area: Rect,
+    pub dpi: u32,
+    pub primary: bool,
+}
+
+pub struct Model {
+    config: Arc<Config>,
+    pub monitors: SlotMap<MonitorId, Monitor>,
+    /// Left to right, then top to bottom: `bind_to_monitor` indexes this.
+    pub monitor_order: Vec<MonitorId>,
+    pub workspaces: SlotMap<WorkspaceId, Workspace>,
+    pub windows: SlotMap<WindowId, Window>,
+    by_hwnd: HashMap<Hwnd, WindowId>,
+    focused_workspace: WorkspaceId,
+    recent_workspace: Option<Arc<str>>,
+    pub paused: bool,
+    /// The cursor as of the event being handled.
+    pub cursor: Point,
+    events: Vec<ModelEvent>,
+    /// Effects that are one-off actions rather than differences in state.
+    actions: Vec<Effect>,
+    focus_requested: bool,
+    jump_requested: bool,
+}
+
+impl Model {
+    /// A model with one displayed workspace per monitor.
+    pub fn new(config: Arc<Config>, monitors: Vec<MonitorInfo>) -> Model {
+        let mut model = Model {
+            config,
+            monitors: SlotMap::with_key(),
+            monitor_order: Vec::new(),
+            workspaces: SlotMap::with_key(),
+            windows: SlotMap::with_key(),
+            by_hwnd: HashMap::new(),
+            focused_workspace: WorkspaceId::default(),
+            recent_workspace: None,
+            paused: false,
+            cursor: Point::default(),
+            events: Vec::new(),
+            actions: Vec::new(),
+            focus_requested: false,
+            jump_requested: false,
+        };
+        for info in monitors {
+            let id = model.monitors.insert(Monitor {
+                device: info.device,
+                rect: info.rect,
+                work_area: info.work_area,
+                dpi: info.dpi,
+                primary: info.primary,
+                workspaces: Vec::new(),
+            });
+            model.monitor_order.push(id);
+        }
+        let monitors = &model.monitors;
+        model
+            .monitor_order
+            .sort_by_key(|id| (monitors[*id].rect.x, monitors[*id].rect.y));
+        for monitor in model.monitor_order.clone() {
+            model.populate_monitor(monitor);
+        }
+        let primary = model
+            .monitor_order
+            .iter()
+            .copied()
+            .find(|id| model.monitors[*id].primary)
+            .or_else(|| model.monitor_order.first().copied());
+        if let Some(workspace) = primary.and_then(|monitor| model.displayed(monitor)) {
+            model.focused_workspace = workspace;
+        }
+        model.events.clear();
+        model
+    }
+
+    pub fn config(&self) -> &Arc<Config> {
+        &self.config
+    }
+
+    pub fn window_by_hwnd(&self, hwnd: Hwnd) -> Option<WindowId> {
+        self.by_hwnd.get(&hwnd).copied()
+    }
+
+    pub fn focused_workspace(&self) -> WorkspaceId {
+        self.focused_workspace
+    }
+
+    pub fn recent_workspace(&self) -> Option<&str> {
+        self.recent_workspace.as_deref()
+    }
+
+    /// The most recently focused window of the focused workspace.
+    pub fn focused_window(&self) -> Option<WindowId> {
+        self.focus_of(self.focused_workspace)
+    }
+
+    pub fn focus_of(&self, workspace: WorkspaceId) -> Option<WindowId> {
+        let first = *self.workspaces.get(workspace)?.windows.first()?;
+        // Minimized windows sink to the back, so this means all are minimized.
+        (self.windows[first].state.kind() != StateKind::Minimized).then_some(first)
+    }
+
+    pub fn displayed(&self, monitor: MonitorId) -> Option<WorkspaceId> {
+        self.monitors.get(monitor)?.workspaces.first().copied()
+    }
+
+    pub fn is_displayed(&self, workspace: WorkspaceId) -> bool {
+        self.workspaces
+            .get(workspace)
+            .is_some_and(|ws| self.displayed(ws.monitor) == Some(workspace))
+    }
+
+    pub fn monitor_at(&self, point: Point) -> Option<MonitorId> {
+        self.monitor_order
+            .iter()
+            .copied()
+            .find(|id| self.monitors[*id].rect.contains(point))
+    }
+
+    /// The monitor sharing the most area with `rect`, else the first one.
+    pub fn monitor_for_rect(&self, rect: Rect) -> Option<MonitorId> {
+        self.monitor_order
+            .iter()
+            .copied()
+            .filter(|id| self.monitors[*id].rect.overlap(rect) > 0)
+            .max_by_key(|id| self.monitors[*id].rect.overlap(rect))
+            .or_else(|| self.monitor_order.first().copied())
+    }
+
+    pub fn gaps(&self, monitor: MonitorId) -> Gaps {
+        let monitor = &self.monitors[monitor];
+        Gaps::resolve(
+            &self.config.theme,
+            monitor.work_area,
+            monitor.dpi,
+            self.config.gaps_scale_with_dpi,
+        )
+    }
+
+    /// The tiled rects of a workspace.
+    pub fn tiled_rects(&self, workspace: WorkspaceId) -> crate::layout::Rects {
+        let ws = &self.workspaces[workspace];
+        ws.tree
+            .compute(self.monitors[ws.monitor].work_area, &self.gaps(ws.monitor))
+    }
+
+    /// Swaps in a reloaded config, keeping workspaces and windows.
+    pub fn set_config(&mut self, config: Arc<Config>) {
+        self.config = config;
+        for workspace in self.workspaces.values_mut() {
+            if let Some((order, found)) = self
+                .config
+                .workspaces
+                .iter()
+                .enumerate()
+                .find(|(_, w)| *w.name == *workspace.name)
+            {
+                workspace.order = order;
+                workspace.keep_alive = found.keep_alive;
+                workspace.display_name = found.display_name.as_deref().map(Arc::from);
+            } else {
+                // Removed from the config: destroyed once empty.
+                workspace.keep_alive = false;
+                workspace.order = usize::MAX;
+            }
+        }
+        self.destroy_empty_workspaces();
+        self.redraw();
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

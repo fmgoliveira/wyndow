@@ -1,0 +1,348 @@
+//! Workspace activation, focus and movement, as GlazeWM does them (D14).
+
+use std::sync::Arc;
+
+use super::{Effect, Model, ModelEvent, MonitorId, WindowState, Workspace, WorkspaceId};
+use crate::command::WorkspaceTarget;
+use crate::geom::Direction;
+use crate::layout::Tree;
+
+impl Model {
+    pub fn workspace_by_name(&self, name: &str) -> Option<WorkspaceId> {
+        self.workspaces
+            .iter()
+            .find(|(_, ws)| *ws.name == *name)
+            .map(|(id, _)| id)
+    }
+
+    /// Active workspaces in config order.
+    pub fn sorted_workspaces(&self) -> Vec<WorkspaceId> {
+        let mut all: Vec<WorkspaceId> = self.workspaces.keys().collect();
+        all.sort_by_key(|id| self.workspaces[*id].order);
+        all
+    }
+
+    /// Creates the workspace `name` (an index into the config) on `monitor`,
+    /// without displaying it unless the monitor has nothing else.
+    fn activate(&mut self, index: usize, monitor: MonitorId) -> WorkspaceId {
+        let config = &self.config.workspaces[index];
+        let id = self.workspaces.insert(Workspace {
+            name: Arc::from(config.name.as_str()),
+            display_name: config.display_name.as_deref().map(Arc::from),
+            monitor,
+            layout: config.layout,
+            tree: Tree::new(),
+            windows: Vec::new(),
+            order: index,
+            keep_alive: config.keep_alive,
+        });
+        self.monitors[monitor].workspaces.push(id);
+        self.events.push(ModelEvent::WorkspaceActivated(id));
+        id
+    }
+
+    fn monitor_index(&self, monitor: MonitorId) -> Option<u32> {
+        self.monitor_order
+            .iter()
+            .position(|id| *id == monitor)
+            .map(|index| index as u32)
+    }
+
+    fn inactive_configs(&self) -> impl Iterator<Item = (usize, Option<u32>)> {
+        self.config
+            .workspaces
+            .iter()
+            .enumerate()
+            .filter(|(_, config)| self.workspace_by_name(&config.name).is_none())
+            .map(|(index, config)| (index, config.bind_to_monitor))
+    }
+
+    /// The workspace to open on a monitor that has none: one bound to it, else
+    /// the first unbound one, else the first one.
+    fn config_for_monitor(&self, monitor: MonitorId) -> Option<usize> {
+        let index = self.monitor_index(monitor);
+        self.inactive_configs()
+            .find(|(_, bound)| *bound == index)
+            .or_else(|| self.inactive_configs().find(|(_, bound)| bound.is_none()))
+            .or_else(|| self.inactive_configs().next())
+            .map(|(index, _)| index)
+    }
+
+    pub(super) fn populate_monitor(&mut self, monitor: MonitorId) {
+        let index = self.monitor_index(monitor);
+        let bound: Vec<usize> = self
+            .inactive_configs()
+            .filter(|(at, bound)| *bound == index && self.config.workspaces[*at].keep_alive)
+            .map(|(at, _)| at)
+            .collect();
+        for config in bound {
+            self.activate(config, monitor);
+        }
+        if self.monitors[monitor].workspaces.is_empty() {
+            match self.config_for_monitor(monitor) {
+                Some(config) => {
+                    self.activate(config, monitor);
+                }
+                // More monitors than configured workspaces.
+                None => self.activate_unnamed(monitor),
+            }
+        }
+    }
+
+    fn activate_unnamed(&mut self, monitor: MonitorId) {
+        let mut number = 1;
+        let name = loop {
+            let name = number.to_string();
+            if self.workspace_by_name(&name).is_none()
+                && !self.config.workspaces.iter().any(|w| w.name == name)
+            {
+                break name;
+            }
+            number += 1;
+        };
+        let id = self.workspaces.insert(Workspace {
+            name: Arc::from(name),
+            display_name: None,
+            monitor,
+            layout: Default::default(),
+            tree: Tree::new(),
+            windows: Vec::new(),
+            order: usize::MAX,
+            keep_alive: false,
+        });
+        self.monitors[monitor].workspaces.push(id);
+        self.events.push(ModelEvent::WorkspaceActivated(id));
+    }
+
+    /// The workspace called `name`, activating it if needed: on its bound
+    /// monitor, else on the focused one.
+    fn ensure_workspace(&mut self, name: &str) -> Option<WorkspaceId> {
+        if let Some(id) = self.workspace_by_name(name) {
+            return Some(id);
+        }
+        let index = self.config.workspaces.iter().position(|w| w.name == name)?;
+        let monitor = self.config.workspaces[index]
+            .bind_to_monitor
+            .and_then(|bound| self.monitor_order.get(bound as usize).copied())
+            .unwrap_or(self.workspaces[self.focused_workspace].monitor);
+        Some(self.activate(index, monitor))
+    }
+
+    /// Resolves a target relative to `origin`. `None` means nothing to do.
+    fn resolve_target(
+        &mut self,
+        origin: WorkspaceId,
+        target: &WorkspaceTarget,
+        refocus_toggles: bool,
+    ) -> Option<WorkspaceId> {
+        match target {
+            WorkspaceTarget::Name(name) => {
+                if *self.workspaces[origin].name == **name {
+                    if !(refocus_toggles && self.config.general.toggle_workspace_on_refocus) {
+                        return None;
+                    }
+                    return self.resolve_target(origin, &WorkspaceTarget::Recent, false);
+                }
+                self.ensure_workspace(name)
+            }
+            WorkspaceTarget::Recent => {
+                let name = self.recent_workspace.clone()?;
+                self.ensure_workspace(&name)
+            }
+            WorkspaceTarget::NextActive | WorkspaceTarget::PrevActive => {
+                let active: Vec<WorkspaceId> = self
+                    .sorted_workspaces()
+                    .into_iter()
+                    .filter(|id| {
+                        *id == origin
+                            || !self.workspaces[*id].windows.is_empty()
+                            || self.is_displayed(*id)
+                    })
+                    .collect();
+                let at = active.iter().position(|id| *id == origin)?;
+                let step = if *target == WorkspaceTarget::NextActive {
+                    1
+                } else {
+                    active.len() - 1
+                };
+                Some(active[(at + step) % active.len()])
+            }
+            WorkspaceTarget::Next | WorkspaceTarget::Prev => {
+                let count = self.config.workspaces.len();
+                if count == 0 {
+                    return None;
+                }
+                let at = self.workspaces[origin].order.min(count - 1);
+                let step = if *target == WorkspaceTarget::Next {
+                    1
+                } else {
+                    count - 1
+                };
+                let name = self.config.workspaces[(at + step) % count].name.clone();
+                self.ensure_workspace(&name)
+            }
+        }
+    }
+
+    /// Puts a workspace on screen on its monitor.
+    pub(super) fn display(&mut self, workspace: WorkspaceId) {
+        let monitor = self.workspaces[workspace].monitor;
+        let list = &mut self.monitors[monitor].workspaces;
+        if let Some(at) = list.iter().position(|id| *id == workspace) {
+            list[..=at].rotate_right(1);
+        }
+    }
+
+    /// Displays and focuses a workspace.
+    pub(super) fn switch_to(&mut self, target: WorkspaceId) {
+        let origin = self.focused_workspace;
+        self.display(target);
+        self.focused_workspace = target;
+        if origin != target {
+            let from = self.workspaces.get(origin).map(|ws| ws.name.clone());
+            if from.is_some() {
+                self.recent_workspace = from;
+            }
+            self.events.push(ModelEvent::WorkspaceUpdated(target));
+            self.note_focus_move(origin, target);
+        }
+        self.destroy_empty_workspaces();
+    }
+
+    pub fn focus_workspace(&mut self, target: &WorkspaceTarget) {
+        let origin = self.focused_workspace;
+        let Some(target) = self.resolve_target(origin, target, true) else {
+            return;
+        };
+        self.switch_to(target);
+        self.focus_requested = true;
+        self.events.push(ModelEvent::FocusChanged);
+    }
+
+    /// Removes empty workspaces that are not displayed and not `keep_alive`.
+    pub(super) fn destroy_empty_workspaces(&mut self) {
+        let empty: Vec<WorkspaceId> = self
+            .workspaces
+            .iter()
+            .filter(|(id, ws)| {
+                !ws.keep_alive
+                    && ws.windows.is_empty()
+                    && !self.is_displayed(*id)
+                    && *id != self.focused_workspace
+                    && !self.windows.values().any(|w| w.workspace == *id)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in empty {
+            if let Some(ws) = self.workspaces.remove(id) {
+                self.monitors[ws.monitor].workspaces.retain(|w| *w != id);
+                self.events.push(ModelEvent::WorkspaceDeactivated(ws.name));
+            }
+        }
+    }
+
+    /// `move --workspace`: the focus stays where it was.
+    pub fn move_focused_to_workspace(&mut self, target: &WorkspaceTarget) {
+        let Some(window) = self.focused_window() else {
+            return;
+        };
+        let origin = self.windows[window].workspace;
+        let Some(target) = self.resolve_target(origin, target, false) else {
+            return;
+        };
+        if target == origin {
+            return;
+        }
+        self.move_window_to(window, target);
+        self.events.push(ModelEvent::WorkspaceUpdated(target));
+        self.focus_requested = true;
+        self.events.push(ModelEvent::FocusChanged);
+        self.destroy_empty_workspaces();
+    }
+
+    pub fn monitor_in_direction(
+        &self,
+        origin: MonitorId,
+        direction: Direction,
+    ) -> Option<MonitorId> {
+        let from = self.monitors[origin].rect;
+        self.monitor_order
+            .iter()
+            .copied()
+            .filter(|id| *id != origin)
+            .filter_map(|id| {
+                let to = self.monitors[id].rect;
+                if from.shared_edge(to, direction) == 0 {
+                    return None;
+                }
+                let distance = match direction {
+                    Direction::Left => from.x - to.x,
+                    Direction::Right => to.x - from.x,
+                    Direction::Up => from.y - to.y,
+                    Direction::Down => to.y - from.y,
+                };
+                (distance > 0).then_some((distance, id))
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, id)| id)
+    }
+
+    /// `move-workspace --direction`.
+    pub fn move_workspace(&mut self, direction: Direction) {
+        let workspace = self.focused_workspace;
+        let origin = self.workspaces[workspace].monitor;
+        let Some(target) = self.monitor_in_direction(origin, direction) else {
+            return;
+        };
+        self.monitors[origin].workspaces.retain(|w| *w != workspace);
+        self.monitors[target].workspaces.insert(0, workspace);
+        self.workspaces[workspace].monitor = target;
+        let area = self.monitors[target].work_area;
+        let windows = self.workspaces[workspace].windows.clone();
+        for id in windows {
+            let window = &mut self.windows[id];
+            let size = window.floating_rect;
+            window.floating_rect = area.centered(size.w, size.h);
+            window.applied = None;
+        }
+        if self.monitors[origin].workspaces.is_empty() {
+            self.populate_monitor(origin);
+        }
+        self.destroy_empty_workspaces();
+        self.events.push(ModelEvent::WorkspaceUpdated(workspace));
+        self.focus_requested = true;
+        // The cursor follows the workspace across monitors.
+        self.jump_requested = true;
+    }
+
+    /// Applies `cursor_jump` when focus goes from one workspace to another.
+    pub(super) fn note_focus_move(&mut self, from: WorkspaceId, to: WorkspaceId) {
+        let monitor = |id: WorkspaceId| self.workspaces.get(id).map(|ws| ws.monitor);
+        if monitor(from) != monitor(to) {
+            self.jump_requested = true;
+        }
+    }
+
+    /// `wm-toggle-pause`.
+    pub fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        if !self.paused {
+            self.redraw();
+        }
+        self.events.push(ModelEvent::PausedChanged);
+    }
+
+    /// `wm-redraw`: forget what was applied, so everything is applied again.
+    pub fn redraw(&mut self) {
+        for window in self.windows.values_mut() {
+            window.applied = None;
+        }
+        let shown: Vec<Effect> = self
+            .windows
+            .iter()
+            .filter(|(_, w)| w.state != WindowState::Ignored && self.is_displayed(w.workspace))
+            .map(|(_, w)| Effect::Uncloak(w.hwnd))
+            .collect();
+        self.actions.extend(shown);
+    }
+}
