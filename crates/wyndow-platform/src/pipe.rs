@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
+    CloseHandle, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -278,7 +278,15 @@ impl Server {
         // SAFETY: the overlapped struct is boxed and outlives the operation.
         let result = unsafe {
             let _ = ResetEvent(instance.read_event.0);
-            ConnectNamedPipe(instance.pipe, Some(&mut *instance.read_overlapped))
+            let result = ConnectNamedPipe(instance.pipe, Some(&mut *instance.read_overlapped));
+            match result {
+                // A client came and left before we listened: start over.
+                Err(error) if error.code() == ERROR_NO_DATA.to_hresult() => {
+                    let _ = DisconnectNamedPipe(instance.pipe);
+                    ConnectNamedPipe(instance.pipe, Some(&mut *instance.read_overlapped))
+                }
+                result => result,
+            }
         };
         match result {
             Err(error) if error.code() == ERROR_PIPE_CONNECTED.to_hresult() => {
@@ -322,6 +330,10 @@ impl Server {
         unsafe {
             let _ = CancelIo(instance.pipe);
             let mut done = 0;
+            if instance.reading {
+                let _ =
+                    GetOverlappedResult(instance.pipe, &*instance.read_overlapped, &mut done, true);
+            }
             if instance.writing.take().is_some() {
                 let _ = GetOverlappedResult(
                     instance.pipe,
