@@ -4,6 +4,7 @@
 //! spike-hooks run <label> [--minutes 10] [--delay 10] [--out file]
 //! spike-hooks cloak <title substring> [--seconds 30]
 //! spike-hooks uncloak <title substring>
+//! spike-hooks etl <trace.etl> <tid,tid,...> [--seconds 600]
 //! ```
 
 use std::io::Write;
@@ -12,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use spike_hooks::cloak::{Cloaker, cloaked_state};
-use spike_hooks::{hooks, win};
+use spike_hooks::{etl, hooks, win};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::core::BOOL;
@@ -98,6 +99,21 @@ fn run() -> Result<(), String> {
                 .and_then(|c| c.set(hwnd, false))
                 .map_err(|e| e.to_string())?;
             println!("DWMWA_CLOAKED = {}", cloaked_state(hwnd));
+        }
+        "etl" => {
+            let tids = args
+                .get(2)
+                .ok_or("etl <trace.etl> <tid,tid,...>")?
+                .split(',')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("thread ids: {e}"))?;
+            let seconds = option(&args, "--seconds")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(600.0);
+            for (tid, rate) in etl::count(target, tids, seconds)? {
+                println!("thread {tid}: {rate:.3} wakeups/s");
+            }
         }
         other => return Err(format!("unknown subcommand {other:?}")),
     }
