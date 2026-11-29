@@ -35,9 +35,21 @@ Notes on the table:
 
 - **Cost of keeping the device warm** (warm minus released): at most about 0.1 MiB of private working set in either variant, which is within the noise of these runs. B needs no Direct3D device.
 - "First frame" is from creating the overlay (first move only) and the proxy until `DwmFlush` returns.
-- A never updated late (0 missed compositor ticks by its thread), on an otherwise idle PC. Neither variant was measured under CPU load.
+- A never updated late (0 missed compositor ticks by its thread) on an otherwise idle PC. See the load test below.
 - `dwm.exe` private working set moved by -134 to +53 MiB between samples, unrelated to the variant, so it is left out.
 - The monitor runs at 120 Hz. The 144 Hz budget could not be measured.
+
+## Under CPU load
+
+22 normal-priority threads spinning (one per logical processor), moving the spike's own test window for about 1,280 frames.
+
+| Variant | Animating thread priority | Late updates | Late per 300 | Composed frames missed |
+|---|---|---|---|---|
+| A | normal | 9 | about 2.1 | 0 |
+| A | highest (`THREAD_PRIORITY_HIGHEST`) | 0 | 0 | 0 |
+| B | normal (no per-frame work) | 0 | 0 | 0 |
+
+"Late" counts compositor frames for which A's thread did not update in time, so the proxy stood still. At normal priority that is over the budget of 1 per 300.
 
 ## Clips
 
@@ -47,7 +59,7 @@ Zen, there and back: [variant A](clips/animation-zen-a.mp4), [variant B](clips/a
 
 1. **Cloaked windows give live thumbnails** in both variants. Zen's `requestAnimationFrame` counter and WezTerm's output keep advancing while the window is cloaked.
 2. **Win32 apps repaint at the new size while cloaked** (Zen, WezTerm, Explorer, VS Code), so the proxy shows the new layout stretched.
-3. **Settings does not.** After the `SetWindowPos`, its proxy keeps the old layout with an unpainted band on the right and bottom for the whole animation, and the real layout fades in after uncloaking. Both variants. Only one UWP app was tried. Whether it comes from cloaking has not been tested.
+3. **Settings does not.** After the `SetWindowPos`, its proxy keeps the old layout with an unpainted band on the right and bottom for the whole animation, and the real layout fades in after uncloaking. Both variants. Only one UWP app was tried. It is caused by cloaking: with the window left visible (`-NoCloak`), the proxy shows the new layout while it moves. Leaving it visible is no fix, because the click-through overlay does not hide the real window, which then shows at its destination during the whole move.
 4. **The proxy has no drop shadow.** The shadow disappears when the window is cloaked and comes back at the swap. No blank frame or jump was seen at the swap in the recordings.
 5. **B cannot change its source rect.** `DwmUpdateThumbnailProperties` returns `E_INVALIDARG` for the shared thumbnail id, so after the resize the spike swaps in a new shared visual.
 6. **B's requirements:** an `IDCompositionDesktopDevice` (`DCompositionCreateDevice2`; a version 1 device gives `E_NOINTERFACE`) and thumbnail flags `2`. The call is undocumented (D21).
@@ -62,7 +74,7 @@ Both composed every frame, and their memory is the same. B uses less CPU while a
 - A can change source rect and opacity every frame. B has to rebuild its visual to change the source, and its retargeting and opacity are unproven.
 - A had the earlier first frame (6 to 13 ms against 18 to 22 ms).
 
-The case for B is that DWM keeps animating even if Wyndow's thread is delayed. That was not stress-tested.
+The case for B, besides CPU, is that DWM keeps animating when Wyndow's thread is delayed. Under full CPU load A needed a raised thread priority to keep up, so **recommending A includes running the Animator thread at highest priority** (a T23 choice for the owner).
 
 ## Naming
 
@@ -73,4 +85,6 @@ The case for B is that DWM keeps animating even if Wyndow's thread is delayed. T
 ```
 cargo build --release -p spike-anim
 pwsh crates/spike-anim/measure.ps1
+pwsh crates/spike-anim/measure.ps1 -Apps settings -NoCloak -Quick
+pwsh crates/spike-anim/load.ps1
 ```

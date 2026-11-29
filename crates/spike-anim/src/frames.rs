@@ -6,6 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::{self, JoinHandle};
 
 use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+};
 
 pub struct Watch {
     stop: Arc<AtomicBool>,
@@ -36,6 +39,8 @@ impl Watch {
             let mut last_target = 0u64;
             // SAFETY: frame queries with owned out values.
             unsafe {
+                // Not to be starved by whatever load is being measured.
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
                 let mut next = DCompositionGetFrameId(COMPOSITION_FRAME_ID_COMPLETED).unwrap_or(0);
                 while !flag.load(Relaxed) {
                     DCompositionWaitForCompositorClock(None, 100);

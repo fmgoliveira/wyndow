@@ -10,7 +10,9 @@ param(
     [string[]] $Apps = @('zen', 'wezterm', 'explorer', 'code', 'settings'),
     [string] $Out = (Join-Path $env:TEMP 'wyndow-spike'),
     # Only the clips and the hidden-content check, to see that every app works.
-    [switch] $Quick
+    [switch] $Quick,
+    # Leave the window visible during the move, to see what cloaking changes.
+    [switch] $NoCloak
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot '..\..\target\release\spike-anim.exe' | Resolve-Path
@@ -105,6 +107,7 @@ try {
         foreach ($v in 'a', 'b') {
             Write-Host "=== $app, variant $v"
             $common = @('run', '--variant', $v, '--title', $title, '--from', $from, '--to', $to, '--backdrop', '--label', $app)
+            if ($NoCloak) { $common += '--no-cloak' }
             $record = Start-Process $ffmpeg -PassThru -NoNewWindow -RedirectStandardError (Join-Path $Out "$app-$v.ffmpeg.log") -ArgumentList @(
                 '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'ddagrab=framerate=60:output_idx=0:offset_x=60:offset_y=190:video_size=2760x1320',
                 '-t', '9', '-vf', '"hwdownload,format=bgra,scale=1280:-2"', '-c:v', 'libx264', '-crf', '28', '-pix_fmt', 'yuv420p', "`"$Out\$app-$v.mp4`"")

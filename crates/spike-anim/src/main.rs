@@ -3,10 +3,11 @@
 //! ```text
 //! spike-anim source [--tool]
 //! spike-anim backdrop
+//! spike-anim load [--seconds 300]
 //! spike-anim run --variant a|b --title <substring>
 //!     [--to x,y,w,h] [--seconds 10] [--warm 30] [--released 30]
 //!     [--no-cloak] [--shots <dir>] [--label <name>] [--out <file>]
-//!     [--from x,y,w,h] [--backdrop] [--once]
+//!     [--from x,y,w,h] [--backdrop] [--once] [--priority high]
 //! ```
 //!
 //! `run` moves the target there and back once through a proxy (cold start,
@@ -16,7 +17,8 @@
 //!
 //! `--from` places the window first. `--backdrop` hides the rest of the monitor
 //! and keeps the window on top, for clips. `--once` stops after there and back.
-//! Rects are visible bounds in screen pixels.
+//! Rects are visible bounds in screen pixels. `load` keeps every logical
+//! processor busy; `--priority high` raises the animating thread.
 
 mod frames;
 mod overlay;
@@ -36,7 +38,9 @@ use spike_hooks::{sys, win};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2};
-use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -353,6 +357,25 @@ fn default_destination(from: Rect, area: RECT) -> Rect {
     [x, 0.0, (width / 2.0).floor(), height]
 }
 
+/// Spins one normal-priority thread per logical processor for `seconds`.
+fn load(seconds: f64) {
+    let end = std::time::Instant::now() + Duration::from_secs_f64(seconds);
+    let count = thread::available_parallelism().map_or(1, |n| n.get());
+    println!("load: {count} busy threads for {seconds} s");
+    thread::scope(|scope| {
+        for _ in 0..count {
+            scope.spawn(move || {
+                let mut x = 0u64;
+                while std::time::Instant::now() < end {
+                    for i in 0..100_000u64 {
+                        x = std::hint::black_box(x.wrapping_add(i));
+                    }
+                }
+            });
+        }
+    });
+}
+
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let variant = match options.get("--variant") {
         Some("a") => Variant::A,
@@ -428,6 +451,10 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         1.0 / period
     );
     let cycles_per_ms = sys::cycles_per_ms();
+    if options.get("--priority") == Some("high") {
+        // SAFETY: the pseudo handle is the current thread.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)? };
+    }
     let mut run = Run {
         target,
         cloaker,
@@ -601,6 +628,10 @@ fn main() {
     let result = match options.args.first().map(String::as_str) {
         Some("source") => source::run(options.flag("--tool")).map_err(Into::into),
         Some("run") => run(&options),
+        Some("load") => {
+            load(options.number("--seconds", 300.0));
+            Ok(())
+        }
         Some("backdrop") => overlay::cover().map_err(Into::into),
         _ => Err("usage: see the top of main.rs".into()),
     };
