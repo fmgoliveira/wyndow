@@ -360,7 +360,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("--variant a|b".into()),
     };
     let title = options.get("--title").ok_or("--title <substring>")?;
-    let hwnd = win::find(title)?;
+    let hwnd = win::find(title, false)?;
     // SAFETY: plain queries on a window handle.
     if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
         if options.get("--from").is_none() {

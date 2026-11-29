@@ -6,6 +6,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
+use crate::cloak::cloaked_state;
+
 pub fn title(hwnd: HWND) -> String {
     let mut buffer = [0u16; 512];
     // SAFETY: the buffer length comes from the slice.
@@ -38,7 +40,8 @@ unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
 }
 
 /// The one visible top-level window whose title contains `needle` (any case).
-pub fn find(needle: &str) -> Result<HWND, String> {
+/// Cloaked windows count only with `cloaked`: suspended UWP apps leave some.
+pub fn find(needle: &str, cloaked: bool) -> Result<HWND, String> {
     let mut all: Vec<HWND> = Vec::new();
     // SAFETY: the callback only runs during this call.
     unsafe { EnumWindows(Some(collect), LPARAM(&raw mut all as isize)) }
@@ -47,6 +50,7 @@ pub fn find(needle: &str) -> Result<HWND, String> {
     let matches: Vec<HWND> = all
         .into_iter()
         .filter(|&h| title(h).to_lowercase().contains(&needle))
+        .filter(|&h| cloaked || cloaked_state(h) == 0)
         .collect();
     match matches[..] {
         [one] => Ok(one),
