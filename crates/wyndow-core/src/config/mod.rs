@@ -230,6 +230,11 @@ impl Compiler<'_> {
         let mut compiled = Vec::with_capacity(bindings.len());
         for (index, binding) in bindings.into_iter().enumerate() {
             let path = format!("{path}[{index}]");
+            for (at, chord) in binding.bindings.iter().enumerate() {
+                if let Err(message) = crate::keys::parse_chord(chord) {
+                    self.errors.push(format!("{path}.bindings[{at}]"), message);
+                }
+            }
             if let Some(commands) = self.commands(&format!("{path}.commands"), &binding.commands) {
                 compiled.push(Keybinding {
                     bindings: binding.bindings,

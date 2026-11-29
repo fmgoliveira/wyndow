@@ -964,6 +964,7 @@ version = "0.1.0"
 name = "wyndow-core"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
  "criterion",
  "insta",
  "schemars",
