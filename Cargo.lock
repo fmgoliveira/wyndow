@@ -21,6 +21,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spike-anim"
+version = "0.1.0"
+dependencies = [
+ "spike-hooks",
+ "windows",
+]
+
+[[package]]
 name = "spike-hooks"
 version = "0.1.0"
 dependencies = [

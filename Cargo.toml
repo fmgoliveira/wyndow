@@ -5,6 +5,7 @@ members = [
     "crates/wyndow-core",
     "crates/wyndow-platform",
     "crates/wyndow-bench",
+    "crates/spike-anim",
     "crates/spike-hooks",
 ]
 default-members = [
