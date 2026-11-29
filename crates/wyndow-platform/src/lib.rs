@@ -1,1 +1,14 @@
 //! Every Win32, DWM and COM call of Wyndow, behind safe wrappers.
+
+#![cfg(windows)]
+
+pub mod cloak;
+pub mod cursor;
+pub mod hooks;
+pub mod input;
+pub mod monitor;
+pub mod place;
+pub mod restore;
+pub mod shell;
+pub mod wait;
+pub mod window;

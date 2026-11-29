@@ -1,0 +1,389 @@
+//! The Input thread: a low-level keyboard hook that matches chords, and a Raw
+//! Input listener that notices when Windows has silently removed the hook.
+//!
+//! The hook only reads this thread's own state: Core replaces the binding table
+//! by sending it here and posting a thread message.
+
+#![allow(unsafe_code)]
+
+use std::cell::RefCell;
+use std::io;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, Sender};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+};
+use windows::Win32::UI::Input::{
+    GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
+    RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HHOOK,
+    HWND_MESSAGE, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
+    RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
+};
+use windows::core::w;
+use wyndow_core::bindings::Table;
+use wyndow_core::config::Commands;
+use wyndow_core::keys::Held;
+
+/// Marks input Wyndow injects itself, which the hook ignores.
+pub(crate) const OWN_INPUT: usize = 0x5759_4E44;
+
+/// An unassigned key. Pressing it while the Windows key is down stops the key's
+/// release from opening Start; see "menu mask key":
+/// <https://www.autohotkey.com/docs/v2/lib/A_MenuMaskKey.htm>
+const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
+/// How stale the hook may be, against Raw Input, before it counts as removed.
+const MISSED_AFTER: Duration = Duration::from_millis(100);
+
+const REFRESH: u32 = WM_APP;
+
+enum Message {
+    Table(Table),
+    /// For testing the watchdog.
+    Unhook,
+}
+
+/// Called from inside the hook: it must not block or allocate.
+pub type Sink = Box<dyn Fn(&Commands) + Send>;
+
+struct State {
+    table: Table,
+    sink: Sink,
+    hook: HHOOK,
+    seen: Instant,
+    reinstalled: Instant,
+    /// One bit per virtual key whose press we swallowed.
+    swallowed: [u64; 4],
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+fn held() -> Held {
+    let keys = [
+        (VK_LSHIFT, Held::LSHIFT),
+        (VK_RSHIFT, Held::RSHIFT),
+        (VK_LCONTROL, Held::LCTRL),
+        (VK_RCONTROL, Held::RCTRL),
+        (VK_LMENU, Held::LALT),
+        (VK_RMENU, Held::RALT),
+        (VK_LWIN, Held::LWIN),
+        (VK_RWIN, Held::RWIN),
+    ];
+    let mut held = Held::empty();
+    for (key, bit) in keys {
+        // SAFETY: no pointers.
+        if unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0 {
+            held |= bit;
+        }
+    }
+    held
+}
+
+fn key_input(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: OWN_INPUT,
+            },
+        },
+    }
+}
+
+fn mask_windows_key() {
+    let inputs = [
+        key_input(MASK_KEY, KEYBD_EVENT_FLAGS(0)),
+        key_input(MASK_KEY, KEYEVENTF_KEYUP),
+    ];
+    // SAFETY: the array and the element size match.
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+}
+
+/// Returns whether to swallow the key.
+fn on_key(key: u8, down: bool) -> bool {
+    let (word, bit) = (usize::from(key >> 6), 1u64 << (key & 63));
+    STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return false;
+        };
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        state.seen = Instant::now();
+        if !down {
+            let ours = state.swallowed[word] & bit != 0;
+            state.swallowed[word] &= !bit;
+            return ours;
+        }
+        let Some((chord, commands)) = state.table.find(key, held()) else {
+            state.swallowed[word] &= !bit;
+            return false;
+        };
+        (state.sink)(commands);
+        state.swallowed[word] |= bit;
+        if chord.uses_win() {
+            mask_windows_key();
+        }
+        true
+    })
+}
+
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // SAFETY: for `WH_KEYBOARD_LL` the lparam points at this struct.
+        let input = unsafe { *(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if input.dwExtraInfo != OWN_INPUT
+            && let Ok(key) = u8::try_from(input.vkCode)
+            && on_key(key, down)
+        {
+            return LRESULT(1);
+        }
+    }
+    // SAFETY: forwarding the arguments we were given.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+fn install_hook() -> windows::core::Result<HHOOK> {
+    // SAFETY: a static callback in this module.
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            Some(keyboard_hook),
+            Some(instance.into()),
+            0,
+        )
+    }
+}
+
+/// A Raw Input key press: has the hook seen the keyboard lately?
+fn check_hook() {
+    STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = state.as_mut() else { return };
+        let now = Instant::now();
+        // The hook runs before this message is read, so a live hook is fresh.
+        if now - state.seen <= MISSED_AFTER || now - state.reinstalled < Duration::from_secs(1) {
+            return;
+        }
+        // SAFETY: the old hook is ours; removing one that is gone only fails.
+        let _ = unsafe { UnhookWindowsHookEx(state.hook) };
+        match install_hook() {
+            Ok(hook) => {
+                log::warn!("the keyboard hook had been removed; installed it again");
+                state.hook = hook;
+                state.swallowed = [0; 4];
+            }
+            Err(error) => log::error!("cannot install the keyboard hook: {error}"),
+        }
+        state.seen = now;
+        state.reinstalled = now;
+    });
+}
+
+unsafe extern "system" fn window_procedure(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_INPUT {
+        let mut data = RAWINPUT::default();
+        let mut size = size_of::<RAWINPUT>() as u32;
+        // SAFETY: the buffer is a RAWINPUT and its size is passed.
+        let read = unsafe {
+            GetRawInputData(
+                HRAWINPUT(lparam.0 as *mut _),
+                RID_INPUT,
+                Some((&raw mut data).cast()),
+                &mut size,
+                size_of::<RAWINPUTHEADER>() as u32,
+            )
+        };
+        if read != u32::MAX && data.header.dwType == RIM_TYPEKEYBOARD.0 {
+            // SAFETY: the type says the union holds keyboard data.
+            let keyboard = unsafe { data.data.keyboard };
+            // Bit 0 of the flags marks a release. Our own mask key does not count.
+            if keyboard.Flags & 1 == 0 && keyboard.VKey != MASK_KEY.0 {
+                check_hook();
+            }
+        }
+    }
+    // SAFETY: forwarding the arguments; WM_INPUT must reach DefWindowProc.
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+fn listen_raw_input() -> windows::core::Result<()> {
+    let class = w!("wyndow.input");
+    // SAFETY: static class data; the message-only window lives with the thread.
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(window_procedure),
+            hInstance: instance.into(),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            class,
+            w!(""),
+            WINDOW_STYLE::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(instance.into()),
+            None,
+        )?;
+        // Generic desktop page, keyboard usage.
+        RegisterRawInputDevices(
+            &[RAWINPUTDEVICE {
+                usUsagePage: 1,
+                usUsage: 6,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: window,
+            }],
+            size_of::<RAWINPUTDEVICE>() as u32,
+        )
+    }
+}
+
+fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Sink, table: Table) {
+    let mut message = MSG::default();
+    // SAFETY: creates this thread's message queue so posts cannot be lost.
+    let _ = unsafe { PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE) };
+
+    let hook = match install_hook() {
+        Ok(hook) => hook,
+        Err(error) => {
+            let _ = ready.send(Err(error.to_string()));
+            return;
+        }
+    };
+    let now = Instant::now();
+    STATE.with(|state| {
+        *state.borrow_mut() = Some(State {
+            table,
+            sink,
+            hook,
+            seen: now,
+            reinstalled: now,
+            swallowed: [0; 4],
+        });
+    });
+    if let Err(error) = listen_raw_input() {
+        log::warn!("no keyboard hook watchdog: {error}");
+    }
+    // SAFETY: no arguments.
+    let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
+
+    // SAFETY: standard message loop over a local MSG; `GetMessageW` blocks.
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+        if message.hwnd.0.is_null() && message.message == REFRESH {
+            for update in messages.try_iter() {
+                STATE.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        match update {
+                            Message::Table(table) => state.table = table,
+                            Message::Unhook => {
+                                // SAFETY: our own hook.
+                                let _ = unsafe { UnhookWindowsHookEx(state.hook) };
+                                log::warn!("keyboard hook removed on request");
+                            }
+                        }
+                    }
+                });
+            }
+            continue;
+        }
+        // SAFETY: dispatching the message just received.
+        unsafe { DispatchMessageW(&message) };
+    }
+
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().take() {
+            // SAFETY: our own hook.
+            let _ = unsafe { UnhookWindowsHookEx(state.hook) };
+        }
+    });
+}
+
+/// The Input thread. Dropping it removes the hook and joins the thread.
+pub struct Input {
+    thread: u32,
+    messages: Sender<Message>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl Input {
+    pub fn spawn(table: Table, sink: Sink) -> io::Result<Input> {
+        let (messages, receiver) = crossbeam_channel::unbounded();
+        let (ready, started) = crossbeam_channel::bounded(1);
+        let join = std::thread::Builder::new()
+            .name("input".into())
+            .spawn(move || run(receiver, ready, sink, table))?;
+        let thread = started
+            .recv()
+            .map_err(io::Error::other)?
+            .map_err(io::Error::other)?;
+        Ok(Input {
+            thread,
+            messages,
+            join: Some(join),
+        })
+    }
+
+    fn send(&self, message: Message) {
+        if self.messages.send(message).is_ok() {
+            // SAFETY: a thread message with no pointers.
+            if let Err(error) =
+                unsafe { PostThreadMessageW(self.thread, REFRESH, WPARAM(0), LPARAM(0)) }
+            {
+                log::error!("cannot reach the input thread: {error}");
+            }
+        }
+    }
+
+    pub fn set_table(&self, table: Table) {
+        self.send(Message::Table(table));
+    }
+
+    pub fn remove_hook_for_testing(&self) {
+        self.send(Message::Unhook);
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        // SAFETY: a thread message with no pointers.
+        let posted = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if posted.is_ok()
+            && let Some(join) = self.join.take()
+        {
+            let _ = join.join();
+        }
+    }
+}

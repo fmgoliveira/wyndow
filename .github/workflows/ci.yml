@@ -37,6 +37,9 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: Desktop tests
+        run: cargo test -p wyndow-platform -- --ignored --nocapture --test-threads=1
+
       - name: Build
         run: cargo build --release
 
