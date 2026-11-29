@@ -21,8 +21,8 @@ use windows::Win32::System::Memory::{
 };
 use wyndow_core::geom::Rect;
 
-use crate::cloak;
 use crate::window::{self, Hwnd};
+use crate::{cloak, taskbar};
 
 const SIZE: usize = 4096;
 const MAGIC: u32 = u32::from_le_bytes(*b"WYR1");
@@ -31,6 +31,7 @@ const HEADER: usize = 16;
 const CLOAKED: u32 = 1;
 const HIDDEN: u32 = 2;
 const TOPMOST: u32 = 4;
+const NO_TAB: u32 = 8;
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -53,6 +54,8 @@ pub struct Entry {
     pub cloaked: bool,
     pub hidden: bool,
     pub topmost: bool,
+    /// Its taskbar button was removed.
+    pub no_tab: bool,
 }
 
 /// `%LOCALAPPDATA%\wyndow\restore.bin`.
@@ -159,6 +162,7 @@ impl Mapping {
                         cloaked: raw.flags & CLOAKED != 0,
                         hidden: raw.flags & HIDDEN != 0,
                         topmost: raw.flags & TOPMOST != 0,
+                        no_tab: raw.flags & NO_TAB != 0,
                     },
                 )
             })
@@ -180,6 +184,8 @@ impl Drop for Mapping {
 pub struct Guard {
     mapping: Mapping,
     slots: HashMap<Hwnd, usize>,
+    /// Hidden windows also leave the taskbar.
+    pub hide_from_taskbar: bool,
 }
 
 impl Guard {
@@ -192,6 +198,7 @@ impl Guard {
         Ok(Guard {
             mapping: Mapping::open(path)?,
             slots: HashMap::new(),
+            hide_from_taskbar: false,
         })
     }
 
@@ -257,14 +264,21 @@ impl Guard {
         if !cloak::cloak(hwnd) {
             self.set_flags(hwnd, 0, CLOAKED);
         } else if cloak::used_fallback(hwnd) {
+            // A hidden window has no taskbar button anyway.
             self.set_flags(hwnd, HIDDEN, 0);
+        } else if self.hide_from_taskbar {
+            self.set_flags(hwnd, NO_TAB, 0);
+            taskbar::set_visible(hwnd, false);
         }
     }
 
     pub fn uncloak(&mut self, hwnd: Hwnd) {
         cloak::uncloak(hwnd);
         if self.slots.contains_key(&hwnd) {
-            self.set_flags(hwnd, 0, CLOAKED | HIDDEN);
+            if self.entry(hwnd).is_some_and(|entry| entry.no_tab) {
+                taskbar::set_visible(hwnd, true);
+            }
+            self.set_flags(hwnd, 0, CLOAKED | HIDDEN | NO_TAB);
         }
     }
 
@@ -283,6 +297,9 @@ impl Guard {
         if window::exists(hwnd) {
             if raw.flags & CLOAKED != 0 {
                 cloak::uncloak(hwnd);
+            }
+            if raw.flags & NO_TAB != 0 {
+                taskbar::set_visible(hwnd, true);
             }
             if raw.flags & TOPMOST != 0 {
                 window::set_topmost(hwnd, false);
@@ -320,6 +337,9 @@ pub fn restore_all(path: &Path) -> io::Result<usize> {
             if entry.cloaked {
                 cloak::reveal(entry.hwnd, entry.hidden);
                 restored += 1;
+            }
+            if entry.no_tab {
+                taskbar::set_visible(entry.hwnd, true);
             }
             if entry.topmost {
                 window::set_topmost(entry.hwnd, false);

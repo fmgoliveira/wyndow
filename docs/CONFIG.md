@@ -15,7 +15,7 @@ Everything in `docs/reference/glazewm-config.yaml` must load and behave as in Gl
 | `general.toggle_workspace_on_refocus` | Supported | |
 | `general.cursor_jump.enabled`, `.trigger` | Supported | `monitor_focus` / `window_focus` |
 | `general.hide_method` | Supported | `cloak`; `hide` accepted, treated as `cloak`, warning |
-| `general.show_all_in_taskbar` | Supported | `true`: cloaked windows stay in the taskbar; `false`: Pending detail, ask in T12 if the cloak API does not cover it |
+| `general.show_all_in_taskbar` | Supported | `true`: cloaked windows stay in the taskbar; `false`: their buttons are removed with `ITaskbarList` while hidden (D29) |
 | `gaps.scale_with_dpi`, `inner_gap`, `outer_gap` | Supported | Feed `gap.*` tokens |
 | `window_effects.focused_window.*`, `other_windows.*` (`border`, `hide_title_bar`, `corner_style`, `transparency`) | Supported | Feed `color.*`, `corner.style`, `opacity.*` tokens (T19) |
 | `window_behavior.initial_state`, `state_defaults.floating.{centered, shown_on_top}`, `state_defaults.fullscreen.{maximized, shown_on_top}` | Supported | |

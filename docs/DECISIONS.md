@@ -29,6 +29,10 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D23 | Single instance | Default | A named mutex `Local\wyndow`. A second `wyndow.exe` with no subcommand exits with a message; with a subcommand it acts as the CLI client. |
 | D24 | Invalid regex in rules | Decided | A `regex`/`not_regex` that does not compile (e.g. `*Properties`) logs a warning naming the rule and never matches. No glob fallback; such rules are fixed in the config. |
 | D25 | Idle wakeups | Decided | The idle budget counts time with no input and no window events. Wakeups caused by other processes' window events (about 0.44 per second measured in T03, `research/hooks-and-cloak.md`) are within it. |
+| D26 | Regex crate | Decided | `regex-lite` for window rules: smaller than `regex`; no Unicode classes, so `\w` and friends are ASCII only. |
+| D27 | New window placement | Decided | A new window goes to the workspace displayed on the cursor's monitor. If the cursor is not over a tiled window there, the focused one is split along its longer side, new window right or bottom. |
+| D28 | Moving floating windows | Decided | `move --direction` nudges a floating window as GlazeWM does, onto the next monitor from an edge. |
+| D29 | Taskbar and IPC names | Decided | `show_all_in_taskbar: false` removes hidden windows' buttons with `ITaskbarList`. IPC replies use GlazeWM's field names (`docs/IPC.md`). |
 | P1 | License | Pending | None while the repo is private. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |

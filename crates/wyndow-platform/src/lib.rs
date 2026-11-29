@@ -12,6 +12,7 @@ pub mod place;
 pub mod process;
 pub mod restore;
 pub mod shell;
+pub mod taskbar;
 pub mod trace;
 pub mod wait;
 pub mod window;
