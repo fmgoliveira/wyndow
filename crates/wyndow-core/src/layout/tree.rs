@@ -1,0 +1,434 @@
+//! The binary split tree of one workspace (D5, D6). Its shape comes only from
+//! where each window was inserted.
+
+use slotmap::{Key, SlotMap, new_key_type};
+use smallvec::SmallVec;
+
+use super::Gaps;
+use crate::config::raw::SplitMode;
+use crate::geom::{Axis, Direction, Point, Rect};
+
+new_key_type! {
+    pub struct NodeId;
+    pub struct WindowId;
+}
+
+pub const MIN_RATIO: f32 = 0.1;
+pub const MAX_RATIO: f32 = 0.9;
+
+/// Tiled rects, without heap allocation up to 32 windows.
+pub type Rects = SmallVec<[(WindowId, Rect); 32]>;
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Leaf(WindowId),
+    /// `ratio` is the share of `a`, the left or top child.
+    Split {
+        axis: Axis,
+        ratio: f32,
+        a: NodeId,
+        b: NodeId,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    parent: NodeId,
+    kind: Kind,
+}
+
+/// Where a removed window was, so it can go back (minimize, float, fullscreen).
+#[derive(Clone, Copy, Debug)]
+pub struct Position {
+    sibling: NodeId,
+    axis: Axis,
+    ratio: f32,
+    was_first: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct Tree {
+    nodes: SlotMap<NodeId, Node>,
+    root: NodeId,
+}
+
+impl Tree {
+    pub fn new() -> Tree {
+        Tree::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.root.is_null()
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes
+            .values()
+            .filter(|node| matches!(node.kind, Kind::Leaf(_)))
+            .count()
+    }
+
+    pub fn contains(&self, window: WindowId) -> bool {
+        self.leaf(window).is_some()
+    }
+
+    fn leaf(&self, window: WindowId) -> Option<NodeId> {
+        self.nodes
+            .iter()
+            .find(|(_, node)| matches!(node.kind, Kind::Leaf(id) if id == window))
+            .map(|(id, _)| id)
+    }
+
+    /// The windows, left to right and top to bottom.
+    pub fn windows(&self) -> SmallVec<[WindowId; 32]> {
+        let mut windows = SmallVec::new();
+        let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
+        if !self.root.is_null() {
+            stack.push(self.root);
+        }
+        while let Some(id) = stack.pop() {
+            match self.nodes[id].kind {
+                Kind::Leaf(window) => windows.push(window),
+                Kind::Split { a, b, .. } => {
+                    stack.push(b);
+                    stack.push(a);
+                }
+            }
+        }
+        windows
+    }
+
+    /// Makes `new` the only window of an empty tree. Returns false otherwise.
+    pub fn insert_root(&mut self, new: WindowId) -> bool {
+        if !self.root.is_null() {
+            return false;
+        }
+        self.root = self.nodes.insert(Node {
+            parent: NodeId::null(),
+            kind: Kind::Leaf(new),
+        });
+        true
+    }
+
+    /// Splits `target`'s leaf, putting `new` on `side` of it. `ratio` is the
+    /// share of the left or top half.
+    pub fn insert_beside(
+        &mut self,
+        target: WindowId,
+        new: WindowId,
+        side: Direction,
+        ratio: f32,
+    ) -> bool {
+        let Some(leaf) = self.leaf(target) else {
+            return false;
+        };
+        self.split_node(leaf, new, side.axis(), !side.is_forward(), ratio);
+        true
+    }
+
+    /// Replaces `node` by a split of it and a new leaf.
+    fn split_node(&mut self, node: NodeId, new: WindowId, axis: Axis, new_first: bool, ratio: f32) {
+        let parent = self.nodes[node].parent;
+        let leaf = self.nodes.insert(Node {
+            parent: NodeId::null(),
+            kind: Kind::Leaf(new),
+        });
+        let (a, b) = if new_first {
+            (leaf, node)
+        } else {
+            (node, leaf)
+        };
+        let split = self.nodes.insert(Node {
+            parent,
+            kind: Kind::Split {
+                axis,
+                ratio: ratio.clamp(MIN_RATIO, MAX_RATIO),
+                a,
+                b,
+            },
+        });
+        self.nodes[node].parent = split;
+        self.nodes[leaf].parent = split;
+        self.replace_child(parent, node, split);
+    }
+
+    fn replace_child(&mut self, parent: NodeId, old: NodeId, new: NodeId) {
+        if parent.is_null() {
+            self.root = new;
+        } else if let Kind::Split { a, b, .. } = &mut self.nodes[parent].kind {
+            if *a == old {
+                *a = new;
+            } else {
+                *b = new;
+            }
+        }
+    }
+
+    /// Removes a window; its sibling takes the parent's place.
+    pub fn remove(&mut self, window: WindowId) -> Option<Position> {
+        let leaf = self.leaf(window)?;
+        let parent = self.nodes[leaf].parent;
+        self.nodes.remove(leaf);
+        if parent.is_null() {
+            self.root = NodeId::null();
+            return None;
+        }
+        let Node {
+            parent: grandparent,
+            kind: Kind::Split { axis, ratio, a, b },
+        } = self.nodes[parent]
+        else {
+            unreachable!("a leaf's parent is a split");
+        };
+        let was_first = a == leaf;
+        let sibling = if was_first { b } else { a };
+        self.nodes[sibling].parent = grandparent;
+        self.replace_child(grandparent, parent, sibling);
+        self.nodes.remove(parent);
+        Some(Position {
+            sibling,
+            axis,
+            ratio,
+            was_first,
+        })
+    }
+
+    /// Puts a removed window back, if its old sibling still exists.
+    pub fn restore(&mut self, window: WindowId, position: Position) -> bool {
+        if !self.nodes.contains_key(position.sibling) {
+            return false;
+        }
+        self.split_node(
+            position.sibling,
+            window,
+            position.axis,
+            position.was_first,
+            position.ratio,
+        );
+        true
+    }
+
+    pub fn swap(&mut self, first: WindowId, second: WindowId) -> bool {
+        let (Some(a), Some(b)) = (self.leaf(first), self.leaf(second)) else {
+            return false;
+        };
+        self.nodes[a].kind = Kind::Leaf(second);
+        self.nodes[b].kind = Kind::Leaf(first);
+        true
+    }
+
+    /// The rects of every window inside `work_area`. The last child of a split
+    /// takes the rounding remainder, so there are no seams.
+    pub fn compute(&self, work_area: Rect, gaps: &Gaps) -> Rects {
+        let mut rects = Rects::new();
+        if self.root.is_null() {
+            return rects;
+        }
+        if gaps.smart
+            && let Kind::Leaf(window) = self.nodes[self.root].kind
+        {
+            rects.push((window, work_area));
+            return rects;
+        }
+        self.visit(gaps.inside(work_area), gaps.inner, &mut |node, rect| {
+            if let Kind::Leaf(window) = node.kind {
+                rects.push((window, rect));
+            }
+        });
+        rects
+    }
+
+    /// Calls `each` with every node and its rect, parents first.
+    fn visit(&self, area: Rect, inner: i32, each: &mut impl FnMut(&Node, Rect)) {
+        let mut stack: SmallVec<[(NodeId, Rect); 32]> = SmallVec::new();
+        if !self.root.is_null() {
+            stack.push((self.root, area));
+        }
+        while let Some((id, rect)) = stack.pop() {
+            let node = &self.nodes[id];
+            each(node, rect);
+            if let Kind::Split { axis, ratio, a, b } = node.kind {
+                let (first, second) = halves(rect, axis, ratio, inner);
+                stack.push((b, second));
+                stack.push((a, first));
+            }
+        }
+    }
+
+    fn node_rect(&self, node: NodeId, area: Rect, inner: i32) -> Rect {
+        let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
+        let mut current = node;
+        while !current.is_null() {
+            path.push(current);
+            current = self.nodes[current].parent;
+        }
+        let mut rect = area;
+        for pair in path.windows(2).rev() {
+            let (child, parent) = (pair[0], pair[1]);
+            if let Kind::Split { axis, ratio, a, .. } = self.nodes[parent].kind {
+                let (first, second) = halves(rect, axis, ratio, inner);
+                rect = if a == child { first } else { second };
+            }
+        }
+        rect
+    }
+
+    /// The nearest ancestor split along `axis`, and whether `window` is in its
+    /// first half. With `first_half` set, only a split where it is in that half.
+    fn ancestor(
+        &self,
+        window: WindowId,
+        axis: Axis,
+        first_half: Option<bool>,
+    ) -> Option<(NodeId, bool)> {
+        let mut child = self.leaf(window)?;
+        loop {
+            let parent = self.nodes[child].parent;
+            if parent.is_null() {
+                return None;
+            }
+            if let Kind::Split {
+                axis: split_axis,
+                a,
+                ..
+            } = self.nodes[parent].kind
+            {
+                let first = a == child;
+                if split_axis == axis && first_half.is_none_or(|wanted| wanted == first) {
+                    return Some((parent, first));
+                }
+            }
+            child = parent;
+        }
+    }
+
+    fn shift(&mut self, split: NodeId, work_area: Rect, gaps: &Gaps, pixels: i32) -> bool {
+        let rect = self.node_rect(split, gaps.inside(work_area), gaps.inner);
+        let Kind::Split {
+            axis,
+            ref mut ratio,
+            ..
+        } = self.nodes[split].kind
+        else {
+            return false;
+        };
+        let extent = match axis {
+            Axis::Horizontal => rect.w,
+            Axis::Vertical => rect.h,
+        } - gaps.inner;
+        if extent <= 0 {
+            return false;
+        }
+        let new = (*ratio + pixels as f32 / extent as f32).clamp(MIN_RATIO, MAX_RATIO);
+        let changed = new != *ratio;
+        *ratio = new;
+        changed
+    }
+
+    /// Grows (`pixels > 0`) or shrinks a window along `axis` by moving the
+    /// nearest split on that axis.
+    pub fn resize(
+        &mut self,
+        window: WindowId,
+        axis: Axis,
+        pixels: i32,
+        work_area: Rect,
+        gaps: &Gaps,
+    ) -> bool {
+        let Some((split, first)) = self.ancestor(window, axis, None) else {
+            return false;
+        };
+        let pixels = if first { pixels } else { -pixels };
+        self.shift(split, work_area, gaps, pixels)
+    }
+
+    /// Moves the border on `edge` of a window by `pixels` towards the right or
+    /// bottom, as after a mouse resize. A work area edge does not move.
+    pub fn move_edge(
+        &mut self,
+        window: WindowId,
+        edge: Direction,
+        pixels: i32,
+        work_area: Rect,
+        gaps: &Gaps,
+    ) -> bool {
+        // The right or bottom edge of a window is the border of a split in whose
+        // first half it sits.
+        match self.ancestor(window, edge.axis(), Some(edge.is_forward())) {
+            Some((split, _)) => self.shift(split, work_area, gaps, pixels),
+            None => false,
+        }
+    }
+
+    /// The side and axis on which a new window goes into `target`'s rect.
+    pub fn side_for(rect: Rect, mode: SplitMode, cursor: Option<Point>) -> Direction {
+        let longest = if rect.w >= rect.h {
+            Direction::Right
+        } else {
+            Direction::Down
+        };
+        let Some(cursor) = cursor.filter(|point| rect.contains(*point)) else {
+            return longest;
+        };
+        match mode {
+            SplitMode::Longest => longest,
+            SplitMode::Cursor => [
+                (cursor.x - rect.x, Direction::Left),
+                (rect.right() - 1 - cursor.x, Direction::Right),
+                (cursor.y - rect.y, Direction::Up),
+                (rect.bottom() - 1 - cursor.y, Direction::Down),
+            ]
+            .into_iter()
+            .min_by_key(|(distance, _)| *distance)
+            .map_or(longest, |(_, side)| side),
+        }
+    }
+}
+
+fn halves(rect: Rect, axis: Axis, ratio: f32, inner: i32) -> (Rect, Rect) {
+    let extent = match axis {
+        Axis::Horizontal => rect.w,
+        Axis::Vertical => rect.h,
+    };
+    let usable = (extent - inner).max(2);
+    let first = ((usable as f32 * ratio).round() as i32).clamp(1, usable - 1);
+    let second = usable - first;
+    match axis {
+        Axis::Horizontal => (
+            Rect::new(rect.x, rect.y, first, rect.h),
+            Rect::new(rect.x + first + inner, rect.y, second, rect.h),
+        ),
+        Axis::Vertical => (
+            Rect::new(rect.x, rect.y, rect.w, first),
+            Rect::new(rect.x, rect.y + first + inner, rect.w, second),
+        ),
+    }
+}
+
+/// The window next to `from` in `direction`: the nearest facing edge, then the
+/// most recently focused (`recency` lists windows, most recent first).
+pub fn neighbour(
+    rects: &[(WindowId, Rect)],
+    from: WindowId,
+    direction: Direction,
+    recency: &[WindowId],
+) -> Option<WindowId> {
+    let origin = rects.iter().find(|(id, _)| *id == from)?.1;
+    rects
+        .iter()
+        .filter(|(id, rect)| *id != from && origin.shared_edge(*rect, direction) > 0)
+        .filter_map(|(id, rect)| {
+            let gap = origin.gap_towards(*rect, direction)?;
+            let rank = recency
+                .iter()
+                .position(|window| window == id)
+                .unwrap_or(usize::MAX);
+            Some((gap, rank, *id))
+        })
+        .min_by_key(|(gap, rank, _)| (*gap, *rank))
+        .map(|(_, _, id)| id)
+}
+
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;

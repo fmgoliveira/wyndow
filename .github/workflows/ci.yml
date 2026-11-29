@@ -23,6 +23,17 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
+      - name: No Win32 or clock in the model
+        shell: pwsh
+        run: |
+          $hits = Get-ChildItem crates/wyndow-core/src/model -Recurse -Filter *.rs |
+            Select-String -Pattern 'windows::', 'std::time'
+          if ($hits) {
+            $hits
+            "::error::wyndow-core/src/model must stay free of Win32 and std::time"
+            exit 1
+          }
+
       - name: Test
         run: cargo test --workspace
 

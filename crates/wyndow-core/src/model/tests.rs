@@ -1,0 +1,452 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::command::{Delta, WorkspaceTarget};
+use crate::geom::{Direction, Length};
+
+fn monitor(index: i32) -> MonitorInfo {
+    let rect = Rect::new(index * 1920, 0, 1920, 1080);
+    MonitorInfo {
+        device: format!("\\\\.\\DISPLAY{}", index + 1),
+        rect,
+        work_area: Rect::new(rect.x, 0, 1920, 1040),
+        dpi: 96,
+        primary: index == 0,
+    }
+}
+
+fn model(yaml: &str, monitors: i32) -> Model {
+    let yaml = if yaml.contains("workspaces:") {
+        yaml.to_owned()
+    } else {
+        format!(
+            "workspaces: [{{name: '1'}}, {{name: '2'}}, {{name: '3'}}, {{name: '4'}}]\n\
+             gaps: {{inner_gap: 0px}}\n{yaml}"
+        )
+    };
+    let config = Arc::new(crate::config::load(&yaml).unwrap().config);
+    Model::new(config, (0..monitors).map(monitor).collect())
+}
+
+fn new_window(hwnd: isize) -> NewWindow {
+    NewWindow {
+        hwnd: Hwnd(hwnd),
+        process: "app".into(),
+        class: "Class".into(),
+        title: format!("window {hwnd}"),
+        rect: Rect::new(100, 100, 800, 600),
+        resizable: true,
+        maximizable: true,
+        minimized: false,
+        maximized: false,
+    }
+}
+
+/// Opens a window with the cursor near the right edge of the first monitor.
+fn open(model: &mut Model, hwnd: isize) -> WindowId {
+    model.cursor = Point { x: 1900, y: 500 };
+    let id = model
+        .manage(new_window(hwnd), Neighbourhood::Cursor)
+        .unwrap();
+    model.commit();
+    id
+}
+
+fn name_of(model: &Model, workspace: WorkspaceId) -> &str {
+    &model.workspaces[workspace].name
+}
+
+fn focused_name(model: &Model) -> &str {
+    name_of(model, model.focused_workspace())
+}
+
+fn to(model: &mut Model, name: &str) -> Vec<Effect> {
+    model.focus_workspace(&WorkspaceTarget::Name(name.into()));
+    model.commit()
+}
+
+fn names(model: &Model) -> Vec<&str> {
+    model
+        .sorted_workspaces()
+        .into_iter()
+        .map(|id| name_of(model, id))
+        .collect()
+}
+
+fn places(effects: &[Effect]) -> Vec<(isize, Placement)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Place(hwnd, placement) => Some((hwnd.0, *placement)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn commit_returns_only_changes() {
+    let mut model = model("", 1);
+    model.cursor = Point { x: 5, y: 5 };
+    model.manage(new_window(1), Neighbourhood::Cursor);
+    let effects = model.commit();
+    assert_eq!(
+        places(&effects),
+        vec![(1, Placement::Rect(Rect::new(0, 0, 1920, 1040)))]
+    );
+    assert!(effects.contains(&Effect::Focus(Some(Hwnd(1)))));
+    assert!(model.commit().is_empty());
+    model.cursor = Point { x: 1900, y: 500 };
+    model.manage(new_window(2), Neighbourhood::Cursor);
+    assert_eq!(
+        places(&model.commit()),
+        vec![
+            (2, Placement::Rect(Rect::new(960, 0, 960, 1040))),
+            (1, Placement::Rect(Rect::new(0, 0, 960, 1040))),
+        ]
+    );
+}
+
+#[test]
+fn state_transitions() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    let floating = model.default_state(StateKind::Floating);
+
+    let next = model.toggled(b, floating);
+    model.set_state(b, next);
+    assert_eq!(model.windows[b].state.kind(), StateKind::Floating);
+    // The sibling takes the whole area, and the floating window keeps its size.
+    let effects = model.commit();
+    assert!(places(&effects).contains(&(1, Placement::Rect(Rect::new(0, 0, 1920, 1040)))));
+    assert!(places(&effects).contains(&(2, Placement::Rect(Rect::new(560, 220, 800, 600)))));
+
+    // Toggling again goes back to the same tile.
+    let next = model.toggled(b, floating);
+    model.set_state(b, next);
+    assert_eq!(model.windows[b].state, WindowState::Tiling);
+    assert!(places(&model.commit()).contains(&(2, Placement::Rect(Rect::new(960, 0, 960, 1040)))));
+
+    // Fullscreen (maximized by default), then minimized, then back to it.
+    let full = model.default_state(StateKind::Fullscreen);
+    let next = model.toggled(b, full);
+    model.set_state(b, next);
+    assert!(places(&model.commit()).contains(&(2, Placement::Maximized)));
+    model.minimized(b);
+    assert_eq!(model.focused_window(), Some(a));
+    model.commit();
+    model.unminimized(b);
+    assert_eq!(
+        model.windows[b].state,
+        WindowState::Fullscreen {
+            maximized: true,
+            on_top: false
+        }
+    );
+    // Toggling fullscreen off returns to the state before it.
+    let next = model.toggled(b, full);
+    assert_eq!(next, WindowState::Tiling);
+}
+
+#[test]
+fn initial_states() {
+    let mut model = model("", 1);
+    let mut dialog = new_window(1);
+    dialog.resizable = false;
+    let id = model.manage(dialog, Neighbourhood::Cursor).unwrap();
+    assert_eq!(model.windows[id].state.kind(), StateKind::Floating);
+
+    let mut game = new_window(2);
+    game.rect = Rect::new(-1, -1, 1922, 1082);
+    let id = model.manage(game, Neighbourhood::Cursor).unwrap();
+    assert_eq!(model.windows[id].state.kind(), StateKind::Fullscreen);
+
+    let mut hidden = new_window(3);
+    hidden.minimized = true;
+    let id = model.manage(hidden, Neighbourhood::Cursor).unwrap();
+    assert_eq!(model.windows[id].state.kind(), StateKind::Minimized);
+    assert_ne!(model.focused_window(), Some(id));
+    assert!(model.manage(new_window(3), Neighbourhood::Cursor).is_none());
+}
+
+#[test]
+fn workspaces_are_created_bound_and_destroyed() {
+    let yaml = "workspaces: [{name: a}, {name: b, bind_to_monitor: 1}, \
+                {name: c, keep_alive: true}, {name: d}]";
+    let mut model = model(yaml, 2);
+    // Monitor 0 takes the first unbound one, monitor 1 the one bound to it.
+    assert_eq!(names(&model), vec!["a", "b"]);
+
+    // Empty and hidden workspaces are destroyed, unless `keep_alive`.
+    to(&mut model, "c");
+    assert_eq!(names(&model), vec!["b", "c"]);
+    to(&mut model, "d");
+    assert_eq!(names(&model), vec!["b", "c", "d"]);
+
+    // A workspace binds to the monitor where it is first shown.
+    to(&mut model, "b");
+    to(&mut model, "a");
+    let a = model.workspace_by_name("a").unwrap();
+    assert_eq!(model.workspaces[a].monitor, model.monitor_order[1]);
+    // One with a window survives being hidden.
+    model.cursor = Point { x: 2000, y: 5 };
+    model.manage(new_window(1), Neighbourhood::Cursor);
+    to(&mut model, "b");
+    assert!(model.workspace_by_name("a").is_some());
+}
+
+#[test]
+fn focusing_a_workspace_on_another_monitor_does_not_move_it() {
+    let mut model = model("general: {cursor_jump: {enabled: true}}", 2);
+    assert_eq!(focused_name(&model), "1");
+    let effects = to(&mut model, "2");
+    assert_eq!(focused_name(&model), "2");
+    let two = model.workspace_by_name("2").unwrap();
+    assert_eq!(model.workspaces[two].monitor, model.monitor_order[1]);
+    assert!(effects.contains(&Effect::CursorTo(Point { x: 2880, y: 520 })));
+    assert!(effects.contains(&Effect::Focus(None)));
+}
+
+#[test]
+fn switching_cloaks_the_old_and_uncloaks_the_new() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    let effects = to(&mut model, "2");
+    assert!(effects.contains(&Effect::Cloak(Hwnd(1))));
+    assert_eq!(model.cloaked_windows().collect::<Vec<_>>(), vec![Hwnd(1)]);
+    let effects = to(&mut model, "1");
+    assert!(effects.contains(&Effect::Uncloak(Hwnd(1))));
+    // Nothing moved, so nothing is placed again.
+    assert!(places(&effects).is_empty());
+    assert_eq!(model.cloaked_windows().count(), 0);
+}
+
+#[test]
+fn recent_and_toggle_on_refocus() {
+    let mut toggling = model("general: {toggle_workspace_on_refocus: true}", 1);
+    to(&mut toggling, "2");
+    to(&mut toggling, "2");
+    assert_eq!(focused_name(&toggling), "1");
+    toggling.focus_workspace(&WorkspaceTarget::Recent);
+    assert_eq!(focused_name(&toggling), "2");
+
+    let mut staying = model("general: {toggle_workspace_on_refocus: false}", 1);
+    to(&mut staying, "2");
+    assert!(to(&mut staying, "2").is_empty());
+    assert_eq!(focused_name(&staying), "2");
+}
+
+#[test]
+fn next_and_previous() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    to(&mut model, "3");
+    open(&mut model, 2);
+    // Active ones only: 1 and 3.
+    model.focus_workspace(&WorkspaceTarget::NextActive);
+    assert_eq!(focused_name(&model), "1");
+    model.focus_workspace(&WorkspaceTarget::PrevActive);
+    assert_eq!(focused_name(&model), "3");
+    // All of them, wrapping.
+    model.focus_workspace(&WorkspaceTarget::Next);
+    assert_eq!(focused_name(&model), "4");
+    model.focus_workspace(&WorkspaceTarget::Next);
+    assert_eq!(focused_name(&model), "1");
+    model.focus_workspace(&WorkspaceTarget::Prev);
+    assert_eq!(focused_name(&model), "4");
+}
+
+#[test]
+fn move_to_workspace_keeps_focus_here() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    model.move_focused_to_workspace(&WorkspaceTarget::Name("2".into()));
+    let effects = model.commit();
+    assert_eq!(focused_name(&model), "1");
+    assert_eq!(model.focused_window(), Some(a));
+    assert!(effects.contains(&Effect::Cloak(Hwnd(2))));
+    to(&mut model, "2");
+    assert_eq!(model.focused_window(), Some(b));
+}
+
+#[test]
+fn move_workspace_to_another_monitor() {
+    let mut model = model("", 2);
+    open(&mut model, 1);
+    model.move_workspace(Direction::Right);
+    model.commit();
+    assert_eq!(focused_name(&model), "1");
+    let one = model.workspace_by_name("1").unwrap();
+    assert_eq!(model.workspaces[one].monitor, model.monitor_order[1]);
+    // The monitor it left shows another workspace.
+    let left = model.displayed(model.monitor_order[0]).unwrap();
+    assert_ne!(left, one);
+    // Nothing further right.
+    model.move_workspace(Direction::Right);
+    assert!(model.commit().is_empty());
+}
+
+#[test]
+fn focus_order_is_most_recent_first() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    let c = open(&mut model, 3);
+    let order = |model: &Model| model.workspaces[model.focused_workspace()].windows.clone();
+    assert_eq!(order(&model), vec![c, b, a]);
+    model.focused(a);
+    assert_eq!(order(&model), vec![a, c, b]);
+    // Closing the focused window hands focus to the next most recent.
+    model.unmanage(a);
+    assert_eq!(model.focused_window(), Some(c));
+    assert!(model.commit().contains(&Effect::Focus(Some(Hwnd(3)))));
+}
+
+#[test]
+fn focusing_a_hidden_window_shows_its_workspace() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    to(&mut model, "2");
+    model.focused(a);
+    assert_eq!(focused_name(&model), "1");
+    assert!(model.commit().contains(&Effect::Uncloak(Hwnd(1))));
+}
+
+#[test]
+fn directional_focus_move_and_resize() {
+    let mut model = model("", 2);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    model.focus_direction(Direction::Left);
+    assert_eq!(model.focused_window(), Some(a));
+    assert!(model.move_direction(Direction::Right));
+    assert!(places(&model.commit()).contains(&(1, Placement::Rect(Rect::new(960, 0, 960, 1040)))));
+    // The edge of the workspace is T21's.
+    assert!(!model.move_direction(Direction::Right));
+    model.resize_focused(
+        Some(Delta {
+            negative: false,
+            amount: Length::Percent(10.0),
+        }),
+        None,
+    );
+    assert!(places(&model.commit()).contains(&(1, Placement::Rect(Rect::new(768, 0, 1152, 1040)))));
+    // Past the last window, focus crosses to the other monitor and back.
+    model.focus_direction(Direction::Right);
+    assert_eq!(focused_name(&model), "2");
+    model.focus_direction(Direction::Left);
+    assert_eq!(model.focused_window(), Some(a));
+    model.focus_direction(Direction::Left);
+    assert_eq!(model.focused_window(), Some(b));
+}
+
+#[test]
+fn mouse_resize_changes_ratios_and_drag_snaps_back() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    open(&mut model, 2);
+    model.moved_by_user(a, Rect::new(0, 0, 1200, 1040));
+    let effects = model.commit();
+    assert!(places(&effects).contains(&(1, Placement::Rect(Rect::new(0, 0, 1200, 1040)))));
+    assert!(places(&effects).contains(&(2, Placement::Rect(Rect::new(1200, 0, 720, 1040)))));
+    model.moved_by_user(a, Rect::new(300, 200, 1200, 1040));
+    assert_eq!(
+        places(&model.commit()),
+        vec![(1, Placement::Rect(Rect::new(0, 0, 1200, 1040)))]
+    );
+}
+
+#[test]
+fn minimized_windows_return_to_their_tile() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    open(&mut model, 2);
+    open(&mut model, 3);
+    let before = model.tiled_rects(model.focused_workspace());
+    model.minimized(a);
+    model.commit();
+    model.cursor = Point { x: 5, y: 5 };
+    model.unminimized(a);
+    assert_eq!(model.tiled_rects(model.focused_workspace()), before);
+}
+
+#[test]
+fn pause_stops_placement() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    model.toggle_pause();
+    model.commit();
+    model.redraw();
+    assert!(places(&model.commit()).is_empty());
+    model.toggle_pause();
+    assert_eq!(places(&model.commit()).len(), 1);
+}
+
+#[test]
+fn ignored_windows_are_left_alone() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    model.ignore(b);
+    assert_eq!(model.focused_window(), Some(a));
+    assert!(places(&model.commit()).iter().all(|(hwnd, _)| *hwnd == 1));
+    let effects = to(&mut model, "2");
+    assert!(!effects.contains(&Effect::Cloak(Hwnd(2))));
+    model.unmanage(b);
+    assert!(model.window_by_hwnd(Hwnd(2)).is_none());
+}
+
+#[test]
+fn cycle_focus_walks_states() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    model.set_state(b, model.default_state(StateKind::Floating).into());
+    model.focus_window(a);
+    model.cycle_focus();
+    assert_eq!(model.focused_window(), Some(b));
+    model.cycle_focus();
+    assert_eq!(model.focused_window(), Some(a));
+}
+
+/// Budget: under 64 KB for 100 windows and 9 workspaces, summed from the sizes
+/// of what the model holds (slot maps add a 4-byte version per entry).
+#[test]
+fn memory_of_100_windows() {
+    let mut model = model(
+        "workspaces: [{name: '1'}, {name: '2'}, {name: '3'}, {name: '4'}, {name: '5'}, \
+         {name: '6'}, {name: '7'}, {name: '8'}, {name: '9'}]",
+        2,
+    );
+    for hwnd in 0..100 {
+        to(&mut model, &(hwnd % 9 + 1).to_string());
+        model.cursor = Point { x: 900, y: 500 };
+        let mut window = new_window(hwnd);
+        window.process = "process-name".into();
+        window.class = "SomeWindowClassName".into();
+        window.title = "A fairly long window title - Application".into();
+        model.manage(window, Neighbourhood::Startup);
+        model.commit();
+    }
+    let windows: usize = model
+        .windows
+        .values()
+        .map(|w| size_of::<Window>() + 4 + w.process.len() + w.class.len() + w.title.len())
+        .sum();
+    let handles = model.windows.len() * (size_of::<(Hwnd, WindowId)>() + 1) * 2;
+    let workspaces: usize = model
+        .workspaces
+        .values()
+        .map(|ws| {
+            size_of::<Workspace>()
+                + ws.windows.capacity() * size_of::<WindowId>()
+                // A split and a leaf per window.
+                + ws.tree.len() * 2 * 48
+        })
+        .sum();
+    let monitors = model.monitors.len() * size_of::<Monitor>();
+    let total = size_of::<Model>() + windows + handles + workspaces + monitors;
+    println!("model for 100 windows: {total} bytes");
+    assert!(total < 64 * 1024, "{total}");
+}
