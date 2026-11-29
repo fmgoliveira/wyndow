@@ -8,11 +8,14 @@
 # that need you at the keyboard are short: their rates per second are what count.
 # -Only runs just the named scenarios, without the cloak checks.
 param(
-    [ValidateSet('idle', 'type', 'mouse', 'video')]
     [string[]] $Only,
     [string] $Out = (Join-Path $env:TEMP 'wyndow-spike')
 )
 $ErrorActionPreference = 'Stop'
+# `pwsh script.ps1 -Only a,b` passes one string, so split it here.
+$Only = @($Only -split ',' | Where-Object { $_ })
+$unknown = @($Only | Where-Object { $_ -notin 'idle', 'type', 'mouse', 'video' })
+if ($unknown) { throw "Unknown scenario: $($unknown -join ', '). Use idle, type, mouse or video." }
 $exe = Join-Path $PSScriptRoot '..\..\target\release\spike-hooks.exe' | Resolve-Path
 if (Get-Process glazewm, komorebi -ErrorAction SilentlyContinue) { throw 'Exit GlazeWM and komorebi first.' }
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
