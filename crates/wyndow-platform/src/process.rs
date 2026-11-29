@@ -1,0 +1,78 @@
+//! Process-wide things: single instance, console, local time.
+
+#![allow(unsafe_code)]
+
+use std::sync::OnceLock;
+
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, SYSTEMTIME,
+};
+use windows::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, SetConsoleCtrlHandler,
+};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::core::{BOOL, w};
+
+/// Holds the named mutex that marks the running instance (D23).
+pub struct Instance(HANDLE);
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // SAFETY: our handle, closed once.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// `None` if another instance holds `Local\wyndow`.
+pub fn single_instance() -> Option<Instance> {
+    // SAFETY: a static name.
+    let handle = unsafe { CreateMutexW(None, false, w!("Local\\wyndow")) }.ok()?;
+    // SAFETY: read right after the call that sets it.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        drop(Instance(handle));
+        return None;
+    }
+    Some(Instance(handle))
+}
+
+/// Lets a GUI-subsystem process write to the console that started it. Redirected
+/// output works without this.
+pub fn attach_parent_console() {
+    // SAFETY: no pointers. Failure means there is no parent console.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+static ON_INTERRUPT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+unsafe extern "system" fn control_handler(_: u32) -> BOOL {
+    if let Some(action) = ON_INTERRUPT.get() {
+        action();
+    }
+    // Let the default handler end the process.
+    false.into()
+}
+
+/// Runs `action` on Ctrl-C, Ctrl-Break or a closing console, on its own thread.
+pub fn on_interrupt(action: impl Fn() + Send + Sync + 'static) {
+    if ON_INTERRUPT.set(Box::new(action)).is_ok() {
+        // SAFETY: a static handler.
+        if let Err(error) = unsafe { SetConsoleCtrlHandler(Some(control_handler), true) } {
+            log::debug!("no console control handler: {error}");
+        }
+    }
+}
+
+pub fn local_time() -> SYSTEMTIME {
+    // SAFETY: no arguments.
+    unsafe { GetLocalTime() }
+}
+
+/// `2026-11-29 21:45:00.123`.
+pub fn timestamp() -> String {
+    let t = local_time();
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+    )
+}

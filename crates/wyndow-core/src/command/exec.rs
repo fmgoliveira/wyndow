@@ -1,0 +1,131 @@
+//! What each command does to the model. What the model cannot do itself comes
+//! back as an [`Action`] for Core.
+
+use super::Command;
+use crate::layout::WindowId;
+use crate::model::{Hwnd, Model, Restored, StateKind, WindowState};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Close(Hwnd),
+    /// The model follows when the system reports it.
+    Minimize(Hwnd),
+    Unminimize(Hwnd),
+    ShellExec(String),
+    EnableBindingMode(String),
+    DisableBindingMode(String),
+    /// Binding tables depend on the pause state.
+    PauseChanged,
+    Exit,
+    ReloadConfig,
+}
+
+/// Floating, centred on the work area when asked.
+fn float(model: &mut Model, window: WindowId, centered: Option<bool>) {
+    let Restored::Floating {
+        centered: by_default,
+        on_top,
+    } = model.default_state(StateKind::Floating)
+    else {
+        return;
+    };
+    let centered = centered.unwrap_or(by_default);
+    if centered {
+        let workspace = model.windows[window].workspace;
+        let monitor = model.workspaces[workspace].monitor;
+        let size = model.windows[window].floating_rect;
+        let area = model.monitors[monitor].work_area;
+        model.set_floating_rect(window, area.centered(size.w, size.h));
+    }
+    model.set_state(window, WindowState::Floating { centered, on_top });
+}
+
+/// Runs one command on `subject`, or on the focused window. An error stops the
+/// rest of a command list.
+pub fn execute(
+    model: &mut Model,
+    command: &Command,
+    subject: Option<WindowId>,
+) -> Result<Option<Action>, String> {
+    let window = subject
+        .or_else(|| model.focused_window())
+        .filter(|id| model.windows.contains_key(*id));
+    let needed = || window.ok_or_else(|| "no window is focused".to_owned());
+
+    match command {
+        Command::FocusDirection(direction) => model.focus_direction(*direction),
+        Command::FocusWorkspace(target) => model.focus_workspace(target),
+        // At a workspace's edge this does nothing until T21.
+        Command::MoveDirection(direction) => {
+            model.move_direction(needed()?, *direction);
+        }
+        Command::MoveToWorkspace(target) => model.move_to_workspace(needed()?, target),
+        Command::MoveWorkspace(direction) => model.move_workspace(*direction),
+        Command::Resize { width, height } => model.resize(needed()?, *width, *height),
+        Command::ToggleFloating { centered } => {
+            let window = needed()?;
+            let target = model.default_state(StateKind::Floating);
+            match model.toggled(window, target) {
+                WindowState::Floating { .. } => float(model, window, *centered),
+                state => model.set_state(window, state),
+            }
+        }
+        Command::SetFloating { centered } => float(model, needed()?, *centered),
+        Command::ToggleTiling => {
+            let window = needed()?;
+            let state = model.toggled(window, Restored::Tiling);
+            model.set_state(window, state);
+        }
+        Command::SetTiling => model.set_state(needed()?, WindowState::Tiling),
+        Command::ToggleFullscreen => {
+            let window = needed()?;
+            let target = model.default_state(StateKind::Fullscreen);
+            let state = model.toggled(window, target);
+            model.set_state(window, state);
+        }
+        Command::ToggleMinimized => {
+            let window = &model.windows[needed()?];
+            let action = if window.state.kind() == StateKind::Minimized {
+                Action::Unminimize(window.hwnd)
+            } else {
+                Action::Minimize(window.hwnd)
+            };
+            return Ok(Some(action));
+        }
+        Command::Close => return Ok(Some(Action::Close(model.windows[needed()?].hwnd))),
+        Command::Ignore => model.ignore(needed()?),
+        Command::CycleFocus => model.cycle_focus(),
+        Command::TogglePause => {
+            model.toggle_pause();
+            return Ok(Some(Action::PauseChanged));
+        }
+        Command::Redraw => model.redraw(),
+        Command::Exit => return Ok(Some(Action::Exit)),
+        Command::ReloadConfig => return Ok(Some(Action::ReloadConfig)),
+        Command::ShellExec(line) => return Ok(Some(Action::ShellExec(line.clone()))),
+        Command::EnableBindingMode(name) => {
+            return Ok(Some(Action::EnableBindingMode(name.clone())));
+        }
+        Command::DisableBindingMode(name) => {
+            return Ok(Some(Action::DisableBindingMode(name.clone())));
+        }
+        Command::ToggleTilingDirection
+        | Command::Presel(_)
+        | Command::PreselCancel
+        | Command::Equalize
+        | Command::Rotate => return Err("not implemented yet (T21)".into()),
+        Command::ToggleLayout(_) | Command::Scroll(_) => {
+            return Err("not implemented yet (T30, T31)".into());
+        }
+        Command::ToggleScratchpad(_) | Command::MoveToScratchpad(_) => {
+            return Err("not implemented yet (T33)".into());
+        }
+        Command::Settle(_) => return Err("not implemented yet (T16)".into()),
+        Command::SetAnimation(_) => return Err("not implemented yet (T29)".into()),
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+#[path = "exec_tests.rs"]
+mod tests;
