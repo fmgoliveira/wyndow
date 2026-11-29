@@ -22,8 +22,9 @@ $work = Join-Path $Out 'work'
 New-Item -ItemType Directory -Force $work | Out-Null
 
 # Visible bounds in screen pixels, on the primary monitor.
-$from = '150,250,1500,1200'
-$to = '2100,500,1600,1400'
+# Defaults fit a 2880x1800 primary monitor.
+$from = '120,250,1100,900'
+$to = '1500,450,1200,1000'
 
 function Start-TestApp([string] $app) {
     switch ($app) {
@@ -105,7 +106,7 @@ try {
             Write-Host "=== $app, variant $v"
             $common = @('run', '--variant', $v, '--title', $title, '--from', $from, '--to', $to, '--backdrop', '--label', $app)
             $record = Start-Process $ffmpeg -PassThru -NoNewWindow -RedirectStandardError (Join-Path $Out "$app-$v.ffmpeg.log") -ArgumentList @(
-                '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'ddagrab=framerate=30:output_idx=0:offset_x=100:offset_y=200:video_size=3640x1760',
+                '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'ddagrab=framerate=60:output_idx=0:offset_x=60:offset_y=190:video_size=2760x1320',
                 '-t', '9', '-vf', '"hwdownload,format=bgra,scale=1280:-2"', '-c:v', 'libx264', '-crf', '28', '-pix_fmt', 'yuv420p', "`"$Out\$app-$v.mp4`"")
             Start-Sleep -Milliseconds 800
             & $exe @common --once --shots (Join-Path $Out "shots\$app-$v") 2>&1 | Tee-Object -Append (Join-Path $Out 'run.log')

@@ -66,7 +66,7 @@ fn run() -> Result<(), String> {
             }
         }
         "cloak" => {
-            let hwnd = win::find(target)?;
+            let hwnd = win::find(target, false)?;
             let seconds = option(&args, "--seconds")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30);
@@ -93,7 +93,7 @@ fn run() -> Result<(), String> {
             println!("DWMWA_CLOAKED = {}", cloaked_state(hwnd));
         }
         "uncloak" => {
-            let hwnd = win::find(target)?;
+            let hwnd = win::find(target, true)?;
             Cloaker::new()
                 .and_then(|c| c.set(hwnd, false))
                 .map_err(|e| e.to_string())?;
