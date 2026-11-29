@@ -292,6 +292,10 @@ pub fn run(label: &str, minutes: f64, delay: u64) -> String {
             callbacks[i] as f64 / seconds,
         );
     }
+    report += &format!(
+        "\nProcess {}, thread ids in table order: {tids:?}\n",
+        std::process::id()
+    );
     report += "\nTop WinEvent sources (unfiltered; includes the 1 s settle time):\n\n```\n";
     report += &describe(&sources, seconds);
     report += "```\n";

@@ -2,15 +2,21 @@
 //!
 //! ```text
 //! spike-anim source [--tool]
+//! spike-anim backdrop
 //! spike-anim run --variant a|b --title <substring>
 //!     [--to x,y,w,h] [--seconds 10] [--warm 30] [--released 30]
 //!     [--no-cloak] [--shots <dir>] [--label <name>] [--out <file>]
+//!     [--from x,y,w,h] [--backdrop] [--once]
 //! ```
 //!
 //! `run` moves the target there and back once through a proxy (cold start,
 //! cloaked content, pop at the end), then loops for `--seconds` twice (CPU and
 //! memory, then missed frames), and samples memory with the devices warm and
 //! after they are released. The window ends where it started.
+//!
+//! `--from` places the window first. `--backdrop` hides the rest of the monitor
+//! and keeps the window on top, for clips. `--once` stops after there and back.
+//! Rects are visible bounds in screen pixels.
 
 mod frames;
 mod overlay;
@@ -34,7 +40,9 @@ use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsZoomed};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetWindowLongW, IsIconic, IsZoomed, SW_RESTORE, ShowWindow, WS_EX_TOPMOST,
+};
 use windows::core::BOOL;
 
 use overlay::Overlay;
@@ -44,7 +52,13 @@ use spring::{Leg, Rect};
 /// What to undo on any exit: (window, its original outer rect).
 static RESTORE: Mutex<Option<(isize, [i32; 4])>> = Mutex::new(None);
 
+/// The window `--backdrop` made top-most, to be put back.
+static RAISED: Mutex<Option<isize>> = Mutex::new(None);
+
 fn restore() {
+    if let Some(hwnd) = RAISED.lock().ok().and_then(|mut r| r.take()) {
+        let _ = overlay::set_topmost(HWND(hwnd as *mut _), false);
+    }
     let Some((hwnd, [left, top, right, bottom])) = RESTORE.lock().ok().and_then(|mut r| r.take())
     else {
         return;
@@ -102,6 +116,21 @@ struct Target {
 }
 
 impl Target {
+    fn new(hwnd: HWND) -> windows::core::Result<Self> {
+        let outer = overlay::window_rect(hwnd)?;
+        let frame = overlay::frame_rect(hwnd)?;
+        Ok(Self {
+            hwnd,
+            area: overlay::work_area(hwnd),
+            inset: [
+                frame.left - outer.left,
+                frame.top - outer.top,
+                outer.right - frame.right,
+                outer.bottom - frame.bottom,
+            ],
+        })
+    }
+
     /// The visible rect now, in overlay coordinates.
     fn frame(&self) -> windows::core::Result<Rect> {
         let f = overlay::frame_rect(self.hwnd)?;
@@ -163,6 +192,8 @@ struct Run<'a> {
     cloak: bool,
     shots: Option<&'a str>,
     overlay: Option<Overlay>,
+    /// Whether the held proxy's content changed over 1.2 s.
+    live: Option<bool>,
 }
 
 impl Run<'_> {
@@ -221,7 +252,12 @@ impl Run<'_> {
             )
         });
         if let Some((area, path, _)) = &held {
-            shot::save(*area, path)?;
+            // The window is still hidden: does the proxy keep changing?
+            let first = shot::capture(*area);
+            overlay::wait(Duration::from_millis(1200));
+            let second = shot::capture(*area);
+            self.live = Some(self.live.unwrap_or(false) || first != second);
+            std::fs::write(path, second)?;
         }
 
         if self.cloak {
@@ -298,6 +334,13 @@ fn deltas(baseline: u64, values: [u64; 3]) -> String {
         .join(" / ")
 }
 
+/// `x,y,w,h` in screen pixels, as overlay coordinates.
+fn parse_rect(text: &str, area: RECT) -> Result<Rect, Box<dyn std::error::Error>> {
+    let n: Vec<f64> = text.split(',').map(str::parse).collect::<Result<_, _>>()?;
+    let [x, y, w, h]: Rect = n.try_into().map_err(|_| "a rect is x,y,w,h")?;
+    Ok([x - f64::from(area.left), y - f64::from(area.top), w, h])
+}
+
 fn default_destination(from: Rect, area: RECT) -> Rect {
     let width = f64::from(area.right - area.left);
     let height = f64::from(area.bottom - area.top);
@@ -320,7 +363,12 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let hwnd = win::find(title)?;
     // SAFETY: plain queries on a window handle.
     if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
-        return Err("restore the window first: it is minimised or maximised".into());
+        if options.get("--from").is_none() {
+            return Err("the window is minimised or maximised: restore it or pass --from".into());
+        }
+        // SAFETY: plain window call.
+        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
+        overlay::wait(Duration::from_millis(500));
     }
     let seconds = options.number("--seconds", 10.0);
     let warm = options.number("--warm", 30.0);
@@ -329,31 +377,33 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         .get("--label")
         .map_or_else(|| win::class(hwnd), str::to_owned);
 
-    let outer = overlay::window_rect(hwnd)?;
-    let frame = overlay::frame_rect(hwnd)?;
-    let target = Target {
-        hwnd,
-        area: overlay::work_area(hwnd),
-        inset: [
-            frame.left - outer.left,
-            frame.top - outer.top,
-            outer.right - frame.right,
-            outer.bottom - frame.bottom,
-        ],
+    let original = overlay::window_rect(hwnd)?;
+    if let Some(text) = options.get("--from") {
+        // Screen pixels: an empty area makes overlay and screen coordinates equal.
+        let mut screen = Target::new(hwnd)?;
+        screen.area = RECT::default();
+        screen.place(parse_rect(text, screen.area)?)?;
+        overlay::wait(Duration::from_secs(1));
+    }
+    let target = Target::new(hwnd)?;
+    let backdrop = match options.flag("--backdrop") {
+        true => Some(overlay::Backdrop::new(target.area)?),
+        false => None,
     };
+    // SAFETY: plain query.
+    let was_topmost = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+    if backdrop.is_some() && !was_topmost {
+        overlay::set_topmost(hwnd, true)?;
+        if let Ok(mut r) = RAISED.lock() {
+            *r = Some(hwnd.0 as isize);
+        }
+    }
+    if backdrop.is_some() {
+        overlay::wait(Duration::from_secs(1));
+    }
     let from = target.frame()?;
     let to = match options.get("--to") {
-        Some(text) => {
-            // Given in screen coordinates.
-            let n: Vec<f64> = text.split(',').map(str::parse).collect::<Result<_, _>>()?;
-            let [x, y, w, h]: Rect = n.try_into().map_err(|_| "--to x,y,w,h")?;
-            [
-                x - f64::from(target.area.left),
-                y - f64::from(target.area.top),
-                w,
-                h,
-            ]
-        }
+        Some(text) => parse_rect(text, target.area)?,
         None => default_destination(from, target.area),
     };
 
@@ -368,7 +418,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(mut r) = RESTORE.lock() {
         *r = Some((
             hwnd.0 as isize,
-            [outer.left, outer.top, outer.right, outer.bottom],
+            [original.left, original.top, original.right, original.bottom],
         ));
     }
 
@@ -385,6 +435,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         cloak: !options.flag("--no-cloak"),
         shots: options.get("--shots"),
         overlay: None,
+        live: None,
     };
     if let Some(dir) = run.shots {
         std::fs::create_dir_all(dir)?;
@@ -398,6 +449,19 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let reached = run.target.frame()?;
     let (second_ms, _) = run.travel(from, &[Leg::new(reached, from)], Some("back"))?;
     overlay::wait(Duration::from_secs(1));
+
+    if let Some(live) = run.live {
+        println!("{label}: content changed while hidden: {live}");
+    }
+    if options.flag("--once") {
+        println!(
+            "{label}: first frame {cold_ms:.1} ms, second {second_ms:.1} ms, reached {reached:?}"
+        );
+        restore();
+        return Ok(());
+    }
+    // Shots wait over a second each, so leave them out of the loops.
+    run.shots = None;
 
     // The loop: CPU and memory. The proxy swings between the two rects while
     // the window itself is placed once, at the destination.
@@ -436,6 +500,10 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let percent = |cycles: u64| ms(cycles) / (total * 1000.0) * 100.0;
 
     let rows = [
+        (
+            "content changed while hidden (needs --shots)",
+            run.live.map_or("not checked".to_owned(), |l| l.to_string()),
+        ),
         ("cold start ms (first move)", format!("{cold_ms:.1}")),
         ("start ms (second move)", format!("{second_ms:.1}")),
         (
@@ -533,6 +601,7 @@ fn main() {
     let result = match options.args.first().map(String::as_str) {
         Some("source") => source::run(options.flag("--tool")).map_err(Into::into),
         Some("run") => run(&options),
+        Some("backdrop") => overlay::cover().map_err(Into::into),
         _ => Err("usage: see the top of main.rs".into()),
     };
     restore();
