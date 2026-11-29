@@ -1,0 +1,444 @@
+//! The config file as written: every key of `docs/CONFIG.md`.
+//!
+//! These types drive both parsing and `docs/config.schema.json`. Value syntaxes
+//! stay strings here so that compiling them can report every bad value with its
+//! key path.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// A value written as a string or as a bare number.
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Scalar {
+    Text(String),
+    Number(f64),
+}
+
+impl Scalar {
+    pub fn text(&self) -> String {
+        match self {
+            Scalar::Text(text) => text.clone(),
+            Scalar::Number(number) => number.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub gaps: Gaps,
+    pub window_effects: WindowEffects,
+    pub window_behavior: WindowBehavior,
+    pub workspaces: Vec<Workspace>,
+    pub window_rules: Vec<WindowRule>,
+    pub binding_modes: Vec<BindingMode>,
+    pub keybindings: Vec<Keybinding>,
+    /// Token overrides, e.g. `color.accent: "#ff9900"` (`docs/design/tokens.yaml`).
+    pub theme: BTreeMap<String, serde_json::Value>,
+    pub layout: Layout,
+    pub animations: Animations,
+    pub scratchpads: Vec<Scratchpad>,
+    pub overlays: Overlays,
+    pub ipc: Ipc,
+    pub perf: Perf,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct General {
+    pub startup_commands: Vec<String>,
+    pub shutdown_commands: Vec<String>,
+    pub config_reload_commands: Vec<String>,
+    pub focus_follows_cursor: bool,
+    pub toggle_workspace_on_refocus: bool,
+    pub cursor_jump: CursorJump,
+    pub hide_method: HideMethod,
+    pub show_all_in_taskbar: bool,
+}
+
+// The defaults of an absent key are GlazeWM's.
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            startup_commands: Vec::new(),
+            shutdown_commands: Vec::new(),
+            config_reload_commands: Vec::new(),
+            focus_follows_cursor: false,
+            toggle_workspace_on_refocus: true,
+            cursor_jump: CursorJump::default(),
+            hide_method: HideMethod::Cloak,
+            show_all_in_taskbar: false,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct CursorJump {
+    pub enabled: bool,
+    pub trigger: CursorJumpTrigger,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CursorJumpTrigger {
+    #[default]
+    MonitorFocus,
+    WindowFocus,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HideMethod {
+    #[default]
+    Cloak,
+    Hide,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Gaps {
+    pub scale_with_dpi: bool,
+    pub inner_gap: Option<Scalar>,
+    pub outer_gap: Option<OuterGap>,
+}
+
+impl Default for Gaps {
+    fn default() -> Self {
+        Self {
+            scale_with_dpi: true,
+            inner_gap: None,
+            outer_gap: None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct OuterGap {
+    pub top: Option<Scalar>,
+    pub right: Option<Scalar>,
+    pub bottom: Option<Scalar>,
+    pub left: Option<Scalar>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WindowEffects {
+    pub focused_window: WindowEffect,
+    pub other_windows: WindowEffect,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WindowEffect {
+    pub border: BorderEffect,
+    pub hide_title_bar: HideTitleBar,
+    pub corner_style: CornerEffect,
+    pub transparency: Transparency,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct BorderEffect {
+    pub enabled: bool,
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct HideTitleBar {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct CornerEffect {
+    pub enabled: bool,
+    pub style: Option<CornerStyle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CornerStyle {
+    Square,
+    Rounded,
+    SmallRounded,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Transparency {
+    pub enabled: bool,
+    pub opacity: Option<Scalar>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WindowBehavior {
+    pub initial_state: InitialState,
+    pub state_defaults: StateDefaults,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InitialState {
+    #[default]
+    Tiling,
+    Floating,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct StateDefaults {
+    pub floating: FloatingDefaults,
+    pub fullscreen: FullscreenDefaults,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct FloatingDefaults {
+    pub centered: bool,
+    pub shown_on_top: bool,
+}
+
+impl Default for FloatingDefaults {
+    fn default() -> Self {
+        Self {
+            centered: true,
+            shown_on_top: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct FullscreenDefaults {
+    pub maximized: bool,
+    pub shown_on_top: bool,
+}
+
+impl Default for FullscreenDefaults {
+    fn default() -> Self {
+        Self {
+            maximized: true,
+            shown_on_top: false,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Workspace {
+    pub name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub bind_to_monitor: Option<u32>,
+    #[serde(default)]
+    pub keep_alive: bool,
+    #[serde(default)]
+    pub layout: WorkspaceLayout,
+    #[serde(default)]
+    pub scroll: Scroll,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceLayout {
+    #[default]
+    Tree,
+    Scroll,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Scroll {
+    pub column_width: Option<Scalar>,
+    pub center_focused: CenterFocused,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CenterFocused {
+    Never,
+    Always,
+    #[default]
+    OnOverflow,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WindowRule {
+    #[serde(default)]
+    pub commands: Vec<String>,
+    #[serde(rename = "match", default)]
+    pub matches: Vec<WindowMatch>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WindowMatch {
+    pub window_process: Option<MatchValue>,
+    pub window_class: Option<MatchValue>,
+    pub window_title: Option<MatchValue>,
+}
+
+/// Exactly one of the keys must be set.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct MatchValue {
+    pub equals: Option<String>,
+    pub includes: Option<String>,
+    pub regex: Option<String>,
+    pub not_equals: Option<String>,
+    pub not_regex: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct BindingMode {
+    pub name: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub keybindings: Vec<Keybinding>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Keybinding {
+    pub commands: Vec<String>,
+    pub bindings: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Layout {
+    pub split: SplitMode,
+    pub default_split_ratio: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitMode {
+    #[default]
+    Cursor,
+    Longest,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Animations {
+    /// Absent: off when Windows' animation effects are off.
+    pub enabled: Option<bool>,
+    /// Per-event overrides of the `events` section of `tokens.yaml`.
+    pub events: BTreeMap<String, EventAnimation>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct EventAnimation {
+    pub style: Option<SwitchStyle>,
+    /// 4 numbers, a `curve.*` or `spring.*` token name, or `{stiffness, damping}`.
+    pub curve: Option<serde_json::Value>,
+    /// A `duration.*` token name, `$token` or a duration such as `180ms`.
+    pub duration: Option<Scalar>,
+    pub from: Option<Keyframe>,
+    pub to: Option<Keyframe>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchStyle {
+    Slide,
+    Fade,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Keyframe {
+    pub scale: Option<f64>,
+    pub opacity: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct Scratchpad {
+    pub name: String,
+    #[serde(default)]
+    pub edge: Option<Edge>,
+    #[serde(default)]
+    pub size: Option<Vec<Scalar>>,
+    #[serde(default = "yes")]
+    pub hide_on_focus_loss: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Center,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Overlays {
+    pub presel: bool,
+    pub resize_guide: bool,
+    pub binding_mode_pill: bool,
+    pub scroll_previews: bool,
+    pub toasts: Toasts,
+}
+
+impl Default for Overlays {
+    fn default() -> Self {
+        Self {
+            presel: true,
+            resize_guide: true,
+            binding_mode_pill: true,
+            scroll_previews: true,
+            toasts: Toasts::Errors,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Toasts {
+    #[default]
+    Errors,
+    All,
+    None,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Ipc {
+    pub pipe: bool,
+    pub glazewm_compat: bool,
+}
+
+impl Default for Ipc {
+    fn default() -> Self {
+        Self {
+            pipe: true,
+            glazewm_compat: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Perf {
+    pub device_idle_release: Option<Scalar>,
+    pub keep_device_warm: bool,
+}
+
+fn yes() -> bool {
+    true
+}
