@@ -24,7 +24,7 @@ Allowed without asking: `windows` (Win32, DWM, DComp, Composition features as ne
 | Input | `GetMessageW`, with a `WH_KEYBOARD_LL` hook installed on this thread | Matches key chords against a precompiled table and sends `Cmd` to Core. The callback must return in < 50 µs and never allocate. A Raw Input listener on the same thread notices keys the hook missed (Windows silently removes slow hooks) and re-installs it. | Always |
 | Events | `MsgWaitForMultipleObjectsEx` | Out-of-context `SetWinEventHook` callbacks become typed `Event`s for Core. The same wait also serves the named pipe and the WebSocket (overlapped I/O), the config directory watch (`ReadDirectoryChangesW`) and the settle/enforce waitable timer. | Always |
 | Core | `crossbeam_channel::Receiver::recv` | Owns all state, runs rules and layout, issues `SetWindowPos` batches (`BeginDeferWindowPos`), sends animation jobs to Animator and events to IPC subscribers | Always |
-| Animator | The composition clock (`DCompositionWaitForCompositorClock`) while jobs exist, then a channel `recv` | Steps animations, owns the GPU/composition devices and the per-monitor overlay windows; releases them `perf.device_idle_release` after the last job | Spawned on first animation; parks when idle |
+| Animator | The composition clock (`DCompositionWaitForCompositorClock`) while jobs exist, then a channel `recv` | Steps animations, owns the GPU/composition devices and the per-monitor overlay windows; releases them `perf.device_idle_release` after the last job. Runs at `THREAD_PRIORITY_HIGHEST` (P2) | Spawned on first animation; parks when idle |
 
 Message types (`wyndow-core`): `Event` (from Events), `Cmd` (from Input, IPC, CLI), `AnimJob` / `AnimDone` (Core ⇄ Animator), `IpcOut` (Core → Events thread for clients). All are small and `Send`; hot-path ones are `Copy`.
 
@@ -49,7 +49,7 @@ Moves Wyndow caused are recorded (hwnd + target rect + deadline) so their `EVENT
 | Monitors | `EnumDisplayMonitors`, `GetMonitorInfoW`, `GetDpiForMonitor`, `WM_DISPLAYCHANGE` / `WM_DPICHANGED` on a hidden message window |
 | Borders and corners | `DwmSetWindowAttribute`: `DWMWA_BORDER_COLOR`, `DWMWA_WINDOW_CORNER_PREFERENCE` |
 | Transparency | `SetLayeredWindowAttributes` (only when configured) |
-| Animation proxies | `DwmRegisterThumbnail` / `DwmUpdateThumbnailProperties`, or `DwmpCreateSharedThumbnailVisual` (P2) |
+| Animation proxies | `DwmRegisterThumbnail` / `DwmUpdateThumbnailProperties` (P2) |
 | Frame clock | `DCompositionWaitForCompositorClock`, `DCompositionGetFrameStatistics` |
 | Config watch | `ReadDirectoryChangesW` (overlapped) on the config's folder |
 | IPC | Named pipe `\\.\pipe\wyndow` (overlapped), WebSocket on `127.0.0.1:6123` via `tungstenite` over a non-blocking socket registered with `WSAEventSelect` |

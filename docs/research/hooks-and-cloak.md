@@ -46,7 +46,7 @@ A WPR CPU trace covered the idle run. Counting `CSwitch` events into the same fi
 4. **Idle is not literally zero.** The WinEvent thread woke 0.44 times a second with no input. The events behind it were window activity of other processes: windows being destroyed, a bar app moving its window, a music player renaming its window, and Explorer's tray. There were about three wakeups per callback; it was not checked that every wakeup belongs to an event.
 5. **A video added nothing over idle.** The browser fired no stream of `LOCATIONCHANGE` while it played.
 
-Open for the owner: whether finding 4 is acceptable under the "0 wakeups per second with no input and no window events" budget.
+The owner accepted finding 4 as within the "0 wakeups per second with no input and no window events" budget (D25).
 
 Proposal for T05, not tested: hook `LOCATIONCHANGE` per managed process (`idProcess`) instead of globally, and measure whether that avoids the cursor events of finding 3.
 
