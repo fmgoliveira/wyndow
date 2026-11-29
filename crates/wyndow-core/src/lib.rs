@@ -1,8 +1,11 @@
 //! Pure logic of Wyndow. No Win32.
 
+pub mod bindings;
 pub mod command;
 pub mod config;
+pub mod event;
 pub mod geom;
+pub mod keys;
 pub mod layout;
 pub mod model;
 pub mod rules;

@@ -1,7 +1,11 @@
 //! Command AST and the parser for GlazeWM command syntax plus Wyndow's additions
 //! (`docs/CONFIG.md#commands`). Shared by the config, keybindings and IPC.
 
+mod exec;
+
 use std::str::FromStr;
+
+pub use exec::{Action, execute};
 
 use crate::geom::{Direction, Length};
 

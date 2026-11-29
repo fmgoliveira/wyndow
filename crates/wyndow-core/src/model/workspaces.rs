@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::{Effect, Model, ModelEvent, MonitorId, WindowState, Workspace, WorkspaceId};
 use crate::command::WorkspaceTarget;
 use crate::geom::Direction;
-use crate::layout::Tree;
+use crate::layout::{Tree, WindowId};
 
 impl Model {
     pub fn workspace_by_name(&self, name: &str) -> Option<WorkspaceId> {
@@ -242,10 +242,7 @@ impl Model {
     }
 
     /// `move --workspace`: the focus stays where it was.
-    pub fn move_focused_to_workspace(&mut self, target: &WorkspaceTarget) {
-        let Some(window) = self.focused_window() else {
-            return;
-        };
+    pub fn move_to_workspace(&mut self, window: WindowId, target: &WorkspaceTarget) {
         let origin = self.windows[window].workspace;
         let Some(target) = self.resolve_target(origin, target, false) else {
             return;

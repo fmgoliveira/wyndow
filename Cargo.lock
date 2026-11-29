@@ -153,6 +153,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-channel"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-deque"
 version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -351,6 +360,12 @@ name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "log"
+version = "0.4.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "memchr"
@@ -964,6 +979,7 @@ version = "0.1.0"
 name = "wyndow-core"
 version = "0.1.0"
 dependencies = [
+ "bitflags",
  "criterion",
  "insta",
  "schemars",
@@ -978,6 +994,12 @@ dependencies = [
 [[package]]
 name = "wyndow-platform"
 version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "log",
+ "windows",
+ "wyndow-core",
+]
 
 [[package]]
 name = "zerocopy"

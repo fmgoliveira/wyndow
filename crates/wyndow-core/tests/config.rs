@@ -258,3 +258,67 @@ fn reference_parse_time() {
         start.elapsed() / 20
     );
 }
+
+#[test]
+fn every_reference_binding_has_its_chord() {
+    use wyndow_core::keys::{Chord, Side, parse_chord};
+
+    let config = config::load(REFERENCE).unwrap().config;
+    let all = config.keybindings.iter().chain(
+        config
+            .binding_modes
+            .iter()
+            .flat_map(|mode| &mode.keybindings),
+    );
+    let mut count = 0;
+    for binding in all {
+        for text in &binding.bindings {
+            let chord = parse_chord(text).unwrap();
+            // Rebuild the string from the chord: it must name the same keys.
+            let mut rebuilt: Vec<String> = Vec::new();
+            for (side, left, either) in [
+                (chord.win, "lwin", "win"),
+                (chord.ctrl, "lctrl", "ctrl"),
+                (chord.shift, "lshift", "shift"),
+                (chord.alt, "lalt", "alt"),
+            ] {
+                match side {
+                    Side::None => {}
+                    Side::Left => rebuilt.push(left.into()),
+                    Side::Either => rebuilt.push(either.into()),
+                    Side::Right => panic!("no right-hand modifier in the file"),
+                }
+            }
+            rebuilt.push(match chord.key {
+                0x25 => "left".into(),
+                0x26 => "up".into(),
+                0x27 => "right".into(),
+                0x28 => "down".into(),
+                0x20 => "space".into(),
+                0x0D => "enter".into(),
+                0x1B => "escape".into(),
+                code => (code as char).to_ascii_lowercase().to_string(),
+            });
+            let mut written: Vec<&str> = text.split('+').collect();
+            written.sort_unstable();
+            rebuilt.sort_unstable();
+            assert_eq!(rebuilt, written, "{text}: {chord:?}");
+            count += 1;
+        }
+    }
+    println!("{count} bindings");
+
+    // No two bindings of one table are the same chord.
+    let main: Vec<Chord> = config
+        .keybindings
+        .iter()
+        .flat_map(|binding| &binding.bindings)
+        .map(|text| parse_chord(text).unwrap())
+        .collect();
+    let table = |modes: &[String], paused| {
+        wyndow_core::bindings::active_table(&config, modes, paused).len()
+    };
+    assert_eq!(table(&[], false), main.len());
+    assert_eq!(table(&["resize".into()], false), 10);
+    assert_eq!(table(&[], true), 1);
+}

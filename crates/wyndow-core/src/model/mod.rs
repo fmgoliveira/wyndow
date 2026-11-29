@@ -248,6 +248,23 @@ impl Model {
         self.focused_workspace
     }
 
+    /// Whether the model has this window hidden.
+    pub fn is_cloaked(&self, window: WindowId) -> bool {
+        self.windows.get(window).is_some_and(|w| w.cloaked)
+    }
+
+    /// What was last put on screen for a window.
+    pub fn applied(&self, window: WindowId) -> Option<Placement> {
+        self.windows.get(window)?.applied
+    }
+
+    /// Sets the rect a window floats at.
+    pub fn set_floating_rect(&mut self, window: WindowId, rect: Rect) {
+        if let Some(entry) = self.windows.get_mut(window) {
+            entry.floating_rect = rect;
+        }
+    }
+
     pub fn recent_workspace(&self) -> Option<&str> {
         self.recent_workspace.as_deref()
     }
@@ -305,6 +322,34 @@ impl Model {
         let ws = &self.workspaces[workspace];
         ws.tree
             .compute(self.monitors[ws.monitor].work_area, &self.gaps(ws.monitor))
+    }
+
+    /// New sizes for the same monitors, e.g. when the taskbar hides. Returns
+    /// false if the set of monitors differs (hotplug is T18).
+    pub fn update_monitors(&mut self, monitors: &[MonitorInfo]) -> bool {
+        let same = monitors.len() == self.monitors.len()
+            && monitors
+                .iter()
+                .all(|info| self.monitors.values().any(|m| m.device == info.device));
+        if !same {
+            return false;
+        }
+        let mut changed = false;
+        for monitor in self.monitors.values_mut() {
+            if let Some(info) = monitors.iter().find(|info| info.device == monitor.device) {
+                changed |= monitor.work_area != info.work_area
+                    || monitor.rect != info.rect
+                    || monitor.dpi != info.dpi;
+                monitor.rect = info.rect;
+                monitor.work_area = info.work_area;
+                monitor.dpi = info.dpi;
+                monitor.primary = info.primary;
+            }
+        }
+        if changed {
+            self.redraw();
+        }
+        true
     }
 
     /// Swaps in a reloaded config, keeping workspaces and windows.

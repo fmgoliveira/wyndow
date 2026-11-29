@@ -261,7 +261,8 @@ fn move_to_workspace_keeps_focus_here() {
     let mut model = model("", 1);
     let a = open(&mut model, 1);
     let b = open(&mut model, 2);
-    model.move_focused_to_workspace(&WorkspaceTarget::Name("2".into()));
+    let moved = model.focused_window().unwrap();
+    model.move_to_workspace(moved, &WorkspaceTarget::Name("2".into()));
     let effects = model.commit();
     assert_eq!(focused_name(&model), "1");
     assert_eq!(model.focused_window(), Some(a));
@@ -320,11 +321,12 @@ fn directional_focus_move_and_resize() {
     let b = open(&mut model, 2);
     model.focus_direction(Direction::Left);
     assert_eq!(model.focused_window(), Some(a));
-    assert!(model.move_direction(Direction::Right));
+    assert!(model.move_direction(a, Direction::Right));
     assert!(places(&model.commit()).contains(&(1, Placement::Rect(Rect::new(960, 0, 960, 1040)))));
     // The edge of the workspace is T21's.
-    assert!(!model.move_direction(Direction::Right));
-    model.resize_focused(
+    assert!(!model.move_direction(a, Direction::Right));
+    model.resize(
+        a,
         Some(Delta {
             negative: false,
             amount: Length::Percent(10.0),

@@ -464,10 +464,7 @@ impl Model {
 
     /// `move --direction` within a workspace: swap with the neighbour. At the
     /// workspace's edge nothing happens until T21.
-    pub fn move_direction(&mut self, direction: Direction) -> bool {
-        let Some(window) = self.focused_window() else {
-            return false;
-        };
+    pub fn move_direction(&mut self, window: WindowId, direction: Direction) -> bool {
         if self.windows[window].state != WindowState::Tiling {
             return false;
         }
@@ -487,10 +484,7 @@ impl Model {
     }
 
     /// `resize --width/--height`.
-    pub fn resize_focused(&mut self, width: Option<Delta>, height: Option<Delta>) {
-        let Some(window) = self.focused_window() else {
-            return;
-        };
+    pub fn resize(&mut self, window: WindowId, width: Option<Delta>, height: Option<Delta>) {
         let workspace = self.windows[window].workspace;
         let monitor = self.workspaces[workspace].monitor;
         let area = self.monitors[monitor].work_area;
