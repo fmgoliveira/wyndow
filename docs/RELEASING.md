@@ -26,6 +26,16 @@ A release is an unsigned Inno Setup installer, built from `packaging/installer/w
 
 The installer asks a running Wyndow to exit and starts it again, so `winget upgrade` needs nothing from the user. The restarted instance gets no arguments: someone who starts Wyndow with `--config` has to restart it themselves.
 
+## Submitting by hand
+
+Instead of the `WINGET_TOKEN` secret, a published release can be submitted from your PC with [komac](https://github.com/russellbanks/Komac). Store a token once with `komac token update`, then:
+
+```powershell
+.\scripts\winget-submit.ps1
+```
+
+It takes the latest release (`-Version` picks another), and `-DryRun` submits nothing. Do not use both routes for one version: that opens two pull requests.
+
 ## Installer
 
 To build it locally, with [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed:
