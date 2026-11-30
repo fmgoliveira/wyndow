@@ -4,7 +4,8 @@
 
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MONITORINFOEXW, MonitorFromRect,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
@@ -12,6 +13,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::BOOL;
+use wyndow_core::geom::Rect;
 use wyndow_core::model::MonitorInfo;
 
 use crate::window::from_rect;
@@ -48,6 +50,23 @@ unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LP
         });
     }
     true.into()
+}
+
+/// The effective DPI of the monitor most of `rect` is on.
+pub fn dpi_at(rect: Rect) -> u32 {
+    let rect = RECT {
+        left: rect.x,
+        top: rect.y,
+        right: rect.right(),
+        bottom: rect.bottom(),
+    };
+    let (mut dpi, mut dpi_y) = (96, 96);
+    // SAFETY: the rect and out pointers are locals.
+    unsafe {
+        let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
+    }
+    dpi
 }
 
 pub fn monitors() -> Vec<MonitorInfo> {

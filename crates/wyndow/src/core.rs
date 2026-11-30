@@ -60,6 +60,9 @@ pub struct Core {
     placed_at: HashMap<Hwnd, Instant>,
     /// What the last batch asked for, to see who refused (T17).
     placed: Vec<(Hwnd, Rect, Rect)>,
+    /// Back from sleep or the lock screen: apply everything again when the
+    /// display configuration is reported.
+    resumed: bool,
     removed_at: Option<Instant>,
     /// The window being moved or resized with the mouse.
     dragging: Option<Hwnd>,
@@ -92,6 +95,7 @@ impl Core {
             elevated_logged: HashSet::new(),
             placed_at: HashMap::new(),
             placed: Vec::with_capacity(64),
+            resumed: false,
             removed_at: None,
             dragging: None,
             exit: false,
@@ -310,17 +314,19 @@ impl Core {
                     self.remove(id);
                 }
             }
-            Event::DisplayChanged | Event::SettingChanged => {
-                if !self.model.update_monitors(&monitor::monitors()) {
-                    log::warn!("the set of monitors changed; restart to pick it up (T18)");
+            Event::DisplayChanged => {
+                let changed = self.model.update_monitors(&monitor::monitors());
+                if std::mem::take(&mut self.resumed) && !changed {
+                    self.model.redraw();
                 }
             }
-            // Handled by the caller, or nothing to do until T18.
-            Event::EndSession
-            | Event::Suspended
-            | Event::Resumed
-            | Event::SessionLocked
-            | Event::SessionUnlocked => {}
+            // The work area: the taskbar hid, moved or changed size.
+            Event::SettingChanged => {
+                self.model.update_monitors(&monitor::monitors());
+            }
+            Event::Resumed | Event::SessionUnlocked => self.resumed = true,
+            // Handled by the caller, or nothing to do.
+            Event::EndSession | Event::Suspended | Event::SessionLocked => {}
             _ if self.model.paused => {}
             Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
                 self.try_manage(hwnd, Neighbourhood::Cursor);
@@ -431,7 +437,15 @@ impl Core {
             && matches!(self.model.windows[id].state, WindowState::Floating { .. })
             && let Some(frame) = window::frame_bounds(hwnd)
         {
-            self.model.moved_by_user(id, frame.visual);
+            // Windows moves windows off a monitor that goes, maybe before
+            // saying so: that must not move them to another workspace.
+            let workspace = self.model.windows[id].workspace;
+            let own = self.model.workspaces[workspace].monitor;
+            if self.model.monitor_for_rect(frame.visual) == Some(own)
+                || self.model.has_monitors(&monitor::monitors())
+            {
+                self.model.moved_by_user(id, frame.visual);
+            }
         }
     }
 
@@ -638,15 +652,16 @@ impl Core {
         let effects = self.model.commit();
         let mut changes = Vec::new();
         self.placed.clear();
+        let filter = &self.filter;
         for effect in effects {
             if !matches!(effect, Effect::Place(..)) {
-                self.batch.apply();
+                flush(&mut self.batch, filter, &mut self.placed);
             }
             match effect {
                 Effect::Place(hwnd, Placement::Rect(rect)) => {
                     if let Some(queued) = self.batch.push(hwnd, rect) {
                         trace::record(trace::Kind::Place, hwnd.0 as u64);
-                        self.filter.expect(hwnd, queued.outer);
+                        filter.expect(hwnd, queued.outer);
                         self.placed_at.insert(hwnd, Instant::now());
                         self.placed.push((hwnd, queued.outer, rect));
                     }
@@ -672,7 +687,7 @@ impl Core {
                 Effect::Event(change) => changes.push(change),
             }
         }
-        self.batch.apply();
+        flush(&mut self.batch, filter, &mut self.placed);
         let refused = self.check_sizes();
         if !self.clients.is_empty() {
             for change in changes {
@@ -704,6 +719,16 @@ impl Core {
         }
         refused
     }
+}
+
+/// Applies the batch, noting the moves it had to correct.
+fn flush(batch: &mut Batch, filter: &Filter, placed: &mut [(Hwnd, Rect, Rect)]) {
+    batch.apply(|corrected| {
+        filter.expect(corrected.hwnd, corrected.outer);
+        if let Some(entry) = placed.iter_mut().find(|entry| entry.0 == corrected.hwnd) {
+            entry.1 = corrected.outer;
+        }
+    });
 }
 
 pub fn shell_exec(line: &str) {

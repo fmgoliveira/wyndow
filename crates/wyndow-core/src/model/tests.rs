@@ -631,3 +631,70 @@ fn shrinking_by_hand_forgets_the_minimum() {
     assert_eq!(model.windows[first].min_size, (0, 0));
     assert!(places(&model.commit()).contains(&(1, Placement::Rect(Rect::new(0, 0, 700, 1040)))));
 }
+
+fn shown(model: &Model, monitor: usize) -> &str {
+    name_of(
+        model,
+        model.displayed(model.monitor_order[monitor]).unwrap(),
+    )
+}
+
+#[test]
+fn an_unplugged_monitor_gives_its_workspaces_back() {
+    let mut model = model("", 2);
+    open(&mut model, 1);
+    model.cursor = Point { x: 2880, y: 500 };
+    let right = model.manage(new_window(2), Neighbourhood::Cursor).unwrap();
+    model.commit();
+    model.focus_window(model.window_by_hwnd(Hwnd(1)).unwrap());
+    model.commit();
+    let away = model.windows[right].workspace;
+    assert_eq!((shown(&model, 0), shown(&model, 1)), ("1", "2"));
+
+    assert!(model.update_monitors(&[monitor(0)]));
+    let effects = model.commit();
+    assert_eq!(model.monitor_order.len(), 1);
+    assert_eq!(model.windows[right].workspace, away);
+    assert_eq!(model.workspaces[away].monitor, model.monitor_order[0]);
+    // What was on screen stays; the arriving workspace waits behind it.
+    assert_eq!(focused_name(&model), "1");
+    assert!(effects.contains(&Effect::Cloak(Hwnd(2))));
+
+    assert!(model.update_monitors(&[monitor(0), monitor(1)]));
+    let effects = model.commit();
+    assert_eq!((shown(&model, 0), shown(&model, 1)), ("1", "2"));
+    assert_eq!(model.workspaces[away].monitor, model.monitor_order[1]);
+    assert!(effects.contains(&Effect::Uncloak(Hwnd(2))));
+    assert!(places(&effects).contains(&(2, Placement::Rect(Rect::new(1920, 0, 1920, 1040)))));
+}
+
+#[test]
+fn a_display_change_with_nothing_new_does_nothing() {
+    let mut model = model("", 2);
+    assert!(!model.update_monitors(&[monitor(1), monitor(0)]));
+    assert!(!model.update_monitors(&[]), "asleep");
+    assert_eq!(model.monitor_order.len(), 2);
+}
+
+#[test]
+fn a_renamed_monitor_is_matched_by_its_rect() {
+    let mut model = model("", 2);
+    let second = model.monitor_order[1];
+    let mut renamed = monitor(1);
+    renamed.device = "\\\\.\\DISPLAY7".into();
+    assert!(model.update_monitors(&[monitor(0), renamed]));
+    assert_eq!(model.monitor_order[1], second);
+    assert_eq!(model.monitors[second].device, "\\\\.\\DISPLAY7");
+}
+
+#[test]
+fn a_new_dpi_scales_the_gaps() {
+    let mut model = model("workspaces: [{name: '1'}]\ngaps: {inner_gap: 4px}", 1);
+    open(&mut model, 1);
+    open(&mut model, 2);
+    let mut scaled = monitor(0);
+    scaled.dpi = 144;
+    assert!(model.update_monitors(&[scaled]));
+    let rects = rects(&model, model.focused_workspace());
+    assert_eq!(rects[1].1 - (rects[0].1 + rects[0].3), 6);
+}

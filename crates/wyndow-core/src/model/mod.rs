@@ -9,6 +9,7 @@
 
 mod lifecycle;
 mod min_size;
+mod monitors;
 mod sync;
 mod tree_ops;
 mod workspaces;
@@ -142,6 +143,8 @@ pub struct Workspace {
     pub name: Arc<str>,
     pub display_name: Option<Arc<str>>,
     pub monitor: MonitorId,
+    /// The device of the monitor it was on before that one went away.
+    home: Option<String>,
     pub layout: raw::WorkspaceLayout,
     pub tree: Tree,
     /// Most recently focused first; ignored windows are not listed.
@@ -331,34 +334,6 @@ impl Model {
         let ws = &self.workspaces[workspace];
         ws.tree
             .compute(self.monitors[ws.monitor].work_area, &self.gaps(ws.monitor))
-    }
-
-    /// New sizes for the same monitors, e.g. when the taskbar hides. Returns
-    /// false if the set of monitors differs (hotplug is T18).
-    pub fn update_monitors(&mut self, monitors: &[MonitorInfo]) -> bool {
-        let same = monitors.len() == self.monitors.len()
-            && monitors
-                .iter()
-                .all(|info| self.monitors.values().any(|m| m.device == info.device));
-        if !same {
-            return false;
-        }
-        let mut changed = false;
-        for monitor in self.monitors.values_mut() {
-            if let Some(info) = monitors.iter().find(|info| info.device == monitor.device) {
-                changed |= monitor.work_area != info.work_area
-                    || monitor.rect != info.rect
-                    || monitor.dpi != info.dpi;
-                monitor.rect = info.rect;
-                monitor.work_area = info.work_area;
-                monitor.dpi = info.dpi;
-                monitor.primary = info.primary;
-            }
-        }
-        if changed {
-            self.redraw();
-        }
-        true
     }
 
     /// Swaps in a reloaded config, keeping workspaces and windows.
