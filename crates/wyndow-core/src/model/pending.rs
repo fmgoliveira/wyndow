@@ -4,7 +4,7 @@
 
 use smallvec::SmallVec;
 
-use super::{Effect, Model, ModelEvent, WindowState};
+use super::{Effect, Hwnd, Model, ModelEvent, WindowState};
 use crate::config::Settle;
 use crate::layout::WindowId;
 
@@ -173,6 +173,7 @@ impl Model {
         self.settling.wait(window, settle, now);
         let entry = &mut self.windows[window];
         entry.pending = true;
+        entry.passed_over = false;
         entry.cloaked = true;
         // Hidden before anything else moves.
         let hwnd = entry.hwnd;
@@ -192,7 +193,16 @@ impl Model {
         self.settling.next_deadline()
     }
 
-    /// Places, shows and focuses a window that has settled.
+    /// The system gave `hwnd` the focus. A settling window that someone has
+    /// moved on from is shown without taking it back.
+    pub fn foreground_moved(&mut self, hwnd: Hwnd) {
+        for window in self.windows.values_mut().filter(|w| w.pending) {
+            window.passed_over = window.hwnd != hwnd;
+        }
+    }
+
+    /// Places and shows a window that has settled, and focuses it unless the
+    /// focus has gone elsewhere since it opened.
     pub fn release(&mut self, window: WindowId, now: u64) {
         let Some(settle) = self.settling.settle_of(window) else {
             return;
@@ -203,9 +213,12 @@ impl Model {
         };
         entry.pending = false;
         entry.applied = None;
-        let workspace = entry.workspace;
+        let (workspace, passed_over) = (entry.workspace, entry.passed_over);
         self.events.push(ModelEvent::LayoutChanged(workspace));
-        if self.is_displayed(workspace) && self.windows[window].state.kind().takes_focus() {
+        if !passed_over
+            && self.is_displayed(workspace)
+            && self.windows[window].state.kind().takes_focus()
+        {
             self.focus_window(window);
         }
     }

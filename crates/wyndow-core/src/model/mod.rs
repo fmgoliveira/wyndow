@@ -136,6 +136,8 @@ pub struct Window {
     pub settle: Option<crate::command::SettleArgs>,
     /// Hidden, holding its place, until its size settles.
     pending: bool,
+    /// Another window took the focus while this one was settling.
+    passed_over: bool,
     pub maximizable: bool,
     pub workspace: WorkspaceId,
     /// Indices of the window rules already run on it.

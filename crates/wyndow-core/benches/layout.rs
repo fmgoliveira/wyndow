@@ -62,6 +62,9 @@ fn operations(c: &mut Criterion) {
     c.bench_function("rotate/50", |b| {
         b.iter(|| tree.rotate(std::hint::black_box(last)));
     });
+    c.bench_function("equalize/50", |b| {
+        b.iter(|| std::hint::black_box(&mut tree).equalize());
+    });
     let rects = tree.compute(area, &gaps);
     c.bench_function("along_edge/50", |b| {
         b.iter(|| tree.along_edge(std::hint::black_box(&rects), Direction::Left));

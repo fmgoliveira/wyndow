@@ -466,6 +466,7 @@ impl Core {
         if window::foreground() != hwnd {
             return;
         }
+        self.model.foreground_moved(hwnd);
         let known = self.model.window_by_hwnd(hwnd);
         if self
             .removed_at

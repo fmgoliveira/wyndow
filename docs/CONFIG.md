@@ -108,8 +108,12 @@ window_behavior:
     enforce_retries: 3       # at most this many times, then its size is accepted
 ```
 
+`equalize` gives every tiled window of the focused workspace the same share. `toggle-tiling-direction` is a presel across the focused window's split (right or below; a lone window counts as split side by side) and, used again, cancels it.
+
+Window effects: `corner_style` applies per focus state, as in GlazeWM (a `theme:` `corner.style` covers both). Windows borders have no transparency, so a focused floating window's `color.floating` is mixed over `color.inactive`.
+
 Window-rule additions use the `commands` list: `settle ...`, `set-animation ...`, `move --scratchpad <n>`.
 
-A new window that will tile is hidden, holds its place in the layout, and is placed, shown and focused once settled. `settle --ms <n>` in a rule replaces `ms`, and its other arguments replace the matching global values. Windows already open when Wyndow starts, and windows shown again after being hidden, are not settled.
+A new window that will tile is hidden, holds its place in the layout, and is placed and shown once settled; it takes the focus unless another window was focused in the meantime. `settle --ms <n>` in a rule replaces `ms`, and its other arguments replace the matching global values. Windows already open when Wyndow starts, and windows shown again after being hidden, are not settled.
 
 Minimum sizes are learned, not configured: a window that stays larger than its tile keeps that size on that axis, and the split gives way. If two sides of a split cannot both have theirs, the newest of those windows floats. Shrinking a window with the mouse or `resize` forgets its minimum.

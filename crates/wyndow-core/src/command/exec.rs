@@ -115,9 +115,12 @@ pub fn execute(
         }
         Command::PreselCancel => model.cancel_presel(),
         Command::Rotate => model.rotate(needed()?),
-        Command::ToggleTilingDirection | Command::Equalize => {
-            return Err("not implemented yet (T21)".into());
+        Command::ToggleTilingDirection => {
+            if !model.toggle_tiling_direction() {
+                return Err("no tiled window is focused".into());
+            }
         }
+        Command::Equalize => model.equalize(),
         Command::ToggleLayout(_) | Command::Scroll(_) => {
             return Err("not implemented yet (T30, T31)".into());
         }

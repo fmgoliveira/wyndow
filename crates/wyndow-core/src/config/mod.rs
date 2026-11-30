@@ -144,8 +144,9 @@ pub struct Config {
     pub other_border: bool,
     pub focused_hide_title_bar: bool,
     pub other_hide_title_bar: bool,
-    /// Whether `corner.style` is applied at all.
-    pub corner_style_enabled: bool,
+    /// `None` leaves the corners to the system.
+    pub focused_corner: Option<raw::CornerStyle>,
+    pub other_corner: Option<raw::CornerStyle>,
     pub initial_state: raw::InitialState,
     pub floating: raw::FloatingDefaults,
     pub fullscreen: raw::FullscreenDefaults,
@@ -511,6 +512,23 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         }
     }
 
+    // The focused style is the `corner.style` token; a `theme:` override of it
+    // covers both.
+    let focused_corner = raw
+        .window_effects
+        .focused_window
+        .corner_style
+        .enabled
+        .then_some(theme.corner_style);
+    let other = &raw.window_effects.other_windows.corner_style;
+    let other_corner = other.enabled.then(|| {
+        if raw.theme.contains_key("corner.style") {
+            theme.corner_style
+        } else {
+            other.style.unwrap_or(raw::CornerStyle::Rounded)
+        }
+    });
+
     Config {
         general,
         gaps_scale_with_dpi: raw.gaps.scale_with_dpi,
@@ -518,7 +536,8 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         other_border: raw.window_effects.other_windows.border.enabled,
         focused_hide_title_bar: raw.window_effects.focused_window.hide_title_bar.enabled,
         other_hide_title_bar: raw.window_effects.other_windows.hide_title_bar.enabled,
-        corner_style_enabled: raw.window_effects.focused_window.corner_style.enabled,
+        focused_corner,
+        other_corner,
         initial_state: raw.window_behavior.initial_state,
         floating: raw.window_behavior.state_defaults.floating,
         fullscreen: raw.window_behavior.state_defaults.fullscreen,
