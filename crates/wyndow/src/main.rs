@@ -160,6 +160,7 @@ impl Events {
         let join = std::thread::Builder::new()
             .name("events".into())
             .spawn(move || {
+                process::raise_thread_priority();
                 let sender = messages.clone();
                 let hooks = Hooks::install(
                     filter,
@@ -343,6 +344,8 @@ fn run(options: Options) -> ExitCode {
         Ok(input) => core.attach_input(input),
         Err(error) => return fail(&format!("cannot install the keyboard hook: {error}")),
     }
+    // This is the Core thread; the startup commands' processes do not inherit it.
+    process::raise_thread_priority();
     core.adopt_existing();
     trace::record(trace::Kind::LaidOut, 0);
     core.run(&receiver);

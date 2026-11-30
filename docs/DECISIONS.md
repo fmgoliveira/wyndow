@@ -36,6 +36,7 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D30 | UWP animation | Default | UWP windows (class `ApplicationFrameWindow`) are never animated: they do not repaint while cloaked (`research/animation.md`). |
 | D31 | A window that does not close | Default | `close` hides the window, animates it out and posts `WM_CLOSE`. It is shown again at once as soon as it opens a window it owns, or after 500 ms if it is still there. |
 | D32 | `set-animation direct` | Default | Applies to move, resize and swap. Open, close and workspace switch are instant for such windows. |
+| D33 | Thread priority | Default | Input, Events and Core run at `THREAD_PRIORITY_ABOVE_NORMAL`, so a busy processor does not delay a key press or a new window by a time slice. The Animator stays at highest (P2). |
 | P1 | License | Pending | None while the repo is private. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |

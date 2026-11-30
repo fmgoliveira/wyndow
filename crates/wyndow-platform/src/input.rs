@@ -313,6 +313,7 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
     let mut message = MSG::default();
     // SAFETY: creates this thread's message queue so posts cannot be lost.
     let _ = unsafe { PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE) };
+    crate::process::raise_thread_priority();
 
     let hook = match install_hook() {
         Ok(hook) => hook,
