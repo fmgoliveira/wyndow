@@ -6,6 +6,7 @@
 mod cli;
 mod commands;
 mod core;
+mod effects;
 mod logger;
 mod reload;
 mod trace;

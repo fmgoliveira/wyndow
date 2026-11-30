@@ -25,6 +25,7 @@ use wyndow_platform::restore::Guard;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
+use crate::effects::Effects;
 use crate::{reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
@@ -52,6 +53,7 @@ pub struct Core {
     model: Model,
     config_path: PathBuf,
     guard: Guard,
+    effects: Effects,
     batch: Batch,
     filter: Filter,
     input: Option<Input>,
@@ -96,6 +98,7 @@ impl Core {
             model,
             config_path,
             guard,
+            effects: Effects::default(),
             batch: Batch::new(),
             filter,
             input: None,
@@ -309,6 +312,7 @@ impl Core {
         if *command == Command::Ignore {
             let hwnd = self.model.windows[window].hwnd;
             self.guard.unmanage(hwnd);
+            self.effects.forget(hwnd);
             self.model.ignore(window);
             return;
         }
@@ -346,6 +350,7 @@ impl Core {
         let hwnd = self.model.windows[id].hwnd;
         // Show it before forgetting it, should it still exist.
         self.guard.unmanage(hwnd);
+        self.effects.forget(hwnd);
         self.filter.unwatch(hwnd);
         self.placed_at.remove(&hwnd);
         self.model.unmanage(id);
@@ -748,6 +753,14 @@ impl Core {
             if !self.apply_once() {
                 break;
             }
+        }
+        let reframed = self.effects.sync(&self.model, &mut self.guard);
+        if !reframed.is_empty() {
+            // Its invisible borders changed with its title bar.
+            for id in reframed {
+                self.model.reapply(id);
+            }
+            self.apply_once();
         }
     }
 

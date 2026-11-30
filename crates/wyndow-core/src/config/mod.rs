@@ -144,6 +144,8 @@ pub struct Config {
     pub other_border: bool,
     pub focused_hide_title_bar: bool,
     pub other_hide_title_bar: bool,
+    /// Whether `corner.style` is applied at all.
+    pub corner_style_enabled: bool,
     pub initial_state: raw::InitialState,
     pub floating: raw::FloatingDefaults,
     pub fullscreen: raw::FullscreenDefaults,
@@ -516,6 +518,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         other_border: raw.window_effects.other_windows.border.enabled,
         focused_hide_title_bar: raw.window_effects.focused_window.hide_title_bar.enabled,
         other_hide_title_bar: raw.window_effects.other_windows.hide_title_bar.enabled,
+        corner_style_enabled: raw.window_effects.focused_window.corner_style.enabled,
         initial_state: raw.window_behavior.initial_state,
         floating: raw.window_behavior.state_defaults.floating,
         fullscreen: raw.window_behavior.state_defaults.fullscreen,
