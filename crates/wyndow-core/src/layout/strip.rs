@@ -26,7 +26,7 @@ struct Tile {
     min: (i32, i32),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Column {
     tiles: SmallVec<[Tile; 4]>,
     width: f32,
@@ -83,7 +83,7 @@ pub fn clamped(rect: Rect, area: Rect) -> Rect {
     Rect::new(x, rect.y, w, rect.h)
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Strip {
     columns: Vec<Column>,
     /// How far the viewport's left edge is into the strip.

@@ -7,6 +7,7 @@
 //! at commit `5709ad0a`:
 //! <https://github.com/glzr-io/glazewm/tree/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src>
 
+mod drag;
 mod lifecycle;
 mod min_size;
 mod monitors;
@@ -26,6 +27,7 @@ use crate::config::{Config, raw};
 use crate::geom::{Point, Rect};
 use crate::layout::{Gaps, Slot, Tiling, WindowId};
 
+pub use drag::DropPlan;
 pub use lifecycle::{Neighbourhood, NewWindow};
 pub use pending::{Enforce, Tracker};
 pub use sync::{Effect, ModelEvent, Placement};

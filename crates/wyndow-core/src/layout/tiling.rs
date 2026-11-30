@@ -9,7 +9,7 @@ use super::{Gaps, Rects, WindowId};
 use crate::config::raw::WorkspaceLayout;
 use crate::geom::{Axis, Direction, Rect};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Tiling {
     Tree(Tree),
     Strip(Strip),

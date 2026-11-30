@@ -27,8 +27,7 @@ fn scaled(model: &Model, monitor: MonitorId, length: Length) -> i32 {
 }
 
 /// A filled half of a tile with an edge around it.
-fn presel(model: &Model) -> Option<Sign> {
-    let rect = model.presel_rect()?;
+fn indicator(model: &Model, rect: Rect) -> Option<Sign> {
     let monitor = model.monitor_for_rect(rect)?;
     let theme = &model.config().theme;
     let edge = scaled(model, monitor, theme.presel_edge).max(1);
@@ -92,12 +91,24 @@ fn guide(model: &Model, signs: &mut Vec<Sign>) {
     }
 }
 
-/// Everything to show, given the active binding modes and any toast.
-pub fn wanted(model: &Model, modes: &[String], toast: Option<&Toast>) -> Vec<Sign> {
+/// Everything to show, given the active binding modes, any toast, and where a
+/// window being dragged would go (T36).
+pub fn wanted(
+    model: &Model,
+    modes: &[String],
+    toast: Option<&Toast>,
+    insert: Option<Rect>,
+) -> Vec<Sign> {
     let config: &Config = model.config();
     let mut signs = Vec::new();
-    if config.overlays.presel && !model.paused {
-        signs.extend(presel(model));
+    if config.overlays.presel
+        && !model.paused
+        && let Some(rect) = model.presel_rect()
+    {
+        signs.extend(indicator(model, rect));
+    }
+    if let Some(rect) = insert {
+        signs.extend(indicator(model, rect));
     }
     if config.overlays.resize_guide && !model.paused && modes.iter().any(|m| m == RESIZE) {
         guide(model, &mut signs);

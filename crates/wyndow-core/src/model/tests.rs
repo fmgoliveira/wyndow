@@ -1042,3 +1042,50 @@ fn presel_and_resize_overlays_know_their_places() {
     let borders = model.resize_borders();
     assert_eq!(borders.as_slice(), [(Rect::new(960, 0, 0, 1040), 0.5)]);
 }
+
+#[test]
+fn a_dragged_window_splits_the_one_it_is_dropped_on() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    // Over its own slot, or off every tile: back it goes.
+    assert_eq!(model.drop_plan(b, Point { x: 1500, y: 500 }), None);
+    // Without it the other fills the screen: wider than tall, left half.
+    let cursor = Point { x: 100, y: 500 };
+    let plan = model.drop_plan(b, cursor).unwrap();
+    assert_eq!(plan.preview(), Rect::new(0, 0, 960, 1040));
+    model.dropped(b, cursor);
+    model.commit();
+    assert_eq!(rect_of(&model, b), Rect::new(0, 0, 960, 1040));
+    assert_eq!(rect_of(&model, a), Rect::new(960, 0, 960, 1040));
+    assert_eq!(model.focused_window(), Some(b));
+    // A drop that does nothing places it again where it was.
+    model.dropped(b, Point { x: 100, y: 500 });
+    assert!(
+        model
+            .commit()
+            .iter()
+            .any(|effect| matches!(effect, Effect::Place(Hwnd(2), _)))
+    );
+}
+
+#[test]
+fn a_dragged_window_moves_to_an_empty_monitor_and_splits_a_full_one() {
+    let mut model = model("", 2);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    // The second monitor shows an empty workspace.
+    let over = Point { x: 2500, y: 500 };
+    assert!(matches!(
+        model.drop_plan(b, over),
+        Some(DropPlan::Onto { .. })
+    ));
+    model.dropped(b, over);
+    model.commit();
+    assert_eq!(rect_of(&model, b), Rect::new(1920, 0, 1920, 1040));
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 1920, 1040));
+    // And back beside the first, on its right half.
+    model.dropped(b, Point { x: 1500, y: 500 });
+    model.commit();
+    assert_eq!(rect_of(&model, b), Rect::new(960, 0, 960, 1040));
+}

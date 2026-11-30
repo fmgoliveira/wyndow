@@ -11,7 +11,7 @@ use wyndow_core::geom::{Point, Rect};
 use wyndow_platform::trace::{Kind, ticks};
 use wyndow_platform::window::{self, Hwnd};
 
-use crate::screen::{Curtain, Picture, click, raise, work_area};
+use crate::screen::{Curtain, Picture, click, drag, raise, work_area};
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Pipe, Wm, milliseconds, open_windows, system};
 
@@ -478,12 +478,77 @@ gaps:",
     Ok(())
 }
 
+/// A tiled window dragged by its title bar to the left of the other swaps with
+/// it (T36).
+fn dragging(failures: &mut Failures) -> Result<(), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start_with(CONFIG)?;
+    let area = work_area()?;
+    click(Point {
+        x: area.right() - 5,
+        y: area.y + area.h / 2,
+    })?;
+    let windows = opened(&test, &mut wm, 2)?;
+    pause(500);
+    let right = *windows
+        .iter()
+        .max_by_key(|hwnd| visual(**hwnd).x)
+        .ok_or("no window")?;
+    let before = visual(right);
+    let title = Point {
+        x: before.x + before.w / 3,
+        y: before.y + 12,
+    };
+    let target = Point {
+        x: area.x + area.w / 8,
+        y: area.y + area.h / 2,
+    };
+    let mut indicated = None;
+    drag(title, target, || {
+        let _ = shot("dragging");
+        indicated = own(&wm, "wyndow.sign").first().map(|sign| sign.1);
+    })?;
+    pause(800);
+    shot("dropped")?;
+    let after = visual(right);
+    println!("  preview {indicated:?}, dropped at {after:?} from {before:?}");
+    failures.check(
+        "a drag shows where the window would land, and it lands there",
+        indicated
+            .is_some_and(|rect| (rect.x - after.x).abs() <= 8 && (rect.w - after.w).abs() <= 16)
+            && after.x < area.x + 8,
+    );
+    failures.check(
+        "the preview goes on release",
+        own(&wm, "wyndow.sign").is_empty(),
+    );
+
+    // Let go over its own place: nothing changes.
+    let own_title = Point {
+        x: after.x + after.w / 3,
+        y: after.y + 12,
+    };
+    drag(
+        own_title,
+        Point {
+            x: own_title.x + 40,
+            y: own_title.y + 200,
+        },
+        || {},
+    )?;
+    pause(800);
+    failures.check("a drop on its own place snaps back", visual(right) == after);
+    Ok(())
+}
+
 pub fn run() -> Result<Vec<Check>, String> {
     let mut failures = Failures::default();
     scroll(&mut failures)?;
     let toggle = scratchpad(&mut failures)?;
     debug(&mut failures)?;
     overlays(&mut failures)?;
+    dragging(&mut failures)?;
     Ok(vec![
         Check {
             name: "M5 behaviour checks failed",

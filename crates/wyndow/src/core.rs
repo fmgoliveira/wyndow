@@ -115,6 +115,11 @@ pub struct Core {
     removed_at: Option<Instant>,
     /// The window being moved or resized with the mouse.
     dragging: Option<Hwnd>,
+    /// Its rect when taken hold of, whether it is being resized rather than
+    /// moved, and where it would go if let go now (T36).
+    drag_from: Rect,
+    resizing: bool,
+    insert_preview: Option<Rect>,
     exit: bool,
 }
 
@@ -169,6 +174,9 @@ impl Core {
             seen: HashSet::new(),
             removed_at: None,
             dragging: None,
+            drag_from: Rect::default(),
+            resizing: false,
+            insert_preview: None,
             exit: false,
         }
     }
@@ -457,6 +465,7 @@ impl Core {
         self.removed_at = Some(Instant::now());
         if self.dragging == Some(hwnd) {
             self.dragging = None;
+            self.insert_preview = None;
         }
     }
 
@@ -546,19 +555,13 @@ impl Core {
             }
             Event::MoveSizeStart(hwnd) => {
                 self.dragging = Some(hwnd);
+                self.drag_from = window::window_rect(hwnd).unwrap_or_default();
+                self.resizing = false;
                 if let Some(id) = self.model.window_by_hwnd(hwnd) {
                     self.model.stop_enforcing(id);
                 }
             }
-            Event::MoveSizeEnd(hwnd) => {
-                self.dragging = None;
-                if let Some(id) = self.model.window_by_hwnd(hwnd)
-                    && let Some(frame) = window::frame_bounds(hwnd)
-                    && !window::is_maximized(hwnd)
-                {
-                    self.model.moved_by_user(id, frame.visual);
-                }
-            }
+            Event::MoveSizeEnd(hwnd) => self.drag_ended(hwnd),
             // Focusing it scrolls its column into view.
             Event::PreviewClicked(hwnd) => {
                 if let Some(id) = self.model.window_by_hwnd(hwnd) {
@@ -587,6 +590,58 @@ impl Core {
         }
     }
 
+    /// Whether the window held with the mouse has changed size, as a move does
+    /// not (but one onto a monitor of another DPI).
+    fn was_resized(&self, now: Rect) -> bool {
+        (now.w, now.h) != (self.drag_from.w, self.drag_from.h)
+            && monitor::dpi_at(now) == monitor::dpi_at(self.drag_from)
+    }
+
+    /// A window is moving under the mouse: show where it would go (T36). The
+    /// reports of its own moving are the only ones read; no mouse hook.
+    fn dragged(&mut self, hwnd: Hwnd) {
+        let Some(id) = self.model.window_by_hwnd(hwnd) else {
+            return;
+        };
+        let Some(now) = window::window_rect(hwnd) else {
+            return;
+        };
+        self.resizing |= self.was_resized(now);
+        self.insert_preview = if self.resizing {
+            None
+        } else {
+            self.read_cursor();
+            self.model
+                .drop_plan(id, self.model.cursor)
+                .map(|plan| plan.preview())
+        };
+    }
+
+    fn drag_ended(&mut self, hwnd: Hwnd) {
+        let held = self.dragging.take() == Some(hwnd);
+        self.insert_preview = None;
+        let Some(id) = self.model.window_by_hwnd(hwnd) else {
+            return;
+        };
+        let Some(frame) = window::frame_bounds(hwnd) else {
+            return;
+        };
+        if window::is_maximized(hwnd) {
+            return;
+        }
+        let resized =
+            self.resizing || window::window_rect(hwnd).is_some_and(|now| self.was_resized(now));
+        let tiled = self.model.windows[id].state == WindowState::Tiling;
+        if held && tiled && !resized {
+            // A tiled window let go goes where it was dropped, or back.
+            self.read_cursor();
+            self.model.dropped(id, self.model.cursor);
+            self.model.cancel_cursor_jump();
+        } else {
+            self.model.moved_by_user(id, frame.visual);
+        }
+    }
+
     fn foreground(&mut self, hwnd: Hwnd) {
         // An event for focus that has since moved on is stale.
         if window::foreground() != hwnd {
@@ -609,7 +664,11 @@ impl Core {
     }
 
     fn location_changed(&mut self, hwnd: Hwnd) {
-        if self.dragging == Some(hwnd) || window::is_minimized(hwnd) {
+        if self.dragging == Some(hwnd) {
+            self.dragged(hwnd);
+            return;
+        }
+        if window::is_minimized(hwnd) {
             return;
         }
         let Some(id) = self.model.window_by_hwnd(hwnd) else {
@@ -1103,7 +1162,7 @@ impl Core {
     /// Brings the presel indicator, resize guide, pill and toast up to date.
     fn sync_signs(&mut self) {
         let toast = self.toast.as_ref().map(|(toast, _)| toast);
-        let wanted = overlays::wanted(&self.model, &self.binding_modes, toast);
+        let wanted = overlays::wanted(&self.model, &self.binding_modes, toast, self.insert_preview);
         if wanted != self.signs {
             self.previews.signs(wanted.clone());
             self.signs = wanted;
