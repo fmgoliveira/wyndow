@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::{Hwnd, Model, StateKind, WindowState, WorkspaceId};
 use crate::config::raw;
 use crate::geom::{Point, Rect};
-use crate::layout::WindowId;
+use crate::layout::{WindowId, strip};
 
 /// How a window should sit on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +62,7 @@ impl Model {
         }
         let mut effects = std::mem::take(&mut self.actions);
         if !self.paused {
+            self.reveal_focused();
             self.place_changed(&mut effects);
         }
         if self.focus_requested {
@@ -92,7 +93,8 @@ impl Model {
         let workspace = self.focused_workspace;
         let monitor = &self.monitors[self.workspaces.get(workspace)?.monitor];
         let on_window = self.focused_window().and_then(|id| match self.target(id)? {
-            Placement::Rect(rect) => Some(rect.center()),
+            // A column scrolled partly away: the part that is where it will be.
+            Placement::Rect(rect) => Some(strip::clamped(rect, monitor.work_area).center()),
             _ => None,
         });
         Some(on_window.unwrap_or_else(|| monitor.work_area.center()))
@@ -121,11 +123,21 @@ impl Model {
     }
 
     fn place_changed(&mut self, effects: &mut Vec<Effect>) {
+        // Columns scrolled out are hidden before they are placed, or they would
+        // be seen on top of their neighbours for a frame.
+        let mut first = Vec::new();
+        let mut places = Vec::new();
         let mut shows = Vec::new();
         let mut hides = Vec::new();
         let mut on_top = Vec::new();
         for id in self.workspaces.keys().collect::<Vec<_>>() {
             let displayed = self.is_displayed(id);
+            let ws = &self.workspaces[id];
+            // The viewport of a strip, outside of which a window is not shown.
+            let viewport = ws
+                .tiling
+                .strip()
+                .map(|_| self.monitors[ws.monitor].work_area);
             // Computed once per workspace, not once per window.
             let rects = displayed.then(|| self.tiled_rects(id));
             for index in 0..self.workspaces[id].windows.len() {
@@ -135,12 +147,21 @@ impl Model {
                     WindowState::Floating { on_top: true, .. }
                         | WindowState::Fullscreen { on_top: true, .. }
                 );
+                let mut offscreen = false;
                 let target = rects.as_ref().and_then(|rects| {
                     if self.windows[window].state == WindowState::Tiling {
                         rects
                             .iter()
                             .find(|(tiled, _)| *tiled == window)
-                            .map(|(_, rect)| Placement::Rect(*rect))
+                            .map(|(_, rect)| match viewport {
+                                // Never placed outside its monitor (D7).
+                                Some(area) => {
+                                    offscreen =
+                                        strip::visibility(*rect, area) != strip::Visibility::Full;
+                                    Placement::Rect(strip::clamped(*rect, area))
+                                }
+                                None => Placement::Rect(*rect),
+                            })
                     } else {
                         self.target(window)
                     }
@@ -151,12 +172,17 @@ impl Model {
                     continue;
                 }
                 if let Some(target) = target {
+                    entry.offscreen = offscreen;
+                    if offscreen && !entry.cloaked {
+                        entry.cloaked = true;
+                        first.push(Effect::Cloak(entry.hwnd));
+                    }
                     // A minimized window stays as the system shows it.
                     if entry.applied != Some(target) {
                         entry.applied = Some(target);
-                        effects.push(Effect::Place(entry.hwnd, target));
+                        places.push(Effect::Place(entry.hwnd, target));
                     }
-                    if entry.cloaked {
+                    if entry.cloaked && !offscreen {
                         entry.cloaked = false;
                         shows.push(Effect::Uncloak(entry.hwnd));
                     }
@@ -171,6 +197,8 @@ impl Model {
                 }
             }
         }
+        effects.append(&mut first);
+        effects.append(&mut places);
         effects.append(&mut shows);
         effects.append(&mut hides);
         effects.append(&mut on_top);

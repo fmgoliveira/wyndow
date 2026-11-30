@@ -112,6 +112,12 @@ Animations (`docs/DESIGN.md#motion`): `animations.enabled` defaults to Windows' 
 
 `equalize` gives every tiled window of the focused workspace the same share. `toggle-tiling-direction` is a presel across the focused window's split (right or below; a lone window counts as split side by side) and, used again, cancels it.
 
+Scrolling workspaces (`layout: scroll`, or `toggle-layout`): a new window is a column of its own, left or right of the column under the cursor by the half the cursor is in, else right of the focused one. A window whose column is not wholly on screen is hidden. `focus --direction` goes up and down within a column and left and right between columns. `move --direction up`/`down` swaps within the column; `left`/`right` moves a stacked window out into a column of its own, and a window alone in its column into the next one. From the edge, both go on to the next monitor. `resize --width` changes the column's width and `--height` the window's share of the column. `scroll --direction left`/`right` moves the view and the focus by a column, and `scroll --to-focused` brings the view back to the focused one. `equalize` evens the heights in the focused column; `presel`, `toggle-tiling-direction` and `rotate` do nothing.
+
+`toggle-layout <name>` switches the focused workspace to that layout, or to the other one if it is already in use. Going to `scroll`, tiles one above another become a column and the rest columns of their own, left to right. Going to `tree`, each column is split top to bottom, the columns side by side in equal shares.
+
+`center_focused`: `never` scrolls only as far as needed to see the focused column; `always` keeps it in the middle; `on_overflow` centres it when it cannot be seen together with the column focused before it.
+
 Window effects: `corner_style` applies per focus state, as in GlazeWM (a `theme:` `corner.style` covers both). Windows borders have no transparency, so a focused floating window's `color.floating` is mixed over `color.inactive`.
 
 `layout.split` decides where a new window goes in the tile under the cursor. `dwindle`: a wide tile splits side by side and a tall one stacked, and the new window takes the half the cursor is in. `proportional`: the edge nearest the cursor, relative to the tile's size, picks side and axis. `longest`: split along the longer side, new window right or bottom.

@@ -3,7 +3,7 @@
 
 use super::{Model, ModelEvent, StateKind, WorkspaceId};
 use crate::geom::{Axis, Direction, Rect};
-use crate::layout::WindowId;
+use crate::layout::{Tiling, WindowId};
 
 /// Where the next window goes: on `side` of `target`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +48,9 @@ impl Model {
         let target = self.presel?.target;
         let workspace = self.windows.get(target)?.workspace;
         self.workspaces[workspace]
-            .tree
-            .contains(target)
+            .tiling
+            .tree()
+            .is_some_and(|tree| tree.contains(target))
             .then_some(workspace)
     }
 
@@ -60,12 +61,10 @@ impl Model {
             return false;
         };
         let ratio = self.config.layout.default_split_ratio;
-        let inserted = self.workspaces[workspace].tree.insert_beside(
-            presel.target,
-            window,
-            presel.side,
-            ratio,
-        );
+        let inserted = self.workspaces[workspace]
+            .tiling
+            .tree_mut()
+            .is_some_and(|tree| tree.insert_beside(presel.target, window, presel.side, ratio));
         if inserted {
             self.presel = None;
         }
@@ -80,7 +79,11 @@ impl Model {
             return false;
         };
         let workspace = self.windows[target].workspace;
-        let side = match self.workspaces[workspace].tree.parent_axis(target) {
+        let axis = self.workspaces[workspace]
+            .tiling
+            .tree()
+            .and_then(|tree| tree.parent_axis(target));
+        let side = match axis {
             Some(Axis::Vertical) => Direction::Right,
             Some(Axis::Horizontal) | None => Direction::Down,
         };
@@ -91,17 +94,28 @@ impl Model {
         self.preselect(side)
     }
 
-    /// `equalize`: every tile of the focused workspace the same share.
+    /// `equalize`: every tile of the focused workspace the same share. In a
+    /// strip, the windows of the focused column.
     pub fn equalize(&mut self) {
         let workspace = self.focused_workspace;
-        self.workspaces[workspace].tree.equalize();
+        let focused = self.focused_window();
+        match &mut self.workspaces[workspace].tiling {
+            Tiling::Tree(tree) => tree.equalize(),
+            Tiling::Strip(strip) => {
+                if let Some(window) = focused {
+                    strip.equalize_column(window);
+                }
+            }
+        }
         self.events.push(ModelEvent::LayoutChanged(workspace));
     }
 
     /// `rotate`: flips the axis of the split holding `window`.
     pub fn rotate(&mut self, window: WindowId) {
         let workspace = self.windows[window].workspace;
-        if self.workspaces[workspace].tree.rotate(window) {
+        if let Some(tree) = self.workspaces[workspace].tiling.tree_mut()
+            && tree.rotate(window)
+        {
             self.events.push(ModelEvent::LayoutChanged(workspace));
         }
     }
@@ -122,15 +136,13 @@ impl Model {
             return false;
         };
         let entry = direction.inverse();
-        let rects = self.tiled_rects(target);
+        let rects = self.visible_rects(target);
         // Along the edge, the tile closest to where the window was.
         let off = |rect: Rect| match direction {
             Direction::Left | Direction::Right => (rect.center().y - from.center().y).abs(),
             Direction::Up | Direction::Down => (rect.center().x - from.center().x).abs(),
         };
-        let beside = self.workspaces[target]
-            .tree
-            .along_edge(&rects, entry)
+        let beside = crate::layout::tree::along_edge(&rects, entry)
             .into_iter()
             .min_by_key(|(_, rect)| off(*rect))
             .map(|(id, _)| Presel {

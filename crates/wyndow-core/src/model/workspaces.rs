@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::{Effect, Model, ModelEvent, MonitorId, WindowState, Workspace, WorkspaceId};
 use crate::command::WorkspaceTarget;
 use crate::geom::Direction;
-use crate::layout::{Tree, WindowId};
+use crate::layout::{Tiling, WindowId};
 
 impl Model {
     pub fn workspace_by_name(&self, name: &str) -> Option<WorkspaceId> {
@@ -31,8 +31,9 @@ impl Model {
             display_name: config.display_name.as_deref().map(Arc::from),
             monitor,
             home: None,
-            layout: config.layout,
-            tree: Tree::new(),
+            tiling: Tiling::new(config.layout),
+            column_width: config.column_width,
+            center_focused: config.center_focused,
             windows: Vec::new(),
             order: index,
             keep_alive: config.keep_alive,
@@ -106,8 +107,9 @@ impl Model {
             display_name: None,
             monitor,
             home: None,
-            layout: Default::default(),
-            tree: Tree::new(),
+            tiling: Tiling::new(Default::default()),
+            column_width: self.default_column_width(),
+            center_focused: Default::default(),
             windows: Vec::new(),
             order: usize::MAX,
             keep_alive: false,
@@ -341,11 +343,15 @@ impl Model {
         for window in self.windows.values_mut() {
             window.applied = None;
         }
+        self.forget_reveals();
         let shown: Vec<Effect> = self
             .windows
             .iter()
             .filter(|(_, w)| {
-                w.state != WindowState::Ignored && !w.pending && self.is_displayed(w.workspace)
+                w.state != WindowState::Ignored
+                    && !w.pending
+                    && !w.offscreen
+                    && self.is_displayed(w.workspace)
             })
             .map(|(_, w)| Effect::Uncloak(w.hwnd))
             .collect();

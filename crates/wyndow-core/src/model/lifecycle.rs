@@ -7,6 +7,7 @@ use super::{
 use crate::command::Delta;
 use crate::config::raw;
 use crate::geom::{Axis, Direction, Rect};
+use crate::layout::Tiling;
 use crate::layout::{Tree, WindowId, neighbour};
 
 /// What the platform knows about a window that appeared.
@@ -88,6 +89,7 @@ impl Model {
             position: None,
             applied: None,
             cloaked: false,
+            offscreen: false,
             on_top: false,
         });
         self.by_hwnd.insert(new.hwnd, id);
@@ -140,6 +142,7 @@ impl Model {
             position: None,
             applied: None,
             cloaked: false,
+            offscreen: false,
             on_top: false,
         });
         self.by_hwnd.insert(new.hwnd, id);
@@ -187,8 +190,8 @@ impl Model {
         }
     }
 
-    /// Inserts a window into its workspace's tree: back where it was if that
-    /// still exists, else splitting the window under the cursor, else the
+    /// Inserts a window into its workspace's tree or strip: back where it was
+    /// if that still exists, else by the window under the cursor, else by the
     /// focused one.
     fn tile(&mut self, window: WindowId, at: Neighbourhood) {
         let workspace = self.windows[window].workspace;
@@ -197,11 +200,16 @@ impl Model {
             return;
         }
         if let Some(position) = position
-            && self.workspaces[workspace].tree.restore(window, position)
+            && self.workspaces[workspace].tiling.restore(window, position)
         {
             return;
         }
-        if self.workspaces[workspace].tree.insert_root(window) {
+        if self.workspaces[workspace].tiling.strip().is_some() {
+            return self.tile_in_strip(window, at);
+        }
+        if let Some(tree) = self.workspaces[workspace].tiling.tree_mut()
+            && tree.insert_root(window)
+        {
             return;
         }
         let rects = self.tiled_rects(workspace);
@@ -229,15 +237,15 @@ impl Model {
         };
         let side = Tree::side_for(rect, mode, use_cursor.then_some(self.cursor));
         let ratio = self.config.layout.default_split_ratio;
-        self.workspaces[workspace]
-            .tree
-            .insert_beside(target, window, side, ratio);
+        if let Some(tree) = self.workspaces[workspace].tiling.tree_mut() {
+            tree.insert_beside(target, window, side, ratio);
+        }
     }
 
     fn untile(&mut self, window: WindowId) {
         let workspace = self.windows[window].workspace;
-        if self.workspaces[workspace].tree.contains(window) {
-            self.windows[window].position = self.workspaces[workspace].tree.remove(window);
+        if self.workspaces[workspace].tiling.contains(window) {
+            self.windows[window].position = self.workspaces[workspace].tiling.remove(window);
         }
     }
 
@@ -315,6 +323,7 @@ impl Model {
         self.windows[window].state = WindowState::Ignored;
         self.windows[window].pending = false;
         self.windows[window].cloaked = false;
+        self.windows[window].offscreen = false;
         self.settling.remove(window);
         self.events
             .push(ModelEvent::WindowUnmanaged(self.windows[window].hwnd));
@@ -451,9 +460,12 @@ impl Model {
         let workspace = self.windows[window].workspace;
         match self.windows[window].state.kind() {
             StateKind::Tiling => {
-                let rects = self.tiled_rects(workspace);
                 let recency = &self.workspaces[workspace].windows;
-                match neighbour(&rects, window, direction, recency) {
+                let next = match self.workspaces[workspace].tiling.strip() {
+                    Some(strip) => strip.neighbour(window, direction, recency),
+                    None => neighbour(&self.tiled_rects(workspace), window, direction, recency),
+                };
+                match next {
                     Some(next) => self.focus_window(next),
                     None => self.focus_monitor(direction),
                 }
@@ -498,7 +510,7 @@ impl Model {
         let fullscreen = self
             .focus_of(workspace)
             .filter(|id| self.windows[*id].state.kind() == StateKind::Fullscreen);
-        let rects = self.tiled_rects(workspace);
+        let rects = self.visible_rects(workspace);
         let near = rects
             .iter()
             .min_by_key(|(_, rect)| match direction {
@@ -524,15 +536,15 @@ impl Model {
         }
         let workspace = self.windows[window].workspace;
         let rects = self.tiled_rects(workspace);
-        let Some(other) = neighbour(
-            &rects,
-            window,
-            direction,
-            &self.workspaces[workspace].windows,
-        ) else {
-            return self.move_to_monitor(window, direction);
+        let ws = &mut self.workspaces[workspace];
+        let moved = match &mut ws.tiling {
+            Tiling::Strip(strip) => strip.move_window(window, direction),
+            Tiling::Tree(tree) => neighbour(&rects, window, direction, &ws.windows)
+                .is_some_and(|other| tree.swap(window, other)),
         };
-        self.workspaces[workspace].tree.swap(window, other);
+        if !moved {
+            return self.move_to_monitor(window, direction);
+        }
         self.events.push(ModelEvent::LayoutChanged(workspace));
         true
     }
@@ -640,10 +652,10 @@ impl Model {
                     width.is_some_and(|pixels| pixels < 0),
                     height.is_some_and(|pixels| pixels < 0),
                 );
-                let tree = &mut self.workspaces[workspace].tree;
+                let tiling = &mut self.workspaces[workspace].tiling;
                 for (axis, amount) in [(Axis::Horizontal, width), (Axis::Vertical, height)] {
                     if let Some(amount) = amount {
-                        tree.resize(window, axis, amount, area, &gaps);
+                        tiling.resize(window, axis, amount, area, &gaps);
                     }
                 }
             }
@@ -677,7 +689,7 @@ impl Model {
                     let monitor = self.workspaces[workspace].monitor;
                     let area = self.monitors[monitor].work_area;
                     let gaps = self.gaps(monitor);
-                    let tree = &mut self.workspaces[workspace].tree;
+                    let tiling = &mut self.workspaces[workspace].tiling;
                     for (edge, from, to) in [
                         (Direction::Left, old.x, rect.x),
                         (Direction::Right, old.right(), rect.right()),
@@ -685,7 +697,7 @@ impl Model {
                         (Direction::Down, old.bottom(), rect.bottom()),
                     ] {
                         if from != to {
-                            tree.move_edge(window, edge, to - from, area, &gaps);
+                            tiling.move_edge(window, edge, to - from, area, &gaps);
                         }
                     }
                 }
@@ -748,12 +760,12 @@ impl Model {
         beside: Option<Presel>,
     ) {
         let origin = self.windows[window].workspace;
-        let tiled = self.workspaces[origin].tree.contains(window);
+        let tiled = self.workspaces[origin].tiling.contains(window);
         if self.windows[window].state != WindowState::Ignored {
             self.hand_over_focus(window);
         }
         if tiled {
-            self.workspaces[origin].tree.remove(window);
+            self.workspaces[origin].tiling.remove(window);
         }
         self.workspaces[origin].windows.retain(|id| *id != window);
 
@@ -774,12 +786,10 @@ impl Model {
         if tiled {
             let ratio = self.config.layout.default_split_ratio;
             let placed = beside.is_some_and(|beside| {
-                self.workspaces[target].tree.insert_beside(
-                    beside.target,
-                    window,
-                    beside.side,
-                    ratio,
-                )
+                let ws = &mut self.workspaces[target];
+                let width = ws.column_width;
+                ws.tiling
+                    .insert_beside(beside.target, window, beside.side, ratio, width)
             });
             if !placed {
                 // Beside the target's most recent window, which is not under

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::command::{Delta, WorkspaceTarget};
+use crate::command::{Delta, LayoutKind, WorkspaceTarget};
 use crate::geom::{Direction, Length};
 
 fn monitor(index: i32) -> MonitorInfo {
@@ -442,7 +442,7 @@ fn memory_of_100_windows() {
             size_of::<Workspace>()
                 + ws.windows.capacity() * size_of::<WindowId>()
                 // A split and a leaf per window.
-                + ws.tree.len() * 2 * 48
+                + ws.tiling.tree().map_or(0, |tree| tree.len()) * 2 * 48
         })
         .sum();
     let monitors = model.monitors.len() * size_of::<Monitor>();
@@ -831,4 +831,99 @@ fn toggling_the_direction_presels_across_and_back() {
     model.rotate(second);
     model.toggle_tiling_direction();
     assert_eq!(model.presel().map(|p| p.side), Some(Direction::Right));
+}
+
+const SCROLLING: &str = "workspaces: [{name: '1', layout: scroll}]
+gaps: {inner_gap: 0px}";
+
+fn rect_of(model: &Model, window: WindowId) -> Rect {
+    match model.applied(window) {
+        Some(Placement::Rect(rect)) => rect,
+        other => panic!("not placed at a rect: {other:?}"),
+    }
+}
+
+#[test]
+fn a_column_scrolled_away_is_hidden_and_stays_on_its_monitor() {
+    let mut model = model(SCROLLING, 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 960, 1040));
+    assert_eq!(rect_of(&model, b), Rect::new(960, 0, 960, 1040));
+
+    model.cursor = Point { x: 1900, y: 500 };
+    model.manage(new_window(3), Neighbourhood::Cursor).unwrap();
+    let effects = model.commit();
+    let c = model.window_by_hwnd(Hwnd(3)).unwrap();
+    // The first column scrolled out: hidden before anything is placed over it.
+    assert_eq!(effects.first(), Some(&Effect::Cloak(Hwnd(1))));
+    assert!(model.is_cloaked(a));
+    assert_eq!(rect_of(&model, c), Rect::new(960, 0, 960, 1040));
+    assert_eq!(rect_of(&model, b), Rect::new(0, 0, 960, 1040));
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 960, 1040));
+
+    // Focusing it scrolls back, and the other end hides.
+    model.focus_direction(Direction::Left);
+    model.commit();
+    model.focus_direction(Direction::Left);
+    let effects = model.commit();
+    assert!(effects.contains(&Effect::Uncloak(Hwnd(1))));
+    assert!(model.is_cloaked(c) && !model.is_cloaked(a));
+    // A redraw does not show what is out of view.
+    model.redraw();
+    assert!(!model.commit().contains(&Effect::Uncloak(Hwnd(3))));
+}
+
+#[test]
+fn toggle_layout_converts_both_ways() {
+    let mut model = model("", 1);
+    model.cursor = Point { x: 5, y: 5 };
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    // Over the right half: it splits that one top and bottom.
+    model.cursor = Point { x: 1900, y: 900 };
+    let c = model.manage(new_window(3), Neighbourhood::Cursor).unwrap();
+    model.commit();
+    let tree = [a, b, c].map(|id| rect_of(&model, id));
+
+    model.toggle_layout(LayoutKind::Scroll);
+    model.commit();
+    assert!(model.is_scrolling());
+    // Two columns: the left window, and the stacked pair.
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 960, 1040));
+    assert_eq!(rect_of(&model, b), Rect::new(960, 0, 960, 520));
+    assert_eq!(rect_of(&model, c), Rect::new(960, 520, 960, 520));
+
+    // Naming the layout in use switches back.
+    model.toggle_layout(LayoutKind::Scroll);
+    model.commit();
+    assert!(!model.is_scrolling());
+    assert_eq!([a, b, c].map(|id| rect_of(&model, id)), tree);
+}
+
+#[test]
+fn moving_a_window_between_a_strip_and_the_next_monitor() {
+    let yaml = "workspaces: [{name: '1', layout: scroll}, {name: '2', layout: scroll}]
+gaps: {inner_gap: 0px}";
+    let mut model = model(yaml, 2);
+    let a = open(&mut model, 1);
+    // Alone in its column and at the strip's end: on to the next monitor.
+    assert!(model.move_direction(a, Direction::Right));
+    model.commit();
+    assert_eq!(rect_of(&model, a), Rect::new(1920, 0, 960, 1040));
+}
+
+#[test]
+fn a_minimized_window_returns_to_its_column() {
+    let mut model = model(SCROLLING, 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    model.move_direction(b, Direction::Left);
+    model.commit();
+    model.minimized(b);
+    model.commit();
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 960, 1040));
+    model.unminimized(b);
+    model.commit();
+    assert_eq!(rect_of(&model, b), Rect::new(0, 520, 960, 520));
 }
