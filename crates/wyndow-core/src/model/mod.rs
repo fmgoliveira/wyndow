@@ -11,6 +11,7 @@ mod lifecycle;
 mod min_size;
 mod monitors;
 mod pending;
+mod scroll;
 mod sync;
 mod tree_ops;
 mod workspaces;
@@ -22,7 +23,7 @@ use slotmap::{SlotMap, new_key_type};
 
 use crate::config::{Config, raw};
 use crate::geom::{Point, Rect};
-use crate::layout::{Gaps, Position, Tree, WindowId};
+use crate::layout::{Gaps, Slot, Tiling, WindowId};
 
 pub use lifecycle::{Neighbourhood, NewWindow};
 pub use pending::{Enforce, Tracker};
@@ -144,11 +145,13 @@ pub struct Window {
     pub workspace: WorkspaceId,
     /// Indices of the window rules already run on it.
     pub done_rules: Vec<u16>,
-    /// Where it was in the tree, while it is not tiled.
-    position: Option<Position>,
+    /// Where it was in the tree or strip, while it is not tiled.
+    position: Option<Slot>,
     /// What was last applied to the screen.
     applied: Option<Placement>,
     cloaked: bool,
+    /// Cloaked because its column is not wholly in the viewport (D8).
+    offscreen: bool,
     on_top: bool,
 }
 
@@ -159,8 +162,11 @@ pub struct Workspace {
     pub monitor: MonitorId,
     /// The device of the monitor it was on before that one went away.
     home: Option<String>,
-    pub layout: raw::WorkspaceLayout,
-    pub tree: Tree,
+    /// The tree or the scrolling strip its tiled windows are in (D7).
+    pub tiling: Tiling,
+    /// The width of a new column, as a share of the work area.
+    pub column_width: f32,
+    pub center_focused: raw::CenterFocused,
     /// Most recently focused first; ignored windows are not listed.
     pub windows: Vec<WindowId>,
     /// Position in `workspaces:` of the config.
@@ -345,16 +351,18 @@ impl Model {
         )
     }
 
-    /// The tiled rects of a workspace.
+    /// The tiled rects of a workspace. In a strip these are logical rects,
+    /// some of which may be outside the monitor.
     pub fn tiled_rects(&self, workspace: WorkspaceId) -> crate::layout::Rects {
         let ws = &self.workspaces[workspace];
-        ws.tree
+        ws.tiling
             .compute(self.monitors[ws.monitor].work_area, &self.gaps(ws.monitor))
     }
 
     /// Swaps in a reloaded config, keeping workspaces and windows.
     pub fn set_config(&mut self, config: Arc<Config>) {
-        self.config = config;
+        let old = std::mem::replace(&mut self.config, config);
+        self.apply_layout_config(&old);
         for workspace in self.workspaces.values_mut() {
             if let Some((order, found)) = self
                 .config

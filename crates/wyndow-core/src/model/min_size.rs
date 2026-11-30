@@ -49,9 +49,11 @@ impl Model {
     pub(super) fn apply_min_sizes(&mut self) {
         let workspaces: SmallVec<[WorkspaceId; 16]> = self.workspaces.keys().collect();
         for workspace in workspaces {
-            let Workspace { tree, windows, .. } = &mut self.workspaces[workspace];
+            let Workspace {
+                tiling, windows, ..
+            } = &mut self.workspaces[workspace];
             for id in windows {
-                tree.set_min(*id, self.windows[*id].min_size);
+                tiling.set_min(*id, self.windows[*id].min_size);
             }
             if !self.is_displayed(workspace) {
                 continue;
@@ -61,7 +63,7 @@ impl Model {
             let gaps = self.gaps(monitor);
             loop {
                 let newest = self.workspaces[workspace]
-                    .tree
+                    .tiling
                     .conflict(area, &gaps)
                     .into_iter()
                     .max_by_key(|id| self.windows[*id].serial);

@@ -108,6 +108,8 @@ pub fn execute(
         Command::DisableBindingMode(name) => {
             return Ok(Some(Action::DisableBindingMode(name.clone())));
         }
+        // A strip has no splits to preselect or turn.
+        Command::Presel(_) | Command::ToggleTilingDirection if model.is_scrolling() => {}
         Command::Presel(side) => {
             if !model.preselect(*side) {
                 return Err("no tiled window is focused".into());
@@ -121,9 +123,13 @@ pub fn execute(
             }
         }
         Command::Equalize => model.equalize(),
-        Command::ToggleLayout(_) | Command::Scroll(_) => {
-            return Err("not implemented yet (T30, T31)".into());
+        Command::ToggleLayout(layout) => model.toggle_layout(*layout),
+        Command::Scroll(target) => {
+            if !model.scroll(*target) {
+                return Err("the focused workspace does not scroll".into());
+            }
         }
+
         Command::ToggleScratchpad(_) | Command::MoveToScratchpad(_) => {
             return Err("not implemented yet (T33)".into());
         }

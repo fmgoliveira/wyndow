@@ -368,22 +368,6 @@ impl Tree {
         true
     }
 
-    /// The windows touching the `edge` of the tree's area, with their rects.
-    pub fn along_edge(&self, rects: &Rects, edge: Direction) -> Rects {
-        let distance = |rect: &Rect| match edge {
-            Direction::Left => rect.x,
-            Direction::Right => -rect.right(),
-            Direction::Up => rect.y,
-            Direction::Down => -rect.bottom(),
-        };
-        let nearest = rects.iter().map(|(_, rect)| distance(rect)).min();
-        rects
-            .iter()
-            .filter(|(_, rect)| Some(distance(rect)) == nearest)
-            .copied()
-            .collect()
-    }
-
     /// The rects of every window inside `work_area`. The last child of a split
     /// takes the rounding remainder, so there are no seams.
     pub fn compute(&self, work_area: Rect, gaps: &Gaps) -> Rects {
@@ -571,6 +555,22 @@ impl Tree {
             }
         }
     }
+}
+
+/// The windows touching the `edge` of the laid out area, with their rects.
+pub fn along_edge(rects: &Rects, edge: Direction) -> Rects {
+    let distance = |rect: &Rect| match edge {
+        Direction::Left => rect.x,
+        Direction::Right => -rect.right(),
+        Direction::Up => rect.y,
+        Direction::Down => -rect.bottom(),
+    };
+    let nearest = rects.iter().map(|(_, rect)| distance(rect)).min();
+    rects
+        .iter()
+        .filter(|(_, rect)| Some(distance(rect)) == nearest)
+        .copied()
+        .collect()
 }
 
 /// `min_first` and `min_second` move the split when both fit.

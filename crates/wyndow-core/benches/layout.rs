@@ -3,7 +3,8 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use slotmap::SlotMap;
 use wyndow_core::geom::{Direction, Rect};
-use wyndow_core::layout::{Gaps, Tree, WindowId};
+use wyndow_core::layout::tree::along_edge;
+use wyndow_core::layout::{Gaps, Strip, Tree, WindowId};
 
 fn tree(windows: usize) -> Tree {
     let mut ids: SlotMap<WindowId, ()> = SlotMap::with_key();
@@ -67,7 +68,7 @@ fn operations(c: &mut Criterion) {
     });
     let rects = tree.compute(area, &gaps);
     c.bench_function("along_edge/50", |b| {
-        b.iter(|| tree.along_edge(std::hint::black_box(&rects), Direction::Left));
+        b.iter(|| along_edge(std::hint::black_box(&rects), Direction::Left));
     });
     c.bench_function("insert_remove/50", |b| {
         let mut ids: SlotMap<WindowId, ()> = SlotMap::with_key();
@@ -82,5 +83,31 @@ fn operations(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, compute, operations);
+/// T30: the strip's `compute`, 50 µs for 50 windows too.
+fn strip(c: &mut Criterion) {
+    let area = Rect::new(0, 0, 3840, 2160);
+    let gaps = Gaps {
+        inner: 4,
+        outer: [0; 4],
+        smart: false,
+    };
+    let mut ids: SlotMap<WindowId, ()> = SlotMap::with_key();
+    let mut strip = Strip::new();
+    let mut head = ids.insert(());
+    for index in 0..50 {
+        let new = ids.insert(());
+        // Columns of two.
+        if index % 2 == 0 {
+            strip.insert_column(index, new, 0.5);
+            head = new;
+        } else {
+            strip.stack(head, new);
+        }
+    }
+    c.bench_function("strip_compute/50", |b| {
+        b.iter(|| std::hint::black_box(&strip).compute(std::hint::black_box(area), &gaps));
+    });
+}
+
+criterion_group!(benches, compute, operations, strip);
 criterion_main!(benches);
