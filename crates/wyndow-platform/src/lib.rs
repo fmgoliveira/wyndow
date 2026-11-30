@@ -2,6 +2,7 @@
 
 #![cfg(windows)]
 
+pub mod autostart;
 pub mod border;
 pub mod cloak;
 pub mod composition;
@@ -24,5 +25,6 @@ pub mod taskbar;
 pub mod thumbnail;
 pub mod timer;
 pub mod trace;
+pub mod tray;
 pub mod wait;
 pub mod window;

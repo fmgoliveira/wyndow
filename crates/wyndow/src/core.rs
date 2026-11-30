@@ -11,7 +11,7 @@ use wyndow_core::command::Command;
 use wyndow_core::config::raw::Toasts;
 use wyndow_core::config::{Commands, Config};
 
-use wyndow_core::event::Event;
+use wyndow_core::event::{Event, TrayAction};
 use wyndow_core::geom::Rect;
 use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
@@ -30,9 +30,11 @@ use wyndow_platform::preview::{self, Backdrop, Preview, Previews};
 use wyndow_platform::restore::Guard;
 use wyndow_platform::sign::Sign;
 use wyndow_platform::timer::Timer;
+use wyndow_platform::tray::Tray;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
 use crate::animator::{Animator, Done};
+use crate::commands;
 use crate::effects::Effects;
 use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
@@ -91,6 +93,9 @@ pub struct Core {
     resumed: bool,
     /// The edge previews of the scrolling strips, and what they were last told.
     previews: Previews,
+    /// The tray icon, and whether it shows the pause.
+    tray: Tray,
+    tray_paused: bool,
     shown_previews: Vec<Preview>,
     /// The work area under a scratchpad's backdrop, the backdrop's window, and
     /// the fade after which it goes.
@@ -133,6 +138,7 @@ impl Core {
         outbox: Option<Outbox>,
         timer: Timer,
         previews: Previews,
+        tray: Tray,
     ) -> Core {
         filter.set_follow_cursor(config.general.focus_follows_cursor);
         let mut guard = guard;
@@ -160,6 +166,8 @@ impl Core {
             resumed: false,
             timer,
             previews,
+            tray,
+            tray_paused: false,
             shown_previews: Vec::new(),
             dimmed: None,
             signs: Vec::new(),
@@ -508,6 +516,7 @@ impl Core {
             Event::Resumed | Event::SessionUnlocked => self.resumed = true,
             // Handled by the caller, or nothing to do.
             Event::EndSession | Event::Suspended | Event::SessionLocked => {}
+            Event::Tray(action) => self.tray_action(action),
             _ if self.model.paused => {}
             Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
                 self.asking(hwnd);
@@ -639,6 +648,18 @@ impl Core {
             self.model.cancel_cursor_jump();
         } else {
             self.model.moved_by_user(id, frame.visual);
+        }
+    }
+
+    fn tray_action(&mut self, action: TrayAction) {
+        let command = match action {
+            TrayAction::ReloadConfig => Command::ReloadConfig,
+            TrayAction::TogglePause => Command::TogglePause,
+            TrayAction::Exit => Command::Exit,
+            TrayAction::OpenConfig => return open_file(&self.config_path),
+        };
+        if let Err(message) = commands::run(self, &command, None) {
+            log::warn!("{message}");
         }
     }
 
@@ -1138,6 +1159,10 @@ impl Core {
         }
         self.sync_signs();
         self.sync_borders();
+        if self.model.paused != self.tray_paused {
+            self.tray_paused = self.model.paused;
+            self.tray.set_paused(self.tray_paused);
+        }
     }
 
     /// Brings the thick borders up to date (T35). Nothing at all with the
@@ -1361,6 +1386,17 @@ fn flush(batch: &mut Batch, filter: &Filter, placed: &mut [(Hwnd, Rect, Rect)]) 
             entry.1 = corrected.outer;
         }
     });
+}
+
+/// In whatever edits it, else Notepad: `.yaml` often has no program.
+fn open_file(path: &std::path::Path) {
+    let file = path.display().to_string();
+    let folder = path.parent().unwrap_or(path);
+    if shell::execute(&file, "", folder).is_err()
+        && let Err(error) = shell::execute("notepad.exe", &format!("\"{file}\""), folder)
+    {
+        log::warn!("cannot open {file}: {error}");
+    }
 }
 
 pub fn shell_exec(line: &str) {

@@ -33,6 +33,7 @@ use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::Input;
 use wyndow_platform::preview::Previews;
 use wyndow_platform::timer::Timer;
+use wyndow_platform::tray::Tray;
 use wyndow_platform::{fs_watch, monitor, pipe, process, restore, socket, wait, window};
 
 use crate::animator::Animator;
@@ -165,6 +166,7 @@ impl Events {
         timer: Timer,
         config: PathBuf,
         previews: Previews,
+        tray: Tray,
     ) -> Result<Events, String> {
         let (ready, started) = crossbeam_channel::bounded(1);
         let join = std::thread::Builder::new()
@@ -204,6 +206,10 @@ impl Events {
                 if let Err(error) = watched {
                     log::warn!("{} is not watched: {error}", config.display());
                 }
+                let picked = messages.clone();
+                let icon = tray.install(move |action| {
+                    let _ = picked.send(Message::Event(Event::Tray(action)));
+                });
                 let clicked = messages.clone();
                 previews.register(&mut registry, move |hwnd| {
                     let _ = clicked.send(Message::Event(Event::PreviewClicked(hwnd)));
@@ -245,6 +251,7 @@ impl Events {
                 if let Err(error) = wait::run(registry) {
                     log::error!("events thread: {error}");
                 }
+                drop(icon);
                 drop(hooks);
             })
             .map_err(|error| error.to_string())?;
@@ -325,6 +332,7 @@ fn run(options: Options) -> ExitCode {
         Ok(previews) => previews,
         Err(error) => return fail(&format!("cannot create an event: {error}")),
     };
+    let tray = Tray::default();
     // Hooks go in before the windows are listed, so none is missed.
     let events = match Events::spawn(
         messages.clone(),
@@ -335,6 +343,7 @@ fn run(options: Options) -> ExitCode {
         timer.clone(),
         config_path.clone(),
         previews.clone(),
+        tray.clone(),
     ) {
         Ok(events) => events,
         Err(error) => return fail(&format!("cannot install the window hooks: {error}")),
@@ -353,6 +362,7 @@ fn run(options: Options) -> ExitCode {
         outbox,
         timer,
         previews,
+        tray,
     );
     core.attach_animator(animator);
     if let Some(outbox) = glazewm_outbox {
