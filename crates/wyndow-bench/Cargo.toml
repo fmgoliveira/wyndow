@@ -3,6 +3,8 @@ name = "wyndow-bench"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde_json = "1"

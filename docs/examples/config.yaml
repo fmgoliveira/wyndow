@@ -1,93 +1,46 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fmgoliveira/wyndow/main/docs/config.schema.json
+#
+# An example Wyndow config. Copy it to %USERPROFILE%\.config\wyndow\config.yaml
+# and edit it; it is read again when you save. Every key is described in
+# docs/CONFIG_REFERENCE.md.
+#
+# Wyndow has no built-in keybindings: only the ones in this file exist.
+# `lwin` is the left Windows key.
+
 general:
-  # Commands to run when the WM has started. This is useful for running a
-  # script or launching another application.
-  startup_commands:
-    [
-      "shell-exec C:\\Users\\fmgol\\.config\\yasb\\HideTaskbar.exe --hide",
-      "shell-exec C:\\Users\\fmgol\\.config\\raycast\\scripts\\open-raycast.lnk",
-    ]
-
-  # Commands to run just before the WM is shutdown.
-  shutdown_commands:
-    [
-      "shell-exec C:\\Users\\fmgol\\.config\\yasb\\HideTaskbar.exe --show",
-      "shell-exec taskkill /IM Raycast.exe /F",
-    ]
-
-  # Commands to run after the WM config is reloaded.
+  # Commands run at start, at exit and after a reload, for example
+  # "shell-exec wt" to open a terminal.
+  startup_commands: []
+  shutdown_commands: []
   config_reload_commands: []
-
-  # Whether to automatically focus windows underneath the cursor.
   focus_follows_cursor: false
-
-  # Whether to switch back and forth between the previously focused
-  # workspace when focusing the current workspace.
   toggle_workspace_on_refocus: false
-
   cursor_jump:
-    # Whether to automatically move the cursor on the specified trigger.
     enabled: true
-
-    # Trigger for cursor jump:
-    # - 'monitor_focus': Jump when focus changes between monitors.
-    # - 'window_focus': Jump when focus changes between windows.
-    trigger: "monitor_focus"
-
-  # How windows should be hidden when switching workspaces.
-  # - 'cloak': Recommended. Hides windows with no animation.
-  # - 'hide': Legacy method (v3.5 and earlier) that has a brief animation,
-  # but has stability issues with some apps.
-  hide_method: "cloak"
-
-  # Affects which windows get shown in the native Windows taskbar. Has no
-  # effect if `hide_method: 'hide'`.
-  # - 'true': Show all windows (regardless of workspace).
-  # - 'false': Only show windows from the currently shown workspaces.
+    trigger: monitor_focus # or window_focus
+  hide_method: cloak
   show_all_in_taskbar: true
 
+# Space between windows, and between windows and the screen edges.
 gaps:
-  # Whether to scale the gaps with the DPI of the monitor.
   scale_with_dpi: true
-
-  # Gap between adjacent windows.
   inner_gap: "4px"
 
-  # Gap between windows and the screen edge.
-  # outer_gap:
-  #   top: "0px"
-  #   right: "0px"
-  #   bottom: "0px"
-  #   left: "0px"
-
+# Border colours and transparency, for the focused window and for the rest.
 window_effects:
-  # Visual effects to apply to the focused window.
   focused_window:
-    # Highlight the window with a colored border.
-    # ** Exclusive to Windows 11 due to API limitations.
     border:
       enabled: true
       color: "#8dbcff"
-
-    # Remove the title bar from the window's frame. Note that this can
-    # cause rendering issues for some applications.
     hide_title_bar:
       enabled: false
-
-    # Change the corner style of the window's frame.
-    # ** Exclusive to Windows 11 due to API limitations.
     corner_style:
       enabled: false
-      # Allowed values: 'square', 'rounded', 'small_rounded'.
       style: "square"
-
-    # Change the transparency of the window.
     transparency:
       enabled: true
-      # Can be something like '95%' or '0.95' for slightly transparent windows.
-      # '0' or '0%' is fully transparent (and, by consequence, unfocusable).
       opacity: "100%"
 
-  # Visual effects to apply to non-focused windows.
   other_windows:
     border:
       enabled: true
@@ -101,28 +54,16 @@ window_effects:
       enabled: false
       opacity: "100%"
 
+# How new windows start, and what floating and fullscreen mean.
 window_behavior:
-  # New windows are created in this state whenever possible.
-  # Allowed values: 'tiling', 'floating'.
   initial_state: "tiling"
 
-  # Sets the default options for when a new window is created. This also
-  # changes the defaults for when the state change commands, like
-  # `set-floating`, are used without any flags.
   state_defaults:
     floating:
-      # Whether to center floating windows by default.
       centered: true
-
-      # Whether to show floating windows as always on top.
       shown_on_top: false
-
     fullscreen:
-      # Maximize the window if possible. If the window doesn't have a
-      # maximize button, then it'll be fullscreen'ed normally instead.
       maximized: false
-
-      # Whether to show fullscreen windows as always on top.
       shown_on_top: false
 
 workspaces:
@@ -136,37 +77,16 @@ workspaces:
   - name: "8"
   - name: "9"
 
+# Windows to leave alone or to float. To find a window's process, class and
+# title, put the cursor over it and run `wyndow debug window | Out-String`.
 window_rules:
   - commands: ["ignore"]
     match:
-      # Ignores any Zebar windows.
-      - window_process: { equals: "zebar" }
-
-      # Ignores picture-in-picture windows for browsers.
       - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
-
-      # Ignore CheckPoint VPN preview windows
-      - window_title: { regex: "Check Point *" }
-
-      # Ignore RDP
-      - window_title: { regex: "* Remote Desktop Connection" }
-
-      # SpaceDesk
-      - window_title: { regex: "spacedesk*" }
-
-      # ZestDrop
-      - window_process: { equals: "ZestDrop" }
-
-      # Properties
-      - window_title: { regex: "*Properties" }
-
-      # Ignore rules for various 3rd-party apps.
       - window_process: { equals: "PowerToys" }
         window_class: { regex: 'HwndWrapper\[PowerToys\.PowerAccent.*?\]' }
       - window_process: { equals: "PowerToys" }
         window_title: { regex: ".*? - Peek" }
-      - window_process: { equals: "Lively" }
-        window_class: { regex: "HwndWrapper" }
       - window_process: { equals: "EXCEL" }
         window_class: { not_regex: "XLMAIN" }
       - window_process: { equals: "WINWORD" }
@@ -176,11 +96,10 @@ window_rules:
 
   - commands: ["toggle-floating --centered"]
     match:
-      # Ignore DirectLook preview windows
-      - window_process: { equals: "directlook" }
+      - window_title: { includes: "Calculator" }
 
+# In the resize mode the arrows or HJKL resize; Escape or Enter leaves it.
 binding_modes:
-  # When enabled, the focused window can be resized via arrow keys or HJKL.
   - name: "resize"
     keybindings:
       - commands: ["resize --width -2%"]
@@ -191,12 +110,13 @@ binding_modes:
         bindings: ["k", "up"]
       - commands: ["resize --height -2%"]
         bindings: ["j", "down"]
-      # Press enter/escape to return to default keybindings.
       - commands: ["wm-disable-binding-mode --name resize"]
         bindings: ["escape", "enter"]
 
+# Arrows move windows, with Shift they move the focus; the digits are the
+# workspaces. Windows handles a few chords itself (such as lwin+l) whatever is
+# bound here.
 keybindings:
-  # Shift focus in a given direction.
   - commands: ["focus --direction left"]
     bindings: ["lwin+shift+left"]
   - commands: ["focus --direction right"]
@@ -206,7 +126,6 @@ keybindings:
   - commands: ["focus --direction down"]
     bindings: ["lwin+shift+down"]
 
-  # Move focused window in a given direction.
   - commands: ["move --direction left"]
     bindings: ["lwin+left"]
   - commands: ["move --direction right"]
@@ -216,7 +135,6 @@ keybindings:
   - commands: ["move --direction down"]
     bindings: ["lwin+down"]
 
-  # Resize focused window by a percentage or pixel amount.
   - commands: ["resize --width -2%"]
     bindings: ["lwin+shift+alt+left"]
   - commands: ["resize --width +2%"]
@@ -226,75 +144,50 @@ keybindings:
   - commands: ["resize --height -2%"]
     bindings: ["lwin+shift+alt+down"]
 
-  # As an alternative to the resize keybindings above, resize mode enables
-  # resizing via arrow keys or HJKL. The binding mode is defined above with
-  # the name 'resize'.
   - commands: ["wm-enable-binding-mode --name resize"]
     bindings: ["lwin+ctrl+r"]
 
-  # Disables window management and all other keybindings until lwin+shift+p
-  # is pressed again.
   - commands: ["wm-toggle-pause"]
     bindings: ["lwin+shift+p"]
 
-  # Change tiling direction. This determines where new tiling windows will
-  # be inserted.
   - commands: ["toggle-tiling-direction"]
     bindings: ["lwin+shift+v"]
 
-  # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ["wm-cycle-focus"]
     bindings: ["lwin+shift+t"]
 
-  # Change the focused window to be floating.
   - commands: ["toggle-floating --centered"]
     bindings: ["lwin+shift+space"]
 
-  # Change the focused window to be tiling.
   - commands: ["toggle-tiling"]
     bindings: ["lwin+t"]
 
-  # Change the focused window to be fullscreen.
   - commands: ["toggle-fullscreen"]
     bindings: ["lwin+f"]
 
-  # Minimize focused window.
   - commands: ["toggle-minimized"]
     bindings: ["lwin+m"]
 
-  # Close focused window.
   - commands: ["close"]
     bindings: ["lwin+shift+q"]
 
-  # Kill GlazeWM process safely.
   - commands: ["wm-exit"]
     bindings: ["lwin+shift+e"]
 
-  # Re-evaluate configuration file.
   - commands: ["wm-reload-config"]
     bindings: ["lwin+shift+r"]
 
-  # Redraw all windows.
   - commands: ["wm-redraw"]
     bindings: ["lwin+shift+w"]
 
-  # Launch CMD terminal. Alternatively, use `shell-exec wt` or
-  # `shell-exec %ProgramFiles%/Git/git-bash.exe` to start Windows
-  # Terminal and Git Bash respectively.
-  # - commands: ["shell-exec wt"]
-  #   bindings: ["lwin+enter"]
-
-  # Focus the next/previous active workspace defined in `workspaces` config.
   - commands: ["focus --next-active-workspace"]
     bindings: ["lwin+s"]
   - commands: ["focus --prev-active-workspace"]
     bindings: ["lwin+a"]
 
-  # Focus the workspace that last had focus.
   - commands: ["focus --recent-workspace"]
     bindings: ["lwin+d"]
 
-  # Change focus to a workspace defined in `workspaces` config.
   - commands: ["focus --workspace 1"]
     bindings: ["lwin+1"]
   - commands: ["focus --workspace 2"]
@@ -314,8 +207,6 @@ keybindings:
   - commands: ["focus --workspace 9"]
     bindings: ["lwin+9"]
 
-  # Move the focused window's parent workspace to a monitor in a given
-  # direction.
   - commands: ["move-workspace --direction left"]
     bindings: ["lwin+ctrl+a", "lwin+ctrl+shift+left"]
   - commands: ["move-workspace --direction right"]
@@ -325,7 +216,6 @@ keybindings:
   - commands: ["move-workspace --direction down"]
     bindings: ["lwin+ctrl+s", "lwin+ctrl+shift+down"]
 
-  # Move focused window to a workspace defined in `workspaces` config.
   - commands: ["move --workspace 1", "focus --workspace 1"]
     bindings: ["lwin+shift+1"]
   - commands: ["move --workspace 2", "focus --workspace 2"]

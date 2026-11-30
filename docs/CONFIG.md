@@ -6,7 +6,7 @@ Path: D13. Format: YAML. The JSON Schema is generated from the Rust types (`carg
 
 The file is read again about 100 ms after it is saved (also by editors that save by renaming), and on `wm-reload-config`; `config_reload_commands` run after each successful reload. `ipc` changes need a restart.
 
-Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, toast once T32 exists) and ignored. Invalid values → the whole load fails; at startup Wyndow exits with the error, on hot reload it keeps the old config.
+Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, a toast) and ignored. Invalid values → the whole load fails; at startup Wyndow exits with the error, on hot reload it keeps the old config.
 
 ## GlazeWM keys
 

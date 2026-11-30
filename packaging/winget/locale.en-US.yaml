@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: fmgoliveira.Wyndow
+PackageVersion: "{{VERSION}}"
+PackageLocale: en-US
+Publisher: fmgoliveira
+PublisherUrl: https://github.com/fmgoliveira
+PublisherSupportUrl: https://github.com/fmgoliveira/wyndow/issues
+PackageName: Wyndow
+PackageUrl: https://github.com/fmgoliveira/wyndow
+License: "{{LICENSE}}"
+LicenseUrl: https://github.com/fmgoliveira/wyndow/blob/v{{VERSION}}/LICENSE
+ShortDescription: A light tiling window manager for Windows 11 that reads GlazeWM configs.
+Moniker: wyndow
+Tags:
+  - tiling-window-manager
+  - window-manager
+  - windows-11
+ReleaseNotesUrl: https://github.com/fmgoliveira/wyndow/releases/tag/v{{VERSION}}
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

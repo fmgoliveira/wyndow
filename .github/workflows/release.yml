@@ -1,0 +1,121 @@
+# Pushing a tag `v<version>` publishes a GitHub release and submits it to winget.
+# Run by hand, it only builds the installer and checks the manifests.
+# See docs/RELEASING.md.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - name: Version and license
+        id: meta
+        shell: pwsh
+        run: |
+          $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'wyndow'
+          if (-not $package.license) { throw "Cargo.toml names no license" }
+          if (-not (Test-Path LICENSE)) { throw "there is no LICENSE file" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$($package.version)") {
+            throw "tag $env:GITHUB_REF_NAME does not match version $($package.version)"
+          }
+          "version=$($package.version)" >> $env:GITHUB_OUTPUT
+          "license=$($package.license)" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build
+        run: cargo build --release --locked -p wyndow
+
+      - name: Build the installer and fill the winget manifests
+        shell: pwsh
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup did not install" }
+          }
+          & $iscc "/DVersion=$version" packaging\installer\wyndow.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer did not build" }
+          $name = "wyndow-$version-x64-setup.exe"
+          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash
+          "$hash  $name" | Set-Content "dist/$name.sha256"
+          ./packaging/winget/fill.ps1 -Version $version -Sha256 $hash `
+            -License "${{ steps.meta.outputs.license }}" -Out manifests
+
+      - name: Check the winget manifests
+        shell: pwsh
+        run: |
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest manifests
+            if ($LASTEXITCODE -ne 0) { throw "winget rejects the manifests" }
+          } else {
+            "::warning::winget is not on this runner; the manifests were not validated"
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/*
+            manifests/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - name: Publish the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName `
+            --repo $env:GITHUB_REPOSITORY --title $env:GITHUB_REF_NAME --generate-notes --verify-tag
+
+  winget:
+    if: github.ref_type == 'tag'
+    needs: [package, release]
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - name: Submit to winget
+        shell: pwsh
+        run: |
+          if (-not $env:WINGET_TOKEN) {
+            "::warning::no WINGET_TOKEN secret; nothing was submitted to winget"
+            exit 0
+          }
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          ./wingetcreate.exe submit --token $env:WINGET_TOKEN `
+            --prtitle "fmgoliveira.Wyndow ${{ needs.package.outputs.version }}" manifests
+          if ($LASTEXITCODE -ne 0) { throw "the submission failed" }

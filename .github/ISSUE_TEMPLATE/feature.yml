@@ -1,0 +1,13 @@
+name: Feature request
+description: Propose a change in behaviour
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What would you like to do that you cannot today?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How should it work?
+      description: Check docs/DECISIONS.md first. Some things are decided against, such as a built-in bar, layout modes and tabs.
