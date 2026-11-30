@@ -21,6 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 use wyndow_platform::window::Hwnd;
 
+/// The user data of a window that will not close.
+const STUBBORN: isize = -1;
+
 const OPEN: u32 = WM_APP;
 const CLOSE_ALL: u32 = WM_APP + 1;
 
@@ -50,6 +53,10 @@ unsafe extern "system" fn procedure(
             }
         }),
         // SAFETY: our own window.
+        WM_CLOSE if unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } == STUBBORN => {
+            return LRESULT(0);
+        }
+        // SAFETY: our own window.
         WM_CLOSE => {
             let _ = unsafe { DestroyWindow(hwnd) };
             return LRESULT(0);
@@ -60,7 +67,7 @@ unsafe extern "system" fn procedure(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-fn create(index: usize, resize_after_show: bool, min_width: i32) -> Option<HWND> {
+fn create(index: usize, resize_after_show: bool, min_width: isize) -> Option<HWND> {
     let title: Vec<u16> = format!("wyndow-bench {index}\0").encode_utf16().collect();
     // SAFETY: the class is registered below and the title outlives the call.
     unsafe {
@@ -80,7 +87,7 @@ fn create(index: usize, resize_after_show: bool, min_width: i32) -> Option<HWND>
             None,
         )
         .ok()?;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, min_width as isize);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, min_width);
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         if resize_after_show {
             // As Firefox does: a second size once it is already visible.
@@ -115,7 +122,7 @@ fn run(ready: Sender<u32>, opened: Sender<Hwnd>, moved: Sender<Hwnd>) {
             match message.message {
                 OPEN if message.hwnd.0.is_null() => {
                     created += 1;
-                    let min_width = message.lParam.0 as i32;
+                    let min_width = message.lParam.0;
                     if let Some(hwnd) = create(created, message.wParam.0 != 0, min_width) {
                         windows.push(hwnd);
                         let _ = opened.send(Hwnd(hwnd.0 as isize));
@@ -175,6 +182,12 @@ impl TestWindows {
     /// A window that refuses to be narrower than `min_width`.
     pub fn open_min(&self, min_width: i32) -> Result<Hwnd, String> {
         self.post(OPEN, 0, min_width as isize)?;
+        self.next()
+    }
+
+    /// A window that ignores `WM_CLOSE`.
+    pub fn open_stubborn(&self) -> Result<Hwnd, String> {
+        self.post(OPEN, 0, STUBBORN)?;
         self.next()
     }
 

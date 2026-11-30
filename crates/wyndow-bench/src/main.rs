@@ -5,6 +5,7 @@
 //!
 //! Wyndow runs with a config that ignores every window but the harness's.
 
+mod anim;
 mod daily;
 mod system;
 mod windows;
@@ -21,7 +22,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|startup|layout|all] [--idle-seconds <n>]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|startup|layout|all] [--idle-seconds <n>]";
 
 const CONFIG: &str = r#"
 general:
@@ -30,6 +31,7 @@ gaps: { inner_gap: 4px }
 # The shown-to-tiled budget is for no settle wait; `settle` overrides this.
 window_behavior: { settle: { ms: 0 } }
 workspaces: [{ name: "1" }, { name: "2" }]
+animations: { enabled: false }
 window_rules:
   - commands: [ignore]
     match:
@@ -574,7 +576,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .ok_or(USAGE)?;
             }
             name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle"
-            | "daily" | "all") => {
+            | "daily" | "anim" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -589,6 +591,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
         "open-close",
         "settle",
         "daily",
+        "anim",
         "idle",
     ] {
         if what != "all" && what != name {
@@ -602,6 +605,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "open-close" => open_close()?,
             "settle" => settle()?,
             "daily" => daily::run()?,
+            "anim" => anim::run()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks)?;

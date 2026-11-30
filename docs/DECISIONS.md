@@ -33,6 +33,9 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D27 | New window placement | Decided | A new window goes to the workspace displayed on the cursor's monitor. If the cursor is not over a tiled window there, the focused one is split along its longer side, new window right or bottom. |
 | D28 | Moving floating windows | Decided | `move --direction` nudges a floating window as GlazeWM does, onto the next monitor from an edge. |
 | D29 | Taskbar and IPC names | Decided | `show_all_in_taskbar: false` removes hidden windows' buttons with `ITaskbarList`. IPC replies use GlazeWM's field names (`docs/IPC.md`). |
+| D30 | UWP animation | Default | UWP windows (class `ApplicationFrameWindow`) are never animated: they do not repaint while cloaked (`research/animation.md`). |
+| D31 | A window that does not close | Default | `close` hides the window, animates it out and posts `WM_CLOSE`. It is shown again at once as soon as it opens a window it owns, or after 500 ms if it is still there. |
+| D32 | `set-animation direct` | Default | Applies to move, resize and swap. Open, close and workspace switch are instant for such windows. |
 | P1 | License | Pending | None while the repo is private. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |
