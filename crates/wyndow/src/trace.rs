@@ -37,6 +37,7 @@ mod disabled {
         Shown,
         Place,
         Event,
+        Go,
     }
 
     #[inline(always)]

@@ -21,6 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, SW_SHOWNOACTIVATE, SetCursorPos, ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+};
 use windows::core::w;
 use wyndow_core::geom::{Point, Rect};
 use wyndow_platform::monitor;
@@ -76,6 +79,8 @@ impl Curtain {
             let Ok(window) = window else { return };
             // SAFETY: our own window.
             let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+            // Over the user's windows: the pictures hold none of them.
+            raise(wyndow_platform::window::Hwnd(window.0 as isize));
             let _ = ready.send(());
             let mut message = MSG::default();
             while stopped
@@ -211,6 +216,25 @@ impl Picture {
         std::fs::File::create(path)
             .and_then(|mut out| out.write_all(&file))
             .map_err(|error| error.to_string())
+    }
+}
+
+/// Brings a window above every other that is not top-most, such as a preview
+/// above the curtain. Passing through top-most does it without the foreground.
+pub fn raise(window: wyndow_platform::window::Hwnd) {
+    for band in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        // SAFETY: only a z-order change is asked for.
+        let _ = unsafe {
+            SetWindowPos(
+                HWND(window.0 as *mut _),
+                Some(band),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )
+        };
     }
 }
 

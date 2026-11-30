@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use wyndow_core::geom::{Point, Rect};
+use wyndow_platform::trace::{Kind, ticks};
 use wyndow_platform::window::{self, Hwnd};
 
-use crate::screen::{Curtain, Picture, click, work_area};
+use crate::screen::{Curtain, Picture, click, raise, work_area};
 use crate::windows::TestWindows;
-use crate::{CONFIG, Check, Pipe, Wm, open_windows, system};
+use crate::{CONFIG, Check, Pipe, Wm, milliseconds, open_windows, system};
 
 const ACCENT: u32 = 0x008d_bcff;
 
@@ -85,7 +86,7 @@ fn opened(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<Vec<Hwnd>, St
                 .since(before)
                 .iter()
                 .rev()
-                .find(|record| record.kind == wyndow_platform::trace::Kind::Place as u64)
+                .find(|record| record.kind == Kind::Place as u64)
                 .map(|record| Hwnd(record.argument as isize)),
         );
         pause(300);
@@ -102,6 +103,7 @@ fn opened(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<Vec<Hwnd>, St
 }
 
 /// The harness's config with animations on and one scrolling workspace.
+/// Both workspaces: the primary monitor may not be the first one.
 fn scrolling() -> String {
     CONFIG
         .replace(
@@ -111,7 +113,7 @@ fn scrolling() -> String {
         .replace(
             "workspaces: [{ name: \"1\" }, { name: \"2\" }]",
             "workspaces: [{ name: \"1\", layout: scroll, scroll: { column_width: 40% } }, \
-             { name: \"2\" }]",
+             { name: \"2\", layout: scroll, scroll: { column_width: 40% } }]",
         )
 }
 
@@ -148,6 +150,11 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
         !previews.is_empty() && previews.iter().all(|(_, rect)| inside(*rect, area)),
     );
 
+    for &(preview, _) in &previews {
+        raise(preview);
+    }
+    pause(300);
+    shot("scroll-preview")?;
     if let Some(&(_, rect)) = previews.first() {
         let before = window::foreground();
         click(rect.center())?;
@@ -168,11 +175,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
     std::fs::write(std::env::temp_dir().join("wyndow-bench-config.yaml"), slow)
         .map_err(|error| error.to_string())?;
     pause(600);
-    for _ in 0..3 {
-        wm.command("focus --direction left")?;
-        pause(100);
-    }
-    pause(2500);
+    // `scroll`, unlike `focus`, never goes on to the next monitor.
     wm.command("scroll --direction right")?;
     wm.command("scroll --direction right")?;
     pause(900);
@@ -242,10 +245,19 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     // Warm: the Animator and its devices are already there.
     let mut pipe = Pipe::open()?;
     let mut times = Vec::new();
-    for turn in 0..10 {
-        let took = pipe.round_trip(r#"{"command":"toggle-scratchpad --name term"}"#)?;
-        if turn % 2 == 0 {
-            times.push(took);
+    for turn in 0..20 {
+        let before = wm.ring.count();
+        let sent = ticks();
+        pipe.round_trip(r#"{"command":"toggle-scratchpad --name term"}"#)?;
+        // Showing: to the moment the proxies are told to move.
+        if turn % 2 == 0
+            && let Some(go) = wm
+                .ring
+                .since(before)
+                .iter()
+                .find(|record| record.kind == Kind::Go as u64)
+        {
+            times.push(milliseconds(go.ticks - sent));
         }
         pause(400);
     }
@@ -331,7 +343,14 @@ keybindings:",
 fn overlays(failures: &mut Failures) -> Result<(), String> {
     let _curtain = Curtain::new()?;
     let test = TestWindows::new()?;
-    let yaml = CONFIG.replace(
+    let dressed = CONFIG.replace(
+        "gaps:",
+        "window_effects:
+  focused_window: { border: { enabled: true, color: \"#8dbcff\" } }
+  other_windows: { border: { enabled: true, color: \"#a1a1a1\" } }
+gaps:",
+    );
+    let yaml = dressed.replace(
         "keybindings:",
         "binding_modes:\n  - name: resize\n    keybindings:\n      - commands: [\"wm-disable-binding-mode --name resize\"]\n        bindings: [\"ctrl+alt+shift+f8\"]\nkeybindings:",
     );
@@ -473,7 +492,7 @@ pub fn run() -> Result<Vec<Check>, String> {
             unit: "",
         },
         Check {
-            name: "scratchpad toggle command, warm, median",
+            name: "scratchpad toggle to first frame, warm, median",
             value: toggle,
             budget: 16.0,
             unit: "ms",

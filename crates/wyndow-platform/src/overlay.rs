@@ -3,19 +3,22 @@
 
 #![allow(unsafe_code)]
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC, UpdateWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, LWA_ALPHA, RegisterClassW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetLayeredWindowAttributes,
-    SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
+    GetClientRect, GetWindowLongPtrW, HWND_TOPMOST, LWA_ALPHA, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ERASEBKGND,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{Result, w};
 use wyndow_core::geom::Rect;
 
-use crate::window::{self, Hwnd};
+use crate::dwm;
+use crate::window;
 
 unsafe extern "system" fn procedure(
     hwnd: HWND,
@@ -27,62 +30,128 @@ unsafe extern "system" fn procedure(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-/// A small window of one colour, off every screen, that thumbnails are made of
-/// to draw a border's sides at any size (T35).
-pub struct Swatch(HWND);
+/// The four sides of a thick border around a moving proxy (T35): small layered
+/// windows of one colour, above the overlay. They belong to the Animator
+/// thread, which moves them every frame.
+pub struct Bars([HWND; 4]);
 
-impl Swatch {
-    pub const SIZE: i32 = 8;
+unsafe extern "system" fn bar_procedure(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_ERASEBKGND {
+        // SAFETY: the colour was stored when the window was made; the message
+        // carries a device context, and the brush is deleted once used.
+        unsafe {
+            let color = COLORREF(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as u32);
+            let mut client = RECT::default();
+            if GetClientRect(hwnd, &mut client).is_ok() {
+                let brush = CreateSolidBrush(color);
+                FillRect(HDC(wparam.0 as *mut _), &client, brush);
+                let _ = DeleteObject(brush.into());
+            }
+        }
+        return LRESULT(1);
+    }
+    // SAFETY: forwards the arguments unchanged.
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
 
-    pub fn new((red, green, blue): (u8, u8, u8)) -> Option<Swatch> {
+impl Bars {
+    pub fn new((red, green, blue): (u8, u8, u8)) -> Option<Bars> {
         let color = u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16;
-        // A class of its own per colour: the brush paints the window.
-        let name: Vec<u16> = format!("wyndow.swatch.{color:06x}\0")
-            .encode_utf16()
-            .collect();
-        let class = PCWSTR(name.as_ptr());
-        // SAFETY: the name outlives both calls, which copy it; the brush is the
-        // class's for the life of the process.
-        let window = unsafe {
-            let instance = GetModuleHandleW(None).ok()?;
-            // Failure means the class exists already.
-            RegisterClassW(&WNDCLASSW {
-                lpfnWndProc: Some(procedure),
-                hInstance: instance.into(),
-                hbrBackground: CreateSolidBrush(COLORREF(color)),
-                lpszClassName: class,
-                ..Default::default()
-            });
-            let window = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                class,
-                w!(""),
-                WS_POPUP,
-                -32000,
-                -32000,
-                Swatch::SIZE,
-                Swatch::SIZE,
-                None,
-                None,
-                Some(instance.into()),
-                None,
-            )
-            .ok()?;
-            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-            window
+        let class = w!("wyndow.bar");
+        let make = || {
+            // SAFETY: the class procedure and strings are static.
+            unsafe {
+                let instance = GetModuleHandleW(None).ok()?;
+                // Failure means the class exists already.
+                RegisterClassW(&WNDCLASSW {
+                    style: CS_HREDRAW | CS_VREDRAW,
+                    lpfnWndProc: Some(bar_procedure),
+                    hInstance: instance.into(),
+                    lpszClassName: class,
+                    ..Default::default()
+                });
+                let window = CreateWindowExW(
+                    WS_EX_LAYERED
+                        | WS_EX_TRANSPARENT
+                        | WS_EX_TOPMOST
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_NOACTIVATE,
+                    class,
+                    w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    Some(instance.into()),
+                    None,
+                )
+                .ok()?;
+                SetWindowLongPtrW(window, GWLP_USERDATA, color as isize);
+                dwm::no_transitions(window::wrap(window));
+                let _ = SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA);
+                Some(window)
+            }
         };
-        Some(Swatch(window))
+        Some(Bars([make()?, make()?, make()?, make()?]))
     }
 
-    pub fn window(&self) -> Hwnd {
-        window::wrap(self.0)
+    /// Puts the sides where `rects` say, `None` hiding one.
+    pub fn show(&self, rects: [Option<Rect>; 4], alpha: u8) {
+        for (window, rect) in self.0.into_iter().zip(rects) {
+            // SAFETY: our own windows.
+            unsafe {
+                let Some(rect) = rect else {
+                    let _ = ShowWindow(window, SW_HIDE);
+                    continue;
+                };
+                let _ = SetLayeredWindowAttributes(window, COLORREF(0), alpha, LWA_ALPHA);
+                let _ = SetWindowPos(
+                    window,
+                    None,
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                );
+                let _ = UpdateWindow(window);
+            }
+        }
+    }
+
+    /// Puts them back above the overlay.
+    pub fn raise(&self) {
+        for window in self.0 {
+            // SAFETY: only the z-order of our own window changes.
+            let _ = unsafe {
+                SetWindowPos(
+                    window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                )
+            };
+        }
     }
 }
 
-impl Drop for Swatch {
+impl Drop for Bars {
     fn drop(&mut self) {
-        // SAFETY: the window belongs to this thread.
-        let _ = unsafe { DestroyWindow(self.0) };
+        for window in self.0 {
+            // SAFETY: the window belongs to this thread.
+            let _ = unsafe { DestroyWindow(window) };
+        }
     }
 }
 

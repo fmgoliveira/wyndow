@@ -32,6 +32,8 @@ pub enum Kind {
     Place = 5,
     /// Any event reached the Events thread's sink.
     Event = 6,
+    /// The proxies of a commit are told to move.
+    Go = 7,
 }
 
 #[repr(C)]

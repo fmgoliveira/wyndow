@@ -1144,6 +1144,8 @@ impl Core {
             &mut self.guard,
         );
         let job = |hwnd: Hwnd| jobs.iter().find(|job| job.hwnd == hwnd);
+        // Asked for after the proxies are moving: the shell can take 15 ms.
+        let mut focus = None;
         // Windows whose job these effects overtake, shown once placed.
         let mut overtaken = Vec::new();
         let filter = &self.filter;
@@ -1196,12 +1198,7 @@ impl Core {
                 }
                 Effect::SetOnTop(hwnd, on_top) => self.guard.set_topmost(hwnd, on_top),
                 Effect::Focus(target) => {
-                    let target = target.unwrap_or_else(window::desktop);
-                    // Asking again costs 15 ms or more on a window just opened,
-                    // which usually has the focus already.
-                    if window::foreground() != target {
-                        shell::focus(target);
-                    }
+                    focus = Some(target.unwrap_or_else(window::desktop));
                 }
                 Effect::CursorTo(point) => cursor::set_position(point),
                 Effect::TooSmallTile(hwnd) => log::warn!(
@@ -1223,6 +1220,12 @@ impl Core {
         self.sync_previews(None);
         if !jobs.is_empty() {
             self.motion.go();
+            trace::record(trace::Kind::Go, 0);
+        }
+        // Asking again costs 15 ms or more on a window just opened, which
+        // usually has the focus already.
+        if let Some(target) = focus.filter(|target| window::foreground() != *target) {
+            shell::focus(target);
         }
         let refused = self.check_sizes();
         self.publish_glazewm(&changes);

@@ -29,7 +29,7 @@ Colour syntax: `#rrggbb`, `#rrggbbaa`, or `<colour>@<percent>` for alpha; `$toke
 
 | Token | Default | Note |
 |---|---|---|
-| `border.width` | `native` | Fixed thin DWM border, free. A number is opt-in (T35): four thin click-through windows per managed window, drawn just inside its edge in the border colour, redrawn only when its size or colour changes. While a window animates, the sides follow its proxy, square-cornered |
+| `border.width` | `native` | Fixed thin DWM border, free. A number is opt-in (T35): four thin click-through windows per managed window, drawn just inside its edge in the border colour (none where `window_effects` turns the border off), redrawn only when its size or colour changes. While a window animates, the sides follow its proxy, square-cornered |
 | `border.fade_ms` | 120 | Focus colour crossfade via `DWMWA_BORDER_COLOR` |
 | `corner.style` | `rounded` | `square`, `rounded`, `small_rounded` |
 | `radius.overlay` | 8 px | Wyndow's own surfaces |

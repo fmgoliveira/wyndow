@@ -15,7 +15,7 @@ use wyndow_core::geom::Rect;
 use wyndow_core::model::Hwnd;
 use wyndow_platform::composition::{self, Waker};
 use wyndow_platform::hooks::Filter;
-use wyndow_platform::overlay::{Overlay, Swatch};
+use wyndow_platform::overlay::{Bars, Overlay};
 use wyndow_platform::thumbnail::Thumbnail;
 use wyndow_platform::{dwm, place, preview, window};
 
@@ -257,9 +257,9 @@ struct Track {
     timeline: Timeline<6>,
     /// One per overlay the window crosses, by overlay index.
     proxies: Vec<(usize, Thumbnail)>,
-    /// A thick border's colour and width, and its four sides in each overlay.
+    /// A thick border's colour and width, and its sides while moving.
     border: Option<((u8, u8, u8), i32)>,
-    sides: Vec<(usize, [Thumbnail; 4])>,
+    bars: Option<Bars>,
     /// Not started yet.
     held: bool,
     /// A new target, taken up at the next `Go`.
@@ -320,8 +320,6 @@ struct Stage {
     tracks: Vec<Track>,
     fades: Vec<Fade>,
     dims: Vec<Dim>,
-    /// A window of one colour for each border colour, to make thumbnails of.
-    swatches: Vec<((u8, u8, u8), Swatch)>,
 }
 
 impl Stage {
@@ -342,7 +340,7 @@ impl Stage {
         // The monitors changed: proxies on the old overlays go with them.
         for track in &mut self.tracks {
             track.proxies.clear();
-            track.sides.clear();
+            track.bars = None;
         }
         self.overlays.clear();
         for area in areas {
@@ -377,7 +375,7 @@ impl Stage {
                     ),
                     proxies: Vec::new(),
                     border: job.border,
-                    sides: Vec::new(),
+                    bars: None,
                     held: true,
                     next: None,
                     reported: false,
@@ -389,12 +387,12 @@ impl Stage {
         let track = &mut self.tracks[index];
         if track.direct {
             track.proxies.clear();
-            track.sides.clear();
+            track.bars = None;
             return;
         }
         if track.border != job.border {
             track.border = job.border;
-            track.sides.clear();
+            track.bars = None;
         }
         let from = Pose::from_values(track.timeline.value()).visible();
         let to = job.to.visible();
@@ -416,24 +414,12 @@ impl Stage {
                 track.proxies.push((at, proxy));
             }
         }
-        // The border's sides go over the proxies.
+        // The border's sides go over the proxies, and over the overlay just
+        // raised.
         if let Some((color, _)) = track.border {
-            if !self.swatches.iter().any(|(of, _)| *of == color)
-                && let Some(swatch) = Swatch::new(color)
-            {
-                self.swatches.push((color, swatch));
-            }
-            if let Some((_, swatch)) = self.swatches.iter().find(|(of, _)| *of == color) {
-                for (at, _) in &track.proxies {
-                    if track.sides.iter().any(|(of, _)| of == at) {
-                        continue;
-                    }
-                    let overlay = &self.overlays[*at];
-                    let side = || Thumbnail::register(overlay, swatch.window());
-                    if let (Some(a), Some(b), Some(c), Some(d)) = (side(), side(), side(), side()) {
-                        track.sides.push((*at, [a, b, c, d]));
-                    }
-                }
+            match &track.bars {
+                Some(bars) => bars.raise(),
+                None => track.bars = Bars::new(color),
             }
         }
         draw(&self.overlays, track);
@@ -513,7 +499,7 @@ fn draw(overlays: &[Overlay], track: &Track) {
             _ => proxy.hide(),
         }
     }
-    let Some((_, width)) = track.border else {
+    let (Some((_, width)), Some(bars)) = (track.border, &track.bars) else {
         return;
     };
     // Square while moving; the rounded border returns at rest.
@@ -528,22 +514,16 @@ fn draw(overlays: &[Overlay], track: &Track) {
             visible.h - 2 * width,
         ),
     ];
-    for (at, sides) in &track.sides {
-        let area = overlays[*at].area();
-        for (side, edge) in sides.iter().zip(edges) {
-            match intersection(edge, area) {
-                Some(part) => {
-                    let destination = Rect::new(part.x - area.x, part.y - area.y, part.w, part.h);
-                    side.show(
-                        destination,
-                        Rect::new(0, 0, Swatch::SIZE, Swatch::SIZE),
-                        alpha,
-                    );
-                }
-                None => side.hide(),
-            }
-        }
-    }
+    // Kept on the monitors that have a proxy.
+    bars.show(
+        edges.map(|edge| {
+            track
+                .proxies
+                .iter()
+                .find_map(|(at, _)| intersection(edge, overlays[*at].area()))
+        }),
+        alpha,
+    );
 }
 
 fn run(
