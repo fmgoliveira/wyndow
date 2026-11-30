@@ -59,7 +59,7 @@ impl Model {
                 continue;
             }
             let monitor = self.workspaces[workspace].monitor;
-            let area = self.monitors[monitor].work_area;
+            let area = self.area(workspace);
             let gaps = self.gaps(monitor);
             loop {
                 let newest = self.workspaces[workspace]

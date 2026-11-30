@@ -360,6 +360,34 @@ impl Motions {
         animator.fade(hwnd, from, to, motion, settings(config))
     }
 
+    /// Fades the backdrop behind a scratchpad along `scratchpad_in` or
+    /// `scratchpad_out`. The generation its end is reported with, or `None` if
+    /// it must be set at once instead.
+    pub fn dim(
+        &mut self,
+        config: &Config,
+        window: Hwnd,
+        from: u8,
+        to: u8,
+        event: &str,
+    ) -> Option<u64> {
+        if !self.enabled(config) {
+            return None;
+        }
+        let motion = config.theme.event(event).and_then(Motion::of)?;
+        let animator = self.animator.as_mut()?;
+        self.generation += 1;
+        animator
+            .dim(
+                window,
+                (from, to),
+                motion,
+                self.generation,
+                settings(config),
+            )
+            .then_some(self.generation)
+    }
+
     pub fn cancel_fade(&mut self, hwnd: Hwnd) {
         if let Some(animator) = &mut self.animator {
             animator.cancel_fade(hwnd);

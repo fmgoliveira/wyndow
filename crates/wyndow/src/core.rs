@@ -22,7 +22,8 @@ use wyndow_platform::hooks::Filter;
 use wyndow_platform::input::Input;
 use wyndow_platform::pipe::{ClientId, Incoming, Outbox};
 use wyndow_platform::place::Batch;
-use wyndow_platform::preview::{Preview, Previews};
+use wyndow_platform::preview::{self, Backdrop, Preview, Previews};
+
 use wyndow_platform::restore::Guard;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
@@ -86,6 +87,11 @@ pub struct Core {
     /// The edge previews of the scrolling strips, and what they were last told.
     previews: Previews,
     shown_previews: Vec<Preview>,
+    /// The work area under a scratchpad's backdrop, the backdrop's window, and
+    /// the fade after which it goes.
+    dimmed: Option<Rect>,
+    backdrop: Option<Hwnd>,
+    dimming_out: Option<u64>,
     /// What happened to each window as it settled.
     history: History,
     /// Armed for the next window to settle.
@@ -139,6 +145,9 @@ impl Core {
             timer,
             previews,
             shown_previews: Vec::new(),
+            dimmed: None,
+            backdrop: None,
+            dimming_out: None,
             history: History::default(),
             armed: None,
             epoch: Instant::now(),
@@ -245,6 +254,7 @@ impl Core {
         }
         self.motion.shut_down();
         self.previews.set(Vec::new());
+        self.drop_backdrop();
         // Show everything again. Windows stay where they are.
         let hidden: Vec<Hwnd> = self.model.cloaked_windows().collect();
         for hwnd in hidden {
@@ -670,6 +680,70 @@ impl Core {
         }
     }
 
+    /// Brings the layer behind a shown scratchpad up to date. True if it was
+    /// just made, over whatever was on screen.
+    fn sync_backdrop(&mut self, animate: bool) -> bool {
+        let wanted = self.model.shown_scratchpad().map(|pad| {
+            let monitor = self.model.workspaces[pad].monitor;
+            self.model.monitors[monitor].work_area
+        });
+        if wanted == self.dimmed {
+            return false;
+        }
+        self.dimmed = wanted;
+        let config = self.model.config().clone();
+        let color = config.theme.color.backdrop;
+        match wanted {
+            Some(area) => {
+                let window = self.previews.backdrop(Some(Backdrop {
+                    area,
+                    color: (color.r, color.g, color.b),
+                    alpha: if animate { 0 } else { color.a },
+                }));
+                self.dimming_out = None;
+                let faded = animate
+                    && window.is_some_and(|window| {
+                        self.motion
+                            .dim(&config, window, 0, color.a, "scratchpad_in")
+                            .is_some()
+                    });
+                self.backdrop = window;
+                if let Some(window) = window.filter(|_| !faded) {
+                    preview::set_opacity(window, color.a);
+                }
+                true
+            }
+            None => {
+                self.dimming_out = self.backdrop.filter(|_| animate).and_then(|window| {
+                    self.motion
+                        .dim(&config, window, color.a, 0, "scratchpad_out")
+                });
+                if self.dimming_out.is_none() {
+                    self.drop_backdrop();
+                }
+                false
+            }
+        }
+    }
+
+    fn drop_backdrop(&mut self) {
+        self.previews.backdrop(None);
+        self.backdrop = None;
+        self.dimming_out = None;
+    }
+
+    /// Puts the shown scratchpad's windows back above its backdrop, the most
+    /// recently focused on top.
+    fn raise_scratchpad(&mut self) {
+        let Some(pad) = self.model.shown_scratchpad() else {
+            return;
+        };
+        for id in self.model.workspaces[pad].windows.iter().rev() {
+            let hwnd = self.model.windows[*id].hwnd;
+            self.guard.set_topmost(hwnd, true);
+        }
+    }
+
     /// Brings the edge previews of the scrolling strips up to date (D8). A
     /// monitor with something still moving has none; `ending` has stopped.
     fn sync_previews(&mut self, ending: Option<Hwnd>) {
@@ -688,6 +762,13 @@ impl Core {
     }
 
     fn animation_done(&mut self, done: Done) {
+        // The backdrop's own fade, not a window's job.
+        if Some(done.hwnd) == self.backdrop {
+            if self.dimming_out == Some(done.generation) {
+                self.drop_backdrop();
+            }
+            return;
+        }
         // A column that has just left shows its preview before its proxy goes.
         if self.motion.ends_hidden(done) {
             self.sync_previews(Some(done.hwnd));
@@ -978,6 +1059,8 @@ impl Core {
         }
         let mut changes = Vec::new();
         self.placed.clear();
+        // Made before the scratchpad's windows are raised over it.
+        let covered = self.sync_backdrop(animate && !self.model.paused);
         let jobs = self.motion.start(
             &self.model,
             &effects,
@@ -1053,6 +1136,9 @@ impl Core {
             }
         }
         flush(&mut self.batch, filter, &mut self.placed);
+        if covered {
+            self.raise_scratchpad();
+        }
         for hwnd in overtaken {
             if self.motion.finish(hwnd, &mut self.guard) {
                 window::close(hwnd);

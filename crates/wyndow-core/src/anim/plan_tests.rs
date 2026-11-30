@@ -266,3 +266,30 @@ fn a_scroll_slides_columns_out_and_in_on_their_own_monitor() {
     assert_eq!(job(3).kind, Kind::SwitchOut);
     assert_eq!(job(3).to.rect, Rect::new(2400, 0, 960, 1040));
 }
+
+#[test]
+fn a_scratchpad_slides_in_from_its_edge_and_back() {
+    let mut world = World::new(model("scratchpads: [{name: term, size: [50%, 50%]}]"));
+    world.open(1);
+    world.open(2);
+    let second = world.model.window_by_hwnd(Hwnd(2)).unwrap();
+    world.model.move_to_scratchpad(second, "term");
+    let before = shown(&world.model);
+    world.step(&before, &[]);
+
+    let before = shown(&world.model);
+    world.model.toggle_scratchpad("term");
+    let jobs = world.step(&before, &[]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].kind, Kind::SwitchIn);
+    // The scratchpad is 520 high at 260: all of it starts above the screen.
+    assert_eq!(jobs[0].from.rect.y, jobs[0].to.rect.y - 780);
+    assert_eq!(jobs[0].clip, Some(AREA));
+
+    let before = shown(&world.model);
+    world.model.toggle_scratchpad("term");
+    let jobs = world.step(&before, &[]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].kind, Kind::SwitchOut);
+    assert_eq!(jobs[0].to.rect.y, jobs[0].from.rect.y - 780);
+}

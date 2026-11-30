@@ -11,6 +11,7 @@ mod lifecycle;
 mod min_size;
 mod monitors;
 mod pending;
+mod scratchpad;
 mod scroll;
 mod sync;
 mod tree_ops;
@@ -172,6 +173,8 @@ pub struct Workspace {
     /// Position in `workspaces:` of the config.
     pub order: usize,
     pub keep_alive: bool,
+    /// A scratchpad (D15): shown over a monitor, not one of its workspaces.
+    pub scratchpad: bool,
 }
 
 #[derive(Debug)]
@@ -203,6 +206,8 @@ pub struct Model {
     pub windows: SlotMap<WindowId, Window>,
     by_hwnd: HashMap<Hwnd, WindowId>,
     focused_workspace: WorkspaceId,
+    /// The scratchpad on screen.
+    scratchpad: Option<WorkspaceId>,
     recent_workspace: Option<Arc<str>>,
     pub paused: bool,
     presel: Option<Presel>,
@@ -228,6 +233,7 @@ impl Model {
             windows: SlotMap::with_key(),
             by_hwnd: HashMap::new(),
             focused_workspace: WorkspaceId::default(),
+            scratchpad: None,
             recent_workspace: None,
             paused: false,
             presel: None,
@@ -318,10 +324,13 @@ impl Model {
         self.monitors.get(monitor)?.workspaces.first().copied()
     }
 
+    /// On screen: its monitor's workspace, or the scratchpad shown.
     pub fn is_displayed(&self, workspace: WorkspaceId) -> bool {
-        self.workspaces
-            .get(workspace)
-            .is_some_and(|ws| self.displayed(ws.monitor) == Some(workspace))
+        self.scratchpad == Some(workspace)
+            || self
+                .workspaces
+                .get(workspace)
+                .is_some_and(|ws| self.displayed(ws.monitor) == Some(workspace))
     }
 
     pub fn monitor_at(&self, point: Point) -> Option<MonitorId> {
@@ -356,14 +365,15 @@ impl Model {
     pub fn tiled_rects(&self, workspace: WorkspaceId) -> crate::layout::Rects {
         let ws = &self.workspaces[workspace];
         ws.tiling
-            .compute(self.monitors[ws.monitor].work_area, &self.gaps(ws.monitor))
+            .compute(self.area(workspace), &self.gaps(ws.monitor))
     }
 
     /// Swaps in a reloaded config, keeping workspaces and windows.
     pub fn set_config(&mut self, config: Arc<Config>) {
         let old = std::mem::replace(&mut self.config, config);
         self.apply_layout_config(&old);
-        for workspace in self.workspaces.values_mut() {
+        self.drop_unconfigured_scratchpads();
+        for workspace in self.workspaces.values_mut().filter(|ws| !ws.scratchpad) {
             if let Some((order, found)) = self
                 .config
                 .workspaces

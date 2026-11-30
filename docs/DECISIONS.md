@@ -37,6 +37,9 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D31 | A window that does not close | Default | `close` hides the window, animates it out and posts `WM_CLOSE`. It is shown again at once as soon as it opens a window it owns, or after 500 ms if it is still there. |
 | D32 | `set-animation direct` | Default | Applies to move, resize and swap. Open, close and workspace switch are instant for such windows. |
 | D33 | Thread priority | Default | Input, Events and Core run at `THREAD_PRIORITY_ABOVE_NORMAL`, so a busy processor does not delay a key press or a new window by a time slice. The Animator stays at highest (P2). |
+| D34 | Moving in a strip | Default | `move --direction left`/`right` takes a stacked window out into its own column and puts a lone one into the next column. `up`/`down` swaps within the column (T30). |
+| D35 | Strip commands | Default | `toggle-layout <name>` switches back when the named layout is in use. `resize` changes the column width or the share in the stack. `scroll --direction` moves view and focus a column. `equalize` evens the focused column; `presel`, `toggle-tiling-direction` and `rotate` do nothing. |
+| D36 | Scratchpad behaviour | Default | Shown centred, one at a time; an empty one is not shown; windows opened while it has the focus join it; `move --workspace` takes a window out (T33). |
 | P1 | License | Pending | None while the repo is private. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |

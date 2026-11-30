@@ -42,10 +42,11 @@ pub enum EventName {
     BindingModeChanged,
     ConfigReloaded,
     PausedChanged,
+    ScratchpadToggled,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 10] = [
+    pub const ALL: [EventName; 11] = [
         EventName::FocusChanged,
         EventName::WorkspaceActivated,
         EventName::WorkspaceDeactivated,
@@ -56,6 +57,7 @@ impl EventName {
         EventName::BindingModeChanged,
         EventName::ConfigReloaded,
         EventName::PausedChanged,
+        EventName::ScratchpadToggled,
     ];
 
     pub fn name(self) -> &'static str {
@@ -70,6 +72,7 @@ impl EventName {
             EventName::BindingModeChanged => "binding_mode_changed",
             EventName::ConfigReloaded => "config_reloaded",
             EventName::PausedChanged => "paused_changed",
+            EventName::ScratchpadToggled => "scratchpad_toggled",
         }
     }
 
@@ -247,6 +250,9 @@ pub fn windows(model: &Model) -> Value {
         "windows": model
             .sorted_workspaces()
             .into_iter()
+            // And those put away in scratchpads.
+            .chain(model.workspaces.keys().filter(|id| model.is_scratchpad(*id)))
+
             .flat_map(|id| model.workspaces[id].windows.iter())
             .map(|id| window(model, *id))
             .collect::<Vec<_>>()
@@ -304,6 +310,10 @@ pub fn model_event(model: &Model, change: &ModelEvent) -> Option<(EventName, Val
             EventName::PausedChanged,
             json!({ "isPaused": model.paused }),
         ),
+        ModelEvent::ScratchpadToggled(name, shown) => (
+            EventName::ScratchpadToggled,
+            json!({ "scratchpadName": &**name, "isShown": shown }),
+        ),
         _ => return None,
     })
 }
@@ -348,6 +358,6 @@ mod tests {
             assert_eq!(parsed, event);
         }
         let bits = EventName::ALL.iter().fold(0, |all, e| all | e.bit());
-        assert_eq!(bits.count_ones(), 10);
+        assert_eq!(bits.count_ones(), 11);
     }
 }

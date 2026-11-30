@@ -126,8 +126,9 @@ Monitor = {
 | `binding_mode_changed` | `{"newBindingModes": [{"name": "resize", "displayName": null}]}` |
 | `config_reloaded` | `{"ok": true, "warnings": ["…"]}`, or `{"ok": false, "errors": ["key.path: …"]}` when the file was rejected |
 | `paused_changed` | `{"isPaused": true}` |
+| `scratchpad_toggled` | `{"scratchpadName": "term", "isShown": true}` |
 
-`scratchpad_toggled` comes with T33.
+
 
 ## GlazeWM-compatible WebSocket
 
