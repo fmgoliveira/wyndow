@@ -26,7 +26,9 @@ use wyndow_platform::restore::Guard;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
+use crate::animator::{Animator, Done};
 use crate::effects::Effects;
+use crate::motion::{Ended, Motions};
 use crate::{reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
@@ -45,6 +47,8 @@ pub enum Message {
     Pipe(Incoming),
     /// From the GlazeWM WebSocket (T22).
     Glazewm(Incoming),
+    /// An animation ran to its end.
+    AnimDone(Done),
 }
 
 #[derive(Default)]
@@ -57,6 +61,9 @@ pub struct Core {
     config_path: PathBuf,
     guard: Guard,
     effects: Effects,
+    motion: Motions,
+    /// The next changes happen at once, without animation.
+    instant: bool,
     batch: Batch,
     filter: Filter,
     input: Option<Input>,
@@ -105,6 +112,8 @@ impl Core {
             config_path,
             guard,
             effects: Effects::default(),
+            motion: Motions::new(),
+            instant: false,
             batch: Batch::new(),
             filter,
             input: None,
@@ -128,6 +137,10 @@ impl Core {
         }
     }
 
+    pub fn attach_animator(&mut self, animator: Animator) {
+        self.motion.attach(animator);
+    }
+
     pub fn attach_input(&mut self, input: Input) {
         self.input = Some(input);
     }
@@ -147,6 +160,7 @@ impl Core {
         if let Some(id) = self.model.window_by_hwnd(foreground) {
             self.model.focused(id);
         }
+        self.instant = true;
         self.apply();
         log::info!("managing {} window(s)", self.model.windows.len());
     }
@@ -166,6 +180,7 @@ impl Core {
                 }
                 Message::Pipe(incoming) => self.pipe(incoming),
                 Message::Glazewm(incoming) => self.glazewm(incoming),
+                Message::AnimDone(done) => self.animation_done(done),
             }
             self.apply();
             self.arm_timer();
@@ -178,7 +193,13 @@ impl Core {
     }
 
     fn arm_timer(&mut self) {
-        let next = self.model.next_settle_deadline();
+        let next = [
+            self.model.next_settle_deadline(),
+            self.motion.next_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if next != self.armed {
             self.armed = next;
             let now = self.now();
@@ -196,6 +217,7 @@ impl Core {
             if !window::exists(hwnd) || (!window::is_visible(hwnd) && !cloak::used_fallback(hwnd)) {
                 self.remove(id);
             } else {
+                self.motion.open(hwnd);
                 self.model.release(id, self.now());
             }
         }
@@ -208,6 +230,7 @@ impl Core {
                 shell_exec(line);
             }
         }
+        self.motion.shut_down();
         // Show everything again. Windows stay where they are.
         let hidden: Vec<Hwnd> = self.model.cloaked_windows().collect();
         for hwnd in hidden {
@@ -329,6 +352,7 @@ impl Core {
         }
         if *command == Command::Ignore {
             let hwnd = self.model.windows[window].hwnd;
+            self.motion.forget(hwnd);
             self.guard.unmanage(hwnd);
             self.effects.forget(hwnd);
             self.model.ignore(window);
@@ -366,6 +390,7 @@ impl Core {
 
     fn remove(&mut self, id: WindowId) {
         let hwnd = self.model.windows[id].hwnd;
+        self.motion.forget(hwnd);
         // Show it before forgetting it, should it still exist.
         self.guard.unmanage(hwnd);
         self.effects.forget(hwnd);
@@ -380,7 +405,11 @@ impl Core {
 
     fn event(&mut self, event: Event) {
         match event {
-            Event::Timer => self.settle(),
+            Event::Timer => {
+                self.settle();
+                let now = self.now();
+                self.motion.expire(now, &mut self.guard);
+            }
             Event::ConfigChanged => {
                 if let Err(message) = self.reload_config() {
                     log::error!("{message}");
@@ -393,6 +422,7 @@ impl Core {
                 }
             }
             Event::DisplayChanged => {
+                self.instant = true;
                 let changed = self.model.update_monitors(&monitor::monitors());
                 if std::mem::take(&mut self.resumed) && !changed {
                     self.model.redraw();
@@ -400,6 +430,8 @@ impl Core {
             }
             // The work area: the taskbar hid, moved or changed size.
             Event::SettingChanged => {
+                self.motion.read_system_setting();
+                self.instant = true;
                 self.model.update_monitors(&monitor::monitors());
             }
             Event::Resumed | Event::SessionUnlocked => self.resumed = true,
@@ -407,9 +439,13 @@ impl Core {
             Event::EndSession | Event::Suspended | Event::SessionLocked => {}
             _ if self.model.paused => {}
             Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
+                self.asking(hwnd);
                 self.try_manage(hwnd, Neighbourhood::Cursor);
             }
-            Event::Foreground(hwnd) => self.foreground(hwnd),
+            Event::Foreground(hwnd) => {
+                self.asking(hwnd);
+                self.foreground(hwnd);
+            }
             Event::Hidden(hwnd) => {
                 if let Some(id) = self.model.window_by_hwnd(hwnd)
                     && (!self.model.is_cloaked(id)
@@ -423,6 +459,8 @@ impl Core {
             Event::Cloaked(hwnd) => {
                 if let Some(id) = self.model.window_by_hwnd(hwnd)
                     && !self.model.is_cloaked(id)
+                    && !self.motion.is_running(hwnd)
+                    && !self.motion.is_closing(hwnd)
                     && window::is_cloaked(hwnd)
                 {
                     self.remove(id);
@@ -508,7 +546,14 @@ impl Core {
             return;
         };
         let now = self.now();
-        if self.model.settle_stirred(id, now) || self.enforce(id, hwnd, now) {
+        if self.model.settle_stirred(id, now) {
+            return;
+        }
+        // Its reports are our own moves.
+        if self.motion.is_gliding(hwnd) {
+            return;
+        }
+        if self.enforce(id, hwnd, now) || self.motion.is_running(hwnd) {
             return;
         }
         if self
@@ -554,7 +599,10 @@ impl Core {
             return true;
         }
         match self.model.strayed(id, now) {
-            Some(Enforce::PutBack) => self.model.reapply(id),
+            Some(Enforce::PutBack) => {
+                self.instant = !self.motion.is_running(hwnd);
+                self.model.reapply(id);
+            }
             Some(Enforce::Accept) => {
                 log::debug!("{:#x} will not stay in its tile", hwnd.0);
                 self.model.placed_larger(
@@ -566,6 +614,34 @@ impl Core {
             None => return false,
         }
         true
+    }
+
+    /// A window that was asked to close shows a dialog of its own instead.
+    fn asking(&mut self, hwnd: Hwnd) {
+        if let Some(owner) = window::owner(hwnd) {
+            self.motion.reopen(owner, &mut self.guard);
+        }
+    }
+
+    /// The `close` command: animated where it can be, then asked.
+    pub fn close(&mut self, hwnd: Hwnd) {
+        if !self.motion.close(&self.model, hwnd, &mut self.guard) {
+            window::close(hwnd);
+        }
+    }
+
+    fn animation_done(&mut self, done: Done) {
+        let now = self.now();
+        match self.motion.done(done, now, &mut self.guard) {
+            Ended::Nothing => {}
+            Ended::Close => window::close(done.hwnd),
+            Ended::Place => {
+                if let Some(id) = self.model.window_by_hwnd(done.hwnd) {
+                    self.model.reapply(id);
+                    self.instant = true;
+                }
+            }
+        }
     }
 
     fn run_commands(&mut self, commands: &Commands, subject: Option<WindowId>) {
@@ -802,23 +878,26 @@ impl Core {
     pub fn apply(&mut self) {
         // A window that refuses its tile changes the layout. Bounded, so that
         // one growing with every placement cannot keep us here.
+        let animate = !std::mem::take(&mut self.instant);
         for _ in 0..4 {
-            if !self.apply_once() {
+            if !self.apply_once(animate) {
                 break;
             }
         }
-        let reframed = self.effects.sync(&self.model, &mut self.guard);
+        let reframed = self
+            .effects
+            .sync(&self.model, &mut self.guard, &mut self.motion);
         if !reframed.is_empty() {
             // Its invisible borders changed with its title bar.
             for id in reframed {
                 self.model.reapply(id);
             }
-            self.apply_once();
+            self.apply_once(false);
         }
     }
 
     /// True if a window turned out larger than asked.
-    fn apply_once(&mut self) -> bool {
+    fn apply_once(&mut self, animate: bool) -> bool {
         let preselected = self.model.presel().is_some();
         let effects = self.model.commit();
         if preselected && self.model.presel().is_none() {
@@ -826,13 +905,28 @@ impl Core {
         }
         let mut changes = Vec::new();
         self.placed.clear();
+        let jobs = self.motion.start(
+            &self.model,
+            &effects,
+            animate && !self.model.paused,
+            &mut self.guard,
+        );
+        let job = |hwnd: Hwnd| jobs.iter().find(|job| job.hwnd == hwnd);
+        // Windows whose job these effects overtake, shown once placed.
+        let mut overtaken = Vec::new();
         let filter = &self.filter;
         for effect in effects {
             if !matches!(effect, Effect::Place(..)) {
                 flush(&mut self.batch, filter, &mut self.placed);
             }
             match effect {
+                // The Animator moves these itself.
+                Effect::Place(hwnd, Placement::Rect(_))
+                    if job(hwnd).is_some_and(|job| job.direct) => {}
                 Effect::Place(hwnd, Placement::Rect(rect)) => {
+                    if job(hwnd).is_none() && !self.motion.is_closing(hwnd) {
+                        overtaken.push(hwnd);
+                    }
                     if let Some(queued) = self.batch.push(hwnd, rect) {
                         trace::record(trace::Kind::Place, hwnd.0 as u64);
                         filter.expect(hwnd, queued.outer);
@@ -840,10 +934,34 @@ impl Core {
                         self.placed.push((hwnd, queued.outer, rect));
                     }
                 }
-                Effect::Place(hwnd, Placement::Maximized) => window::maximize(hwnd),
-                Effect::Place(hwnd, Placement::Minimized) => window::minimize(hwnd),
-                Effect::Uncloak(hwnd) => self.guard.uncloak(hwnd),
-                Effect::Cloak(hwnd) => self.guard.cloak(hwnd),
+                Effect::Place(hwnd, Placement::Maximized) => {
+                    if self.motion.finish(hwnd, &mut self.guard) {
+                        window::close(hwnd);
+                    }
+                    window::maximize(hwnd);
+                }
+                Effect::Place(hwnd, Placement::Minimized) => {
+                    if self.motion.finish(hwnd, &mut self.guard) {
+                        window::close(hwnd);
+                    }
+                    window::minimize(hwnd);
+                }
+                // Shown at the end of its job.
+                Effect::Uncloak(hwnd) if job(hwnd).is_some() || self.motion.is_closing(hwnd) => {}
+                Effect::Uncloak(hwnd) => {
+                    if self.motion.finish(hwnd, &mut self.guard) {
+                        window::close(hwnd);
+                    }
+                    self.guard.uncloak(hwnd);
+                }
+                // Hidden already, as its job began.
+                Effect::Cloak(hwnd) if job(hwnd).is_some() => {}
+                Effect::Cloak(hwnd) => {
+                    if self.motion.drop_job(hwnd) {
+                        window::close(hwnd);
+                    }
+                    self.guard.cloak(hwnd);
+                }
                 Effect::SetOnTop(hwnd, on_top) => self.guard.set_topmost(hwnd, on_top),
                 Effect::Focus(target) => {
                     let target = target.unwrap_or_else(window::desktop);
@@ -862,6 +980,14 @@ impl Core {
             }
         }
         flush(&mut self.batch, filter, &mut self.placed);
+        for hwnd in overtaken {
+            if self.motion.finish(hwnd, &mut self.guard) {
+                window::close(hwnd);
+            }
+        }
+        if !jobs.is_empty() {
+            self.motion.go();
+        }
         let refused = self.check_sizes();
         self.publish_glazewm(&changes);
         if !self.clients.is_empty() {

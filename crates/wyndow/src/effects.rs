@@ -11,6 +11,8 @@ use wyndow_core::model::{Hwnd, Model, WindowState};
 use wyndow_platform::dwm::Corner;
 use wyndow_platform::restore::Guard;
 
+use crate::motion::Motions;
+
 /// How a window is dressed. `None` is the system's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Look {
@@ -90,7 +92,12 @@ impl Effects {
 
     /// Brings every managed window up to date. Returns those whose frame
     /// changed, which must be placed again.
-    pub fn sync(&mut self, model: &Model, guard: &mut Guard) -> Vec<WindowId> {
+    pub fn sync(
+        &mut self,
+        model: &Model,
+        guard: &mut Guard,
+        motion: &mut Motions,
+    ) -> Vec<WindowId> {
         let focused = model.focused_window();
         let config = model.config();
         let mut reframed = Vec::new();
@@ -105,7 +112,15 @@ impl Effects {
             }
             let hwnd = window.hwnd;
             if wanted.border != had.border {
-                guard.set_border(hwnd, wanted.border);
+                // Only between two colours of ours is there something to fade.
+                let faded = match (had.border, wanted.border) {
+                    (Some(from), Some(to)) => motion.fade(config, hwnd, from, to),
+                    _ => false,
+                };
+                if !faded {
+                    motion.cancel_fade(hwnd);
+                    guard.set_border(hwnd, wanted.border);
+                }
             }
             if wanted.corner != had.corner {
                 guard.set_corner(hwnd, wanted.corner);

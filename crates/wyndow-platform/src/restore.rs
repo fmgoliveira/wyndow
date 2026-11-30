@@ -298,6 +298,24 @@ impl Guard {
         }
     }
 
+    /// Hides a window while its proxy is animated: recorded like any cloak, but
+    /// its taskbar button stays. False if it could not be cloaked in a way
+    /// that keeps the proxy live.
+    pub fn cloak_for_animation(&mut self, hwnd: Hwnd) -> bool {
+        if !self.set_flags(hwnd, CLOAKED, 0) {
+            return false;
+        }
+        if !cloak::cloak(hwnd) {
+            self.set_flags(hwnd, 0, CLOAKED);
+            false
+        } else if cloak::used_fallback(hwnd) {
+            self.uncloak(hwnd);
+            false
+        } else {
+            true
+        }
+    }
+
     pub fn uncloak(&mut self, hwnd: Hwnd) {
         cloak::uncloak(hwnd);
         if self.slots.contains_key(&hwnd) {

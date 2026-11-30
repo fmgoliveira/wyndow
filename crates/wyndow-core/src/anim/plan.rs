@@ -1,7 +1,7 @@
 //! Which of a commit's effects animate, and how (`docs/DESIGN.md#motion`).
 
-use super::job::{AnimJob, Kind, Pose};
 use super::Motion;
+use super::job::{AnimJob, Kind, Pose};
 use crate::command::AnimationMode;
 use crate::config::raw::SwitchStyle;
 use crate::config::theme::EventAnim;
@@ -207,11 +207,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
 }
 
 /// The job for the `close` command, if the window can be animated.
-pub fn close(
-    model: &Model,
-    hwnd: Hwnd,
-    visual: &dyn Fn(Hwnd) -> Option<Rect>,
-) -> Option<AnimJob> {
+pub fn close(model: &Model, hwnd: Hwnd, visual: &dyn Fn(Hwnd) -> Option<Rect>) -> Option<AnimJob> {
     let (mode, _) = mode(model, hwnd)?;
     let id = model.window_by_hwnd(hwnd)?;
     if mode == AnimationMode::Direct

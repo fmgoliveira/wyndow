@@ -17,8 +17,14 @@ const REST_SPEED: f64 = 0.5;
 /// How an animation moves: what an event of `tokens.yaml` resolves to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Motion {
-    Bezier { points: [f32; 4], duration: Duration },
-    Spring { stiffness: f32, damping: f32 },
+    Bezier {
+        points: [f32; 4],
+        duration: Duration,
+    },
+    Spring {
+        stiffness: f32,
+        damping: f32,
+    },
 }
 
 impl Motion {
@@ -35,6 +41,8 @@ impl Motion {
 }
 
 #[derive(Clone, Copy, Debug)]
+// The table stays inline: sampling and retargeting must not allocate.
+#[allow(clippy::large_enum_variant)]
 enum Kind {
     Bezier {
         curve: Bezier,
@@ -62,13 +70,7 @@ pub struct Timeline<const N: usize> {
 
 impl<const N: usize> Timeline<N> {
     /// `rest` is `spring.rest_px`, in the units of the values.
-    pub fn new(
-        motion: Motion,
-        from: [f64; N],
-        to: [f64; N],
-        rest: f64,
-        now: f64,
-    ) -> Timeline<N> {
+    pub fn new(motion: Motion, from: [f64; N], to: [f64; N], rest: f64, now: f64) -> Timeline<N> {
         Timeline {
             kind: Self::kind(motion, now),
             from,
@@ -274,7 +276,10 @@ mod tests {
     #[test]
     fn the_token_events_resolve_to_motions() {
         let theme = crate::config::load("").unwrap().config.theme;
-        assert_eq!(Motion::of(theme.event("window_move").unwrap()), Some(SNAPPY));
+        assert_eq!(
+            Motion::of(theme.event("window_move").unwrap()),
+            Some(SNAPPY)
+        );
         assert!(matches!(
             Motion::of(theme.event("window_open").unwrap()),
             Some(Motion::Bezier { duration, .. }) if duration == Duration::from_millis(120)

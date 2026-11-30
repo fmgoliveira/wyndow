@@ -9,9 +9,8 @@ use crate::model::{MonitorInfo, Neighbourhood, NewWindow};
 const AREA: Rect = Rect::new(0, 0, 1920, 1040);
 
 fn model_on(yaml: &str, width: i32, height: i32) -> Model {
-    let yaml = format!(
-        "workspaces: [{{name: '1'}}, {{name: '2'}}]\ngaps: {{inner_gap: 0px}}\n{yaml}"
-    );
+    let yaml =
+        format!("workspaces: [{{name: '1'}}, {{name: '2'}}]\ngaps: {{inner_gap: 0px}}\n{yaml}");
     let config = Arc::new(crate::config::load(&yaml).unwrap().config);
     let monitor = MonitorInfo {
         device: "\\\\.\\DISPLAY1".into(),

@@ -1,0 +1,370 @@
+//! What Core does around an animation: it hides and places the real windows at
+//! its start and shows them at its end.
+
+use std::collections::{HashMap, HashSet};
+
+use wyndow_core::anim::plan::{self, Scene, Shown};
+use wyndow_core::anim::{AnimJob, Kind, Motion};
+use wyndow_core::config::Config;
+use wyndow_core::geom::Rect;
+use wyndow_core::model::{Effect, Hwnd, Model, WindowState};
+use wyndow_platform::restore::Guard;
+use wyndow_platform::{composition, window};
+
+use crate::animator::{Animator, Done, Rgb, Settings};
+
+/// A window `close` was asked of that is still there after this long has
+/// declined, or is asking something: show it again.
+const CLOSE_GRACE_MS: u64 = 500;
+
+#[derive(Clone, Copy)]
+struct Running {
+    generation: u64,
+    kind: Kind,
+    direct: bool,
+}
+
+impl Running {
+    /// The real window is hidden by the job and must be shown after it.
+    fn hides(self) -> bool {
+        !self.direct && self.kind != Kind::SwitchOut
+    }
+}
+
+/// What the end of a job leaves for Core to do.
+pub enum Ended {
+    Nothing,
+    /// Ask the window to close.
+    Close,
+    /// A direct move: place the window for good.
+    Place,
+}
+
+pub struct Motions {
+    animator: Option<Animator>,
+    running: HashMap<Hwnd, Running>,
+    /// Windows asked to close while hidden, and when to give up on them.
+    closing: HashMap<Hwnd, u64>,
+    /// Settled newcomers not shown yet.
+    opening: HashSet<Hwnd>,
+    /// What each monitor showed after the last commit.
+    before: Vec<Shown>,
+    /// Windows' "Animation effects".
+    system_enabled: bool,
+    generation: u64,
+}
+
+fn settings(config: &Config) -> Settings {
+    Settings {
+        release: config.perf.device_idle_release,
+        keep_warm: config.perf.keep_device_warm,
+        rest_px: config.theme.spring_rest_px,
+    }
+}
+
+/// The rect a proxy starts from; `None` for windows not to be animated.
+fn visual(hwnd: Hwnd) -> Option<Rect> {
+    if window::is_maximized(hwnd) || window::is_minimized(hwnd) || window::is_hung(hwnd) {
+        return None;
+    }
+    window::frame_bounds(hwnd).map(|frame| frame.visual)
+}
+
+fn areas(model: &Model) -> Vec<Rect> {
+    model
+        .monitor_order
+        .iter()
+        .map(|id| model.monitors[*id].work_area)
+        .collect()
+}
+
+impl Motions {
+    pub fn new() -> Motions {
+        Motions {
+            animator: None,
+            running: HashMap::new(),
+            closing: HashMap::new(),
+            opening: HashSet::new(),
+            before: Vec::new(),
+            system_enabled: composition::system_animations_enabled(),
+            generation: 0,
+        }
+    }
+
+    pub fn attach(&mut self, animator: Animator) {
+        self.animator = Some(animator);
+    }
+
+    /// On `WM_SETTINGCHANGE`.
+    pub fn read_system_setting(&mut self) {
+        self.system_enabled = composition::system_animations_enabled();
+    }
+
+    pub fn enabled(&self, config: &Config) -> bool {
+        config.animations_enabled.unwrap_or(self.system_enabled)
+    }
+
+    /// The window is a settled newcomer, about to be shown.
+    pub fn open(&mut self, hwnd: Hwnd) {
+        self.opening.insert(hwnd);
+    }
+
+    /// Hidden or moved by a job: its own reports are not the user's.
+    pub fn is_running(&self, hwnd: Hwnd) -> bool {
+        self.running.contains_key(&hwnd)
+    }
+
+    pub fn is_gliding(&self, hwnd: Hwnd) -> bool {
+        self.running.get(&hwnd).is_some_and(|job| job.direct)
+    }
+
+    pub fn is_closing(&self, hwnd: Hwnd) -> bool {
+        self.closing.contains_key(&hwnd)
+            || self
+                .running
+                .get(&hwnd)
+                .is_some_and(|job| job.kind == Kind::Close)
+    }
+
+    /// Starts the jobs of a commit: shows the proxies, then hides the windows
+    /// they stand for. The effects are applied next, then [`Motions::go`].
+    /// Returns the jobs that started.
+    pub fn start(
+        &mut self,
+        model: &Model,
+        effects: &[Effect],
+        animate: bool,
+        guard: &mut Guard,
+    ) -> Vec<AnimJob> {
+        let before = std::mem::replace(&mut self.before, plan::shown(model));
+        let jobs = if animate && self.enabled(model.config()) {
+            let running = &self.running;
+            let closing = &self.closing;
+            let opening = &self.opening;
+            plan::plan(
+                &Scene {
+                    model,
+                    before: &before,
+                    opening: &|hwnd| opening.contains(&hwnd),
+                    running: &|hwnd| {
+                        if closing.contains_key(&hwnd) {
+                            return Some(Kind::Close);
+                        }
+                        running.get(&hwnd).map(|job| job.kind)
+                    },
+                    visual: &visual,
+                },
+                effects,
+            )
+        } else {
+            Vec::new()
+        };
+        // A newcomer shown by these effects has had its chance.
+        for effect in effects {
+            if let Effect::Uncloak(hwnd) = effect {
+                self.opening.remove(hwnd);
+            }
+        }
+        self.launch(model, jobs, guard)
+    }
+
+    fn launch(&mut self, model: &Model, mut jobs: Vec<AnimJob>, guard: &mut Guard) -> Vec<AnimJob> {
+        if jobs.is_empty() {
+            return jobs;
+        }
+        let Some(animator) = &mut self.animator else {
+            return Vec::new();
+        };
+        // Later proxies draw on top: floating windows stay above tiled ones.
+        jobs.sort_by_key(|job| {
+            model
+                .window_by_hwnd(job.hwnd)
+                .is_some_and(|id| matches!(model.windows[id].state, WindowState::Floating { .. }))
+        });
+        let numbered: Vec<(AnimJob, u64)> = jobs
+            .iter()
+            .map(|job| {
+                self.generation += 1;
+                (*job, self.generation)
+            })
+            .collect();
+        if !animator.begin(numbered.clone(), areas(model), settings(model.config())) {
+            return Vec::new();
+        }
+        jobs.clear();
+        for (job, generation) in numbered {
+            let was = self.running.get(&job.hwnd).copied();
+            let hidden = was.is_some_and(|was| !was.direct);
+            let started = match job.kind {
+                // Hidden for good, as without animations.
+                Kind::SwitchOut => {
+                    guard.cloak(job.hwnd);
+                    true
+                }
+                // Hidden already, with its workspace.
+                Kind::SwitchIn => true,
+                _ if job.direct || hidden => true,
+                _ => guard.cloak_for_animation(job.hwnd),
+            };
+            if !started {
+                animator.cancel(job.hwnd);
+                self.running.remove(&job.hwnd);
+                continue;
+            }
+            self.running.insert(
+                job.hwnd,
+                Running {
+                    generation,
+                    kind: job.kind,
+                    direct: job.direct,
+                },
+            );
+            jobs.push(job);
+        }
+        jobs
+    }
+
+    /// The real windows are where they belong: let the proxies move.
+    pub fn go(&mut self) {
+        if let Some(animator) = &mut self.animator {
+            animator.go();
+        }
+    }
+
+    /// The `close` command. False if the window should just be asked now.
+    pub fn close(&mut self, model: &Model, hwnd: Hwnd, guard: &mut Guard) -> bool {
+        if self.is_closing(hwnd) {
+            return false;
+        }
+        if !self.enabled(model.config()) {
+            return false;
+        }
+        let Some(job) = plan::close(model, hwnd, &visual) else {
+            return false;
+        };
+        let started = !self.launch(model, vec![job], guard).is_empty();
+        if started {
+            self.go();
+        }
+        started
+    }
+
+    /// Drops a window's job without showing it: it is about to be hidden.
+    /// True if it was on its way to closing and is still to be asked.
+    #[must_use]
+    pub fn drop_job(&mut self, hwnd: Hwnd) -> bool {
+        self.closing.remove(&hwnd);
+        let Some(job) = self.running.remove(&hwnd) else {
+            return false;
+        };
+        if let Some(animator) = &mut self.animator {
+            animator.cancel(hwnd);
+        }
+        job.kind == Kind::Close
+    }
+
+    /// Ends a window's job at once, showing the window. True as for
+    /// [`Motions::drop_job`].
+    #[must_use]
+    pub fn finish(&mut self, hwnd: Hwnd, guard: &mut Guard) -> bool {
+        let Some(job) = self.running.remove(&hwnd) else {
+            return false;
+        };
+        if job.hides() {
+            guard.uncloak(hwnd);
+        }
+        if let Some(animator) = &mut self.animator {
+            animator.cancel(hwnd);
+        }
+        job.kind == Kind::Close
+    }
+
+    /// The window is going: nothing of it is kept.
+    pub fn forget(&mut self, hwnd: Hwnd) {
+        self.opening.remove(&hwnd);
+        // Gone: there is nothing left to ask.
+        let _ = self.drop_job(hwnd);
+        if let Some(animator) = &mut self.animator {
+            animator.cancel_fade(hwnd);
+        }
+    }
+
+    /// A job ran to its end.
+    pub fn done(&mut self, done: Done, now: u64, guard: &mut Guard) -> Ended {
+        let Some(job) = self.running.get(&done.hwnd).copied() else {
+            return Ended::Nothing;
+        };
+        // An older job, since retargeted.
+        if job.generation != done.generation {
+            return Ended::Nothing;
+        }
+        self.running.remove(&done.hwnd);
+        // Show the window before its proxy goes, so nothing blinks.
+        if job.hides() && job.kind.ends_shown() {
+            guard.uncloak(done.hwnd);
+        }
+        if let Some(animator) = &mut self.animator {
+            animator.release(done.hwnd, done.generation);
+        }
+        if job.direct {
+            Ended::Place
+        } else if job.kind == Kind::Close {
+            self.closing.insert(done.hwnd, now + CLOSE_GRACE_MS);
+            Ended::Close
+        } else {
+            Ended::Nothing
+        }
+    }
+
+    /// Shows a window that was asked to close and has not.
+    pub fn reopen(&mut self, hwnd: Hwnd, guard: &mut Guard) {
+        if self.closing.remove(&hwnd).is_some() {
+            guard.uncloak(hwnd);
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<u64> {
+        self.closing.values().copied().min()
+    }
+
+    /// Shows the windows whose time to close is up.
+    pub fn expire(&mut self, now: u64, guard: &mut Guard) {
+        let due: Vec<Hwnd> = self
+            .closing
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(hwnd, _)| *hwnd)
+            .collect();
+        for hwnd in due {
+            self.reopen(hwnd, guard);
+        }
+    }
+
+    /// Fades a border from one colour to another. False if it must be set at
+    /// once instead.
+    pub fn fade(&mut self, config: &Config, hwnd: Hwnd, from: Rgb, to: Rgb) -> bool {
+        if !self.enabled(config) {
+            return false;
+        }
+        let motion = config.theme.event("focus_border").and_then(Motion::of);
+        let (Some(motion), Some(animator)) = (motion, &mut self.animator) else {
+            return false;
+        };
+        animator.fade(hwnd, from, to, motion, settings(config))
+    }
+
+    pub fn cancel_fade(&mut self, hwnd: Hwnd) {
+        if let Some(animator) = &mut self.animator {
+            animator.cancel_fade(hwnd);
+        }
+    }
+
+    /// Before exiting: the proxies go; the guard shows the windows.
+    pub fn shut_down(&mut self) {
+        if let Some(animator) = &mut self.animator {
+            animator.quit();
+        }
+        self.running.clear();
+        self.closing.clear();
+    }
+}

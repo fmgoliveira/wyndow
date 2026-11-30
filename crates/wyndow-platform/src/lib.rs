@@ -3,12 +3,14 @@
 #![cfg(windows)]
 
 pub mod cloak;
+pub mod composition;
 pub mod cursor;
 pub mod dwm;
 pub mod fs_watch;
 pub mod hooks;
 pub mod input;
 pub mod monitor;
+pub mod overlay;
 pub mod pipe;
 pub mod place;
 pub mod process;
@@ -16,6 +18,7 @@ pub mod restore;
 pub mod shell;
 pub mod socket;
 pub mod taskbar;
+pub mod thumbnail;
 pub mod timer;
 pub mod trace;
 pub mod wait;
