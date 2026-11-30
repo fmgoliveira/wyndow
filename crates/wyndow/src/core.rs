@@ -20,6 +20,7 @@ use wyndow_core::model::{
 };
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
+use wyndow_platform::border::Border;
 use wyndow_platform::hooks::Filter;
 use wyndow_platform::input::Input;
 use wyndow_platform::pipe::{ClientId, Incoming, Outbox};
@@ -36,7 +37,7 @@ use crate::effects::Effects;
 use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
 use crate::overlays::Toast;
-use crate::{inspect, overlays, previews, reload, trace};
+use crate::{borders, inspect, overlays, previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
@@ -97,6 +98,9 @@ pub struct Core {
     /// The overlays on screen, and a toast with the time it goes.
     signs: Vec<Sign>,
     toast: Option<(Toast, u64)>,
+    /// The thick borders on screen, and the window focused when last stacked.
+    borders: Vec<Border>,
+    bordered_focus: Option<WindowId>,
     backdrop: Option<Hwnd>,
     dimming_out: Option<u64>,
     /// What happened to each window as it settled.
@@ -155,6 +159,8 @@ impl Core {
             dimmed: None,
             signs: Vec::new(),
             toast: None,
+            borders: Vec::new(),
+            bordered_focus: None,
             backdrop: None,
             dimming_out: None,
             history: History::default(),
@@ -265,6 +271,7 @@ impl Core {
         self.motion.shut_down();
         self.previews.set(Vec::new());
         self.previews.signs(Vec::new());
+        self.previews.borders(Vec::new(), false);
         self.drop_backdrop();
         // Show everything again. Windows stay where they are.
         let hidden: Vec<Hwnd> = self.model.cloaked_windows().collect();
@@ -1071,6 +1078,26 @@ impl Core {
             self.apply_once(false);
         }
         self.sync_signs();
+        self.sync_borders();
+    }
+
+    /// Brings the thick borders up to date (T35). Nothing at all with the
+    /// native border.
+    fn sync_borders(&mut self) {
+        let focused = self.model.focused_window();
+        let wanted = if self.model.config().theme.border_width.is_some() {
+            let motion = &self.motion;
+            borders::wanted(&self.model, |hwnd| motion.is_running(hwnd))
+        } else {
+            Vec::new()
+        };
+        // Focus raises windows: their borders must follow them up.
+        let restack = focused != self.bordered_focus && !wanted.is_empty();
+        self.bordered_focus = focused;
+        if wanted != self.borders || restack {
+            self.previews.borders(wanted.clone(), restack);
+            self.borders = wanted;
+        }
     }
 
     /// Brings the presel indicator, resize guide, pill and toast up to date.

@@ -2,6 +2,7 @@
 
 #![cfg(windows)]
 
+pub mod border;
 pub mod cloak;
 pub mod composition;
 pub mod cursor;

@@ -158,6 +158,7 @@ fn scrolled(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
             motion,
             direct: false,
             clip: Some(area),
+            border: None,
         });
     }
 }
@@ -225,6 +226,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         motion,
         direct: mode == AnimationMode::Direct,
         clip,
+        border: None,
     };
 
     // A scratchpad slides in from its edge and out the same way.
@@ -394,6 +396,7 @@ pub fn close(model: &Model, hwnd: Hwnd, visual: &dyn Fn(Hwnd) -> Option<Rect>) -
         motion,
         direct: false,
         clip: None,
+        border: None,
     })
 }
 

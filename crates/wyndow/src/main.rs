@@ -4,6 +4,7 @@
 #![windows_subsystem = "windows"]
 
 mod animator;
+mod borders;
 mod cli;
 mod commands;
 mod core;

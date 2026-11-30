@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 use wyndow_core::geom::Rect;
 
+use crate::border::{Border, Frame};
 use crate::dwm;
 use crate::sign::{self, Drawn, Sign};
 use crate::thumbnail::Thumbnail;
@@ -81,6 +82,10 @@ struct Wanted {
     previews: Vec<Preview>,
     backdrop: Option<Backdrop>,
     signs: Vec<Sign>,
+    borders: Vec<Border>,
+    /// Counts the times the borders were told to take their places in the
+    /// z-order again.
+    restack: u32,
 }
 
 struct Shared {
@@ -129,6 +134,8 @@ struct Stage {
     shown: Vec<Shown>,
     backdrop: Option<(Backdrop, Shown)>,
     signs: Vec<(Sign, Drawn)>,
+    borders: Vec<Frame>,
+    restacked: u32,
     clicked: Option<Clicked>,
 }
 
@@ -163,6 +170,15 @@ impl Previews {
         self.change(|all| all.signs = wanted);
     }
 
+    /// Makes the thick borders exactly these (T35). With `restack`, each is put
+    /// above its window again, as after the focus moved.
+    pub fn borders(&self, wanted: Vec<Border>, restack: bool) {
+        self.change(|all| {
+            all.borders = wanted;
+            all.restack = all.restack.wrapping_add(u32::from(restack));
+        });
+    }
+
     fn change(&self, change: impl FnOnce(&mut Wanted)) {
         change(&mut self.0.wanted.lock().unwrap_or_else(PoisonError::into_inner));
         // SAFETY: both handles are open as long as `self`.
@@ -189,6 +205,7 @@ impl Previews {
                 apply(&wanted.previews);
                 let window = apply_backdrop(wanted.backdrop);
                 apply_signs(&wanted.signs);
+                apply_borders(&wanted.borders, wanted.restack);
                 shared.backdrop.store(window, Ordering::Release);
                 // SAFETY: the handle lives as long as `shared`.
                 let _ = unsafe { SetEvent(shared.applied.0) };
@@ -196,6 +213,31 @@ impl Previews {
             }),
         );
     }
+}
+
+fn apply_borders(wanted: &[Border], restack: u32) {
+    let (mut had, restacked) = STAGE.with_borrow_mut(|stage| {
+        (
+            std::mem::take(&mut stage.borders),
+            std::mem::replace(&mut stage.restacked, restack),
+        )
+    });
+    let borders: Vec<Frame> = wanted
+        .iter()
+        .map(
+            |border| match had.iter().position(|frame| frame.target() == border.target) {
+                Some(at) => {
+                    let frame = had.swap_remove(at).update(*border);
+                    if restack != restacked {
+                        frame.restack();
+                    }
+                    frame
+                }
+                None => Frame::new(*border),
+            },
+        )
+        .collect();
+    STAGE.with_borrow_mut(|stage| stage.borders = borders);
 }
 
 /// Keeps the signs that have not changed and draws the rest anew.

@@ -40,6 +40,11 @@ fn mixed(color: Color, under: Color) -> Color {
     }
 }
 
+/// The border colour a window in `state` has, if it has one of ours.
+pub fn border_color(config: &Config, state: WindowState, focused: bool) -> Option<(u8, u8, u8)> {
+    look(config, state, focused).border
+}
+
 fn look(config: &Config, state: WindowState, focused: bool) -> Look {
     let theme = &config.theme;
     let (border, hide_title_bar, opacity) = if focused {

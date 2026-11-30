@@ -31,8 +31,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow,
-    ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    ULW_ALPHA, UpdateLayeredWindow, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -89,6 +89,30 @@ unsafe extern "system" fn procedure(
 
 /// A sign on screen, owned by the thread that drew it; destroyed on drop.
 pub(crate) struct Drawn(HWND);
+
+impl Drawn {
+    pub(crate) fn window(&self) -> HWND {
+        self.0
+    }
+}
+
+/// A click-through layered window over `area` whose pixel at `x`, `y` is
+/// `color(x, y)`.
+pub(crate) fn paint(area: Rect, color: impl Fn(i32, i32) -> Rgba) -> Option<Drawn> {
+    let mut canvas = Canvas::new(area.w.max(1), area.h.max(1)).ok()?;
+    let width = canvas.width;
+    for (index, value) in canvas.pixels().iter_mut().enumerate() {
+        let index = index as i32;
+        *value = pixel(color(index % width, index / width));
+    }
+    match show(area, &canvas, false) {
+        Ok(drawn) => Some(drawn),
+        Err(error) => {
+            log::warn!("no border: {error}");
+            None
+        }
+    }
+}
 
 impl Drop for Drawn {
     fn drop(&mut self) {
@@ -353,7 +377,7 @@ pub(crate) fn draw(sign: &Sign) -> Option<Drawn> {
         }
         Sign::Label(wanted) => label(wanted),
     };
-    let shown = made.and_then(|(area, canvas)| show(area, &canvas));
+    let shown = made.and_then(|(area, canvas)| show(area, &canvas, true));
     match shown {
         Ok(drawn) => Some(drawn),
         Err(error) => {
@@ -363,7 +387,7 @@ pub(crate) fn draw(sign: &Sign) -> Option<Drawn> {
     }
 }
 
-fn show(area: Rect, canvas: &Canvas) -> Result<Drawn> {
+fn show(area: Rect, canvas: &Canvas, topmost: bool) -> Result<Drawn> {
     let class = w!("wyndow.sign");
     // SAFETY: the class procedure and strings are static; the canvas outlives
     // the update, which copies it.
@@ -376,8 +400,13 @@ fn show(area: Rect, canvas: &Canvas) -> Result<Drawn> {
             lpszClassName: class,
             ..Default::default()
         });
+        let above = if topmost {
+            WS_EX_TOPMOST
+        } else {
+            WINDOW_EX_STYLE(0)
+        };
         let window = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | above | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
             w!(""),
             WS_POPUP,
