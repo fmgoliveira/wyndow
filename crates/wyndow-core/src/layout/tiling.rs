@@ -164,6 +164,19 @@ impl Tiling {
         }
     }
 
+    pub fn resize_border(
+        &self,
+        window: WindowId,
+        axis: Axis,
+        work_area: Rect,
+        gaps: &Gaps,
+    ) -> Option<(Rect, f32)> {
+        match self {
+            Tiling::Tree(tree) => tree.resize_border(window, axis, work_area, gaps),
+            Tiling::Strip(strip) => strip.resize_border(window, axis, work_area, gaps),
+        }
+    }
+
     pub fn move_edge(
         &mut self,
         window: WindowId,

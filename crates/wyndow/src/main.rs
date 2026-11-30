@@ -12,6 +12,7 @@ mod history;
 mod inspect;
 mod logger;
 mod motion;
+mod overlays;
 mod previews;
 mod reload;
 mod trace;

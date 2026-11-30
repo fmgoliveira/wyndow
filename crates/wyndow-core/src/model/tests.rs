@@ -1023,3 +1023,22 @@ fn windows_join_a_focused_scratchpad_and_leave_it_by_a_move() {
     model.commit();
     assert_eq!(model.shown_scratchpad(), None);
 }
+
+#[test]
+fn presel_and_resize_overlays_know_their_places() {
+    let mut model = model("", 1);
+    let a = open(&mut model, 1);
+    assert!(
+        model.resize_borders().is_empty(),
+        "a lone window has no split"
+    );
+    model.preselect(Direction::Down);
+    assert_eq!(model.presel_rect(), Some(Rect::new(0, 520, 1920, 520)));
+    model.cancel_presel();
+    assert_eq!(model.presel_rect(), None);
+    open(&mut model, 2);
+    model.focus_window(a);
+    model.commit();
+    let borders = model.resize_borders();
+    assert_eq!(borders.as_slice(), [(Rect::new(960, 0, 0, 1040), 0.5)]);
+}

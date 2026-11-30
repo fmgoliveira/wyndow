@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Receiver;
 use wyndow_core::bindings::active_table;
 use wyndow_core::command::Command;
+use wyndow_core::config::raw::Toasts;
 use wyndow_core::config::{Commands, Config};
+
 use wyndow_core::event::Event;
 use wyndow_core::geom::Rect;
 use wyndow_core::ipc::glazewm;
@@ -25,6 +27,7 @@ use wyndow_platform::place::Batch;
 use wyndow_platform::preview::{self, Backdrop, Preview, Previews};
 
 use wyndow_platform::restore::Guard;
+use wyndow_platform::sign::Sign;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
@@ -32,7 +35,8 @@ use crate::animator::{Animator, Done};
 use crate::effects::Effects;
 use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
-use crate::{inspect, previews, reload, trace};
+use crate::overlays::Toast;
+use crate::{inspect, overlays, previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
@@ -90,6 +94,9 @@ pub struct Core {
     /// The work area under a scratchpad's backdrop, the backdrop's window, and
     /// the fade after which it goes.
     dimmed: Option<Rect>,
+    /// The overlays on screen, and a toast with the time it goes.
+    signs: Vec<Sign>,
+    toast: Option<(Toast, u64)>,
     backdrop: Option<Hwnd>,
     dimming_out: Option<u64>,
     /// What happened to each window as it settled.
@@ -146,6 +153,8 @@ impl Core {
             previews,
             shown_previews: Vec::new(),
             dimmed: None,
+            signs: Vec::new(),
+            toast: None,
             backdrop: None,
             dimming_out: None,
             history: History::default(),
@@ -217,6 +226,7 @@ impl Core {
         let next = [
             self.model.next_settle_deadline(),
             self.motion.next_deadline(),
+            self.toast.as_ref().map(|(_, at)| *at),
         ]
         .into_iter()
         .flatten()
@@ -254,6 +264,7 @@ impl Core {
         }
         self.motion.shut_down();
         self.previews.set(Vec::new());
+        self.previews.signs(Vec::new());
         self.drop_backdrop();
         // Show everything again. Windows stay where they are.
         let hidden: Vec<Hwnd> = self.model.cloaked_windows().collect();
@@ -448,6 +459,11 @@ impl Core {
                 self.settle();
                 let now = self.now();
                 self.motion.expire(now, &mut self.guard);
+                if self.toast.as_ref().is_some_and(|(_, at)| *at <= now) {
+                    self.toast = None;
+                }
+                // The timer fired: whatever is next must be armed again.
+                self.armed = None;
             }
             Event::ConfigChanged => {
                 if let Err(message) = self.reload_config() {
@@ -871,6 +887,7 @@ impl Core {
                     wyndow_core::ipc::proto::EventName::ConfigReloaded,
                     serde_json::json!({ "ok": false, "errors": errors }),
                 );
+                self.show_toast(summary("Config not reloaded", &errors), true);
                 return Err(format!(
                     "the config was not reloaded: {}",
                     errors.join("; ")
@@ -893,6 +910,11 @@ impl Core {
             serde_json::json!({ "ok": true, "warnings": loaded.warnings }),
         );
         log::info!("config reloaded");
+        if loaded.warnings.is_empty() {
+            self.show_toast("Config reloaded".into(), false);
+        } else {
+            self.show_toast(summary("Config reloaded", &loaded.warnings), true);
+        }
         self.run_commands(&config.general.config_reload_commands, None);
         Ok(())
     }
@@ -1048,6 +1070,33 @@ impl Core {
             }
             self.apply_once(false);
         }
+        self.sync_signs();
+    }
+
+    /// Brings the presel indicator, resize guide, pill and toast up to date.
+    fn sync_signs(&mut self) {
+        let toast = self.toast.as_ref().map(|(toast, _)| toast);
+        let wanted = overlays::wanted(&self.model, &self.binding_modes, toast);
+        if wanted != self.signs {
+            self.previews.signs(wanted.clone());
+            self.signs = wanted;
+        }
+    }
+
+    /// Shows a message in the corner for a while, if `overlays.toasts` has it.
+    fn show_toast(&mut self, text: String, error: bool) {
+        let overlays = &self.model.config().overlays;
+        let wanted = match overlays.toasts {
+            Toasts::All => true,
+            Toasts::Errors => error,
+            Toasts::None => false,
+        };
+        if !wanted {
+            return;
+        }
+        let timeout = self.model.config().theme.toast_timeout;
+        let until = self.now() + u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+        self.toast = Some((Toast { text, error }, until));
     }
 
     /// True if a window turned out larger than asked.
@@ -1203,6 +1252,15 @@ impl Core {
             }
         }
         refused
+    }
+}
+
+/// A toast's one line: the first of the messages, and how many more.
+fn summary(what: &str, messages: &[String]) -> String {
+    match messages {
+        [] => what.to_owned(),
+        [only] => format!("{what}: {only}"),
+        [first, rest @ ..] => format!("{what}: {first} (+{} more)", rest.len()),
     }
 }
 

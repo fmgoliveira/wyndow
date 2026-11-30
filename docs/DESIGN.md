@@ -70,7 +70,7 @@ Close through the app's own X cannot animate the closing window (it is gone befo
 
 ## Overlays
 
-All overlays share one click-through, top-most, per-monitor composition window, created on demand and released with the animation devices. Scroll edge previews are the exception: they stay while a column is partly visible and take clicks, so each is a small window of its own on the Events thread, at the bottom of the z-order, showing a thumbnail that DWM keeps live at no cost to Wyndow.
+Each overlay is a small window of its own on the Events thread, so an overlay on screen costs no GPU device, thread or frame, and none at all when gone. Drawn ones (indicator, guide, pill, toast) are click-through, top-most layered windows holding one bitmap, sized to what they show: a monitor-sized one would cost 33 MB on a 4K screen. Direct2D and DirectWrite are loaded to draw a pill or toast and released at once. Scroll edge previews take clicks, sit at the bottom of the z-order and show a thumbnail that DWM keeps live.
 
 | Overlay | When | Look | Default |
 |---|---|---|---|
@@ -82,4 +82,4 @@ All overlays share one click-through, top-most, per-monitor composition window, 
 | Toast | Config reload error (and success if enabled) | `color.surface`, `radius.overlay`, bottom-right, `overlay.toast_timeout` | Errors only |
 | Insert preview | Mouse drag of a tiled window | Like the presel indicator | Pending (P4) |
 
-Text: `text.family` at `text.size` via DirectWrite, loaded only when a pill or toast first shows.
+Text: `text.family` at `text.size` via DirectWrite. Pills and toasts are `overlay.pill_height` high and as wide as their text, up to half the work area; a toast carries a `color.error` or `color.accent` stripe. Sizes scale with the monitor's DPI.
