@@ -106,7 +106,7 @@ Monitor = {
 | `window_unmanaged` | `{"unmanagedHandle": 197204}` |
 | `layout_changed` | `{"workspace": Workspace}` |
 | `binding_mode_changed` | `{"newBindingModes": [{"name": "resize", "displayName": null}]}` |
-| `config_reloaded` | `{"warnings": ["…"]}` |
+| `config_reloaded` | `{"ok": true, "warnings": ["…"]}`, or `{"ok": false, "errors": ["key.path: …"]}` when the file was rejected |
 | `paused_changed` | `{"isPaused": true}` |
 
 `scratchpad_toggled` comes with T33.

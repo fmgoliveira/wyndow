@@ -4,6 +4,7 @@
 
 pub mod cloak;
 pub mod cursor;
+pub mod fs_watch;
 pub mod hooks;
 pub mod input;
 pub mod monitor;
