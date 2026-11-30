@@ -133,7 +133,12 @@ pub fn execute(
                 .ok_or("`settle` works in window rules only")?;
             model.windows[window].settle = Some(*args);
         }
-        Command::SetAnimation(_) => return Err("not implemented yet (T29)".into()),
+        Command::SetAnimation(mode) => {
+            let window = subject
+                .filter(|id| model.windows.contains_key(*id))
+                .ok_or("`set-animation` works in window rules only")?;
+            model.windows[window].animation = *mode;
+        }
     }
     Ok(None)
 }

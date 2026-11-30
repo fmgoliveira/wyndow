@@ -1,0 +1,227 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::*;
+use crate::command::WorkspaceTarget;
+use crate::geom::Point;
+use crate::model::{MonitorInfo, Neighbourhood, NewWindow};
+
+const AREA: Rect = Rect::new(0, 0, 1920, 1040);
+
+fn model_on(yaml: &str, width: i32, height: i32) -> Model {
+    let yaml =
+        format!("workspaces: [{{name: '1'}}, {{name: '2'}}]\ngaps: {{inner_gap: 0px}}\n{yaml}");
+    let config = Arc::new(crate::config::load(&yaml).unwrap().config);
+    let monitor = MonitorInfo {
+        device: "\\\\.\\DISPLAY1".into(),
+        rect: Rect::new(0, 0, width, height),
+        work_area: Rect::new(0, 0, width, height - 40),
+        dpi: 96,
+        primary: true,
+    };
+    Model::new(config, vec![monitor])
+}
+
+fn model(yaml: &str) -> Model {
+    model_on(yaml, 1920, 1080)
+}
+
+/// The model with what a window manager would see on screen.
+struct World {
+    model: Model,
+    screen: HashMap<Hwnd, Rect>,
+}
+
+impl World {
+    fn new(model: Model) -> World {
+        World {
+            model,
+            screen: HashMap::new(),
+        }
+    }
+
+    fn manage(&mut self, hwnd: isize, class: &str) {
+        self.model.cursor = Point { x: 1900, y: 500 };
+        let rect = Rect::new(100, 100, 800, 600);
+        self.screen.insert(Hwnd(hwnd), rect);
+        self.model.manage(
+            NewWindow {
+                hwnd: Hwnd(hwnd),
+                process: "app".into(),
+                class: class.into(),
+                title: String::new(),
+                rect,
+                resizable: true,
+                maximizable: true,
+                minimized: false,
+                maximized: false,
+            },
+            Neighbourhood::Cursor,
+        );
+    }
+
+    /// Commits and returns the jobs, putting the windows where asked.
+    fn step(&mut self, before: &[Shown], opening: &[isize]) -> Vec<AnimJob> {
+        let effects = self.model.commit();
+        let screen = &self.screen;
+        let jobs = plan(
+            &Scene {
+                model: &self.model,
+                before,
+                opening: &|hwnd| opening.contains(&hwnd.0),
+                running: &|_| None,
+                visual: &|hwnd| screen.get(&hwnd).copied(),
+            },
+            &effects,
+        );
+        for effect in effects {
+            if let Effect::Place(hwnd, Placement::Rect(rect)) = effect {
+                self.screen.insert(hwnd, rect);
+            }
+        }
+        jobs
+    }
+
+    fn open(&mut self, hwnd: isize) {
+        self.manage(hwnd, "Class");
+        let before = shown(&self.model);
+        self.step(&before, &[]);
+    }
+
+    fn switch(&mut self, name: &str) -> Vec<AnimJob> {
+        let before = shown(&self.model);
+        self.model
+            .focus_workspace(&WorkspaceTarget::Name(name.into()));
+        self.step(&before, &[])
+    }
+}
+
+#[test]
+fn a_neighbour_that_makes_room_resizes_on_a_spring() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.manage(2, "Class");
+    let before = shown(&world.model);
+    let jobs = world.step(&before, &[]);
+    let first = jobs.iter().find(|job| job.hwnd == Hwnd(1)).unwrap();
+    assert_eq!(first.kind, Kind::Move);
+    assert_eq!(first.from.rect, AREA);
+    assert_eq!(first.to.rect, Rect::new(0, 0, 960, 1040));
+    assert!(matches!(first.motion, Motion::Spring { .. }));
+}
+
+#[test]
+fn a_settled_newcomer_grows_in() {
+    let mut world = World::new(model(""));
+    world.manage(1, "Class");
+    let id = world.model.window_by_hwnd(Hwnd(1)).unwrap();
+    world.model.begin_settle(id, 0);
+    let before = shown(&world.model);
+    assert!(world.step(&before, &[1]).is_empty(), "still hidden");
+    world.model.release(id, 200);
+    let jobs = world.step(&before, &[1]);
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].kind, Kind::Open);
+    assert_eq!((jobs[0].from.scale, jobs[0].from.opacity), (0.92, 0.0));
+    assert_eq!(jobs[0].to, Pose::at(AREA));
+}
+
+#[test]
+fn switching_slides_the_way_the_config_orders_the_workspaces() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.switch("2");
+    world.open(2);
+
+    let jobs = world.switch("1");
+    let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
+    // Back to an earlier workspace: everything travels to the right.
+    assert_eq!(job(2).kind, Kind::SwitchOut);
+    assert_eq!(job(2).to.rect.x, 1920);
+    assert_eq!(job(1).kind, Kind::SwitchIn);
+    assert_eq!(job(1).from.rect.x, -1920);
+    assert_eq!(job(1).to.rect, AREA);
+
+    let jobs = world.switch("2");
+    let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
+    assert_eq!(job(1).to.rect.x, -1920);
+    assert_eq!(job(2).from.rect.x, 1920);
+}
+
+#[test]
+fn a_portrait_monitor_slides_vertically_and_fade_stays_put() {
+    let mut world = World::new(model_on("", 1080, 1920));
+    world.open(1);
+    let jobs = world.switch("2");
+    assert_eq!(jobs[0].to.rect.y, -1920);
+    assert_eq!(jobs[0].to.rect.x, 0);
+
+    let fade = "animations: {events: {workspace_switch: {style: fade}}}";
+    let mut world = World::new(model(fade));
+    world.open(1);
+    let jobs = world.switch("2");
+    assert_eq!(jobs[0].to.opacity, 0.0);
+    assert_eq!(jobs[0].to.rect, AREA);
+
+    let none = "animations: {events: {workspace_switch: {style: none}}}";
+    let mut world = World::new(model(none));
+    world.open(1);
+    assert!(world.switch("2").is_empty());
+}
+
+#[test]
+fn some_windows_never_animate() {
+    // UWP.
+    let mut world = World::new(model(""));
+    world.manage(1, UWP_CLASS);
+    let before = shown(&world.model);
+    world.step(&before, &[]);
+    assert!(world.switch("2").is_empty());
+
+    // `set-animation none`, for that window only.
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.open(2);
+    let id = world.model.window_by_hwnd(Hwnd(1)).unwrap();
+    world.model.windows[id].animation = AnimationMode::None;
+    let jobs = world.switch("2");
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].hwnd, Hwnd(2));
+
+    // Beside a fullscreen window nothing does.
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.open(2);
+    let id = world.model.window_by_hwnd(Hwnd(2)).unwrap();
+    let fullscreen = WindowState::Fullscreen {
+        maximized: false,
+        on_top: false,
+    };
+    world.model.set_state(id, fullscreen);
+    let before = shown(&world.model);
+    assert!(world.step(&before, &[]).is_empty());
+}
+
+#[test]
+fn direct_windows_move_but_do_not_slide() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    let id = world.model.window_by_hwnd(Hwnd(1)).unwrap();
+    world.model.windows[id].animation = AnimationMode::Direct;
+    world.manage(2, "Class");
+    let before = shown(&world.model);
+    let jobs = world.step(&before, &[]);
+    assert!(jobs.iter().find(|job| job.hwnd == Hwnd(1)).unwrap().direct);
+    let jobs = world.switch("2");
+    assert!(jobs.iter().all(|job| job.hwnd != Hwnd(1)));
+}
+
+#[test]
+fn closing_shrinks_and_fades() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    let screen = world.screen.clone();
+    let job = close(&world.model, Hwnd(1), &|hwnd| screen.get(&hwnd).copied()).unwrap();
+    assert_eq!(job.kind, Kind::Close);
+    assert_eq!((job.to.scale, job.to.opacity), (0.92, 0.0));
+}

@@ -11,7 +11,7 @@ pub fn run(core: &mut Core, command: &Command, subject: Option<WindowId>) -> Res
         return Ok(());
     };
     match action {
-        Action::Close(hwnd) => window::close(hwnd),
+        Action::Close(hwnd) => core.close(hwnd),
         Action::Minimize(hwnd) => window::minimize(hwnd),
         Action::Unminimize(hwnd) => window::restore_down(hwnd),
         Action::ShellExec(line) => shell_exec(&line),

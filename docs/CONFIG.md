@@ -108,6 +108,8 @@ window_behavior:
     enforce_retries: 3       # at most this many times, then its size is accepted
 ```
 
+Animations (`docs/DESIGN.md#motion`): `animations.enabled` defaults to Windows' "Animation effects" setting, followed while running. An event with a bezier curve and a duration of 0 does not animate, and `border.fade_ms: 0` sets border colours at once. `set-animation none` places that window instantly; `direct` moves the real window instead of a proxy, at most 60 times a second, for move and resize only (D32). The default is `proxy`.
+
 `equalize` gives every tiled window of the focused workspace the same share. `toggle-tiling-direction` is a presel across the focused window's split (right or below; a lone window counts as split side by side) and, used again, cancels it.
 
 Window effects: `corner_style` applies per focus state, as in GlazeWM (a `theme:` `corner.style` covers both). Windows borders have no transparency, so a focused floating window's `color.floating` is mixed over `color.inactive`.

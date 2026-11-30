@@ -137,6 +137,31 @@ impl Batch {
     }
 }
 
+/// Moves a window one frame of a `set-animation direct` move, without waiting
+/// for it. `expecting` is told the rect first. Does nothing to a hung window.
+pub fn glide(hwnd: Hwnd, target: Rect, expecting: impl FnOnce(Rect)) {
+    if window::is_hung(hwnd) {
+        return;
+    }
+    let Some(frame) = window::frame_bounds(hwnd) else {
+        return;
+    };
+    if frame.visual == target {
+        return;
+    }
+    let outer = frame.outer_for(target);
+    expecting(outer);
+    move_one(
+        Move {
+            hwnd,
+            outer,
+            target,
+            rescaled: false,
+        },
+        FLAGS | SWP_ASYNCWINDOWPOS,
+    );
+}
+
 fn move_one(queued: Move, flags: SET_WINDOW_POS_FLAGS) {
     let Rect { x, y, w, h } = queued.outer;
     // SAFETY: plain call.

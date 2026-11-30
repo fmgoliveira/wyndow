@@ -54,7 +54,16 @@ A curve is a cubic bezier `[x1, y1, x2, y2]` or a spring `{stiffness, damping}` 
 
 When Windows' "Animation effects" setting is off (`SPI_GETCLIENTAREAANIMATION`), `animations.enabled` defaults to false unless the config sets it.
 
-Close through the app's own X cannot animate the closing window (it is gone before Wyndow hears of it); its neighbours still animate into the gap. Close through Wyndow's `close` command animates first, then posts `WM_CLOSE`.
+What does not animate:
+
+- Windows that are fullscreen, maximized, minimized, ignored or hung, UWP windows (D30), and every window on a monitor that has a fullscreen window.
+- A new window that was not settled: floating windows and dialogs, windows with `settle --ms 0`, windows shown again after being hidden. They are on screen before Wyndow hears of them, so a fade-in would blink.
+- Windows already open at startup, and everything after a monitor, resolution or work area change.
+- A window sent to a workspace that is not on screen.
+
+A workspace later in the config comes in from the right (from below on a portrait monitor), an earlier one from the left. Proxies are top-most, so for the length of an animation they cover floating windows that do not move. A border fades only between two colours of Wyndow's own.
+
+Close through the app's own X cannot animate the closing window (it is gone before Wyndow hears of it); its neighbours still animate into the gap. Close through Wyndow's `close` command animates first, then posts `WM_CLOSE`. A window that stays open is shown again (D31).
 
 ## Overlays
 

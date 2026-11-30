@@ -3,11 +3,13 @@
 // No console flashes on start. The CLI path attaches to the parent console.
 #![windows_subsystem = "windows"]
 
+mod animator;
 mod cli;
 mod commands;
 mod core;
 mod effects;
 mod logger;
+mod motion;
 mod reload;
 mod trace;
 
@@ -27,6 +29,7 @@ use wyndow_platform::input::Input;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{fs_watch, monitor, pipe, process, restore, socket, wait, window};
 
+use crate::animator::Animator;
 use crate::core::{Core, Message};
 
 /// How long the config must be left alone before it is read again (T20).
@@ -317,7 +320,13 @@ fn run(options: Options) -> ExitCode {
         Err(error) => return fail(&format!("cannot install the window hooks: {error}")),
     };
 
+    let finished = messages.clone();
+    let animator = Animator::new(
+        Arc::new(move |done| finished.try_send(Message::AnimDone(done)).is_ok()),
+        filter.clone(),
+    );
     let mut core = Core::new(config.clone(), config_path, guard, filter, outbox, timer);
+    core.attach_animator(animator);
     if let Some(outbox) = glazewm_outbox {
         core.attach_glazewm(outbox);
     }
