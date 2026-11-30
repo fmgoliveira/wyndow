@@ -43,15 +43,48 @@ pub(crate) const OWN_INPUT: usize = 0x5759_4E44;
 /// <https://www.autohotkey.com/docs/v2/lib/A_MenuMaskKey.htm>
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
-/// How stale the hook may be, against Raw Input, before it counts as removed.
-const MISSED_AFTER: Duration = Duration::from_millis(100);
-
 const REFRESH: u32 = WM_APP;
 
 enum Message {
     Table(Table),
     /// For testing the watchdog.
     Unhook,
+}
+
+/// The key presses the hook has seen and Raw Input has not yet reported.
+///
+/// Raw Input for a press arrives after every hook has returned, so it can be
+/// well over 100 ms late when a hook behind ours is slow. Counting each press
+/// keeps that from looking like a removed hook: installing it again would put
+/// it ahead of hooks that came later, such as a launcher's.
+struct Seen([u8; 256]);
+
+impl Seen {
+    /// Raw Input does not tell left from right Shift, Ctrl and Alt.
+    fn index(key: u8) -> usize {
+        usize::from(match key {
+            0xA0 | 0xA1 => 0x10,
+            0xA2 | 0xA3 => 0x11,
+            0xA4 | 0xA5 => 0x12,
+            key => key,
+        })
+    }
+
+    /// The hook passed this press on.
+    fn hooked(&mut self, key: u8) {
+        // Bounded: a hook behind ours may swallow it, and then Raw Input never
+        // comes.
+        let count = &mut self.0[Self::index(key)];
+        *count = (*count + 1).min(2);
+    }
+
+    /// Raw Input reports a press. False if the hook did not see it.
+    fn raw(&mut self, key: u8) -> bool {
+        let count = &mut self.0[Self::index(key)];
+        let seen = *count > 0;
+        *count = count.saturating_sub(1);
+        seen
+    }
 }
 
 /// Called from inside the hook: it must not block or allocate.
@@ -61,7 +94,7 @@ struct State {
     table: Table,
     sink: Sink,
     hook: HHOOK,
-    seen: Instant,
+    seen: Seen,
     reinstalled: Instant,
     /// One bit per virtual key whose press we swallowed.
     swallowed: [u64; 4],
@@ -126,7 +159,6 @@ fn on_key(key: u8, down: bool) -> bool {
         let Some(state) = state.as_mut() else {
             return false;
         };
-        state.seen = Instant::now();
         if !down {
             let ours = state.swallowed[word] & bit != 0;
             state.swallowed[word] &= !bit;
@@ -134,6 +166,7 @@ fn on_key(key: u8, down: bool) -> bool {
         }
         let Some((chord, commands)) = state.table.find(key, held()) else {
             state.swallowed[word] &= !bit;
+            state.seen.hooked(key);
             return false;
         };
         (state.sink)(commands);
@@ -174,16 +207,16 @@ fn install_hook() -> windows::core::Result<HHOOK> {
     }
 }
 
-/// A Raw Input key press: has the hook seen the keyboard lately?
-fn check_hook() {
+/// A Raw Input key press: did the hook see it?
+fn check_hook(key: u8) {
     STATE.with(|state| {
         let Ok(mut state) = state.try_borrow_mut() else {
             return;
         };
         let Some(state) = state.as_mut() else { return };
         let now = Instant::now();
-        // The hook runs before this message is read, so a live hook is fresh.
-        if now - state.seen <= MISSED_AFTER || now - state.reinstalled < Duration::from_secs(1) {
+        // The hook runs before this message is read.
+        if state.seen.raw(key) || now - state.reinstalled < Duration::from_secs(1) {
             return;
         }
         // SAFETY: the old hook is ours; removing one that is gone only fails.
@@ -193,10 +226,10 @@ fn check_hook() {
                 log::warn!("the keyboard hook had been removed; installed it again");
                 state.hook = hook;
                 state.swallowed = [0; 4];
+                state.seen = Seen([0; 256]);
             }
             Err(error) => log::error!("cannot install the keyboard hook: {error}"),
         }
-        state.seen = now;
         state.reinstalled = now;
     });
 }
@@ -223,9 +256,14 @@ unsafe extern "system" fn window_procedure(
         if read != u32::MAX && data.header.dwType == RIM_TYPEKEYBOARD.0 {
             // SAFETY: the type says the union holds keyboard data.
             let keyboard = unsafe { data.data.keyboard };
-            // Bit 0 of the flags marks a release. Our own mask key does not count.
-            if keyboard.Flags & 1 == 0 && keyboard.VKey != MASK_KEY.0 {
-                check_hook();
+            // Bit 0 of the flags marks a release. Our own mask key does not
+            // count, nor does 255, which is no key.
+            if keyboard.Flags & 1 == 0
+                && keyboard.VKey != MASK_KEY.0
+                && let Ok(key) = u8::try_from(keyboard.VKey)
+                && key != 0xFF
+            {
+                check_hook(key);
             }
         }
     }
@@ -289,7 +327,7 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             table,
             sink,
             hook,
-            seen: now,
+            seen: Seen([0; 256]),
             reinstalled: now,
             swallowed: [0; 4],
         });
@@ -385,5 +423,39 @@ impl Drop for Input {
         {
             let _ = join.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Seen;
+
+    #[test]
+    fn late_raw_input_is_not_a_removed_hook() {
+        let mut seen = Seen([0; 256]);
+        // Win, then Right, both reported only afterwards, however late.
+        seen.hooked(0x5B);
+        seen.hooked(0x27);
+        assert!(seen.raw(0x5B));
+        assert!(seen.raw(0x27));
+        // Auto-repeat outrunning Raw Input.
+        seen.hooked(0x41);
+        seen.hooked(0x41);
+        assert!(seen.raw(0x41) && seen.raw(0x41));
+        // The hook sees which side; Raw Input does not.
+        seen.hooked(0xA1);
+        assert!(seen.raw(0x10));
+    }
+
+    #[test]
+    fn a_press_the_hook_missed_is_noticed() {
+        let mut seen = Seen([0; 256]);
+        assert!(!seen.raw(0x41));
+        // Presses that never reached Raw Input are forgotten after two.
+        for _ in 0..10 {
+            seen.hooked(0x41);
+        }
+        assert!(seen.raw(0x41) && seen.raw(0x41));
+        assert!(!seen.raw(0x41));
     }
 }
