@@ -332,3 +332,67 @@ fn every_reference_binding_has_its_chord() {
     assert_eq!(table(&["resize".into()], false), 10);
     assert_eq!(table(&[], true), 1);
 }
+
+const GUIDE: &str = include_str!("../../../docs/CONFIG_REFERENCE.md");
+
+/// The fenced `yaml` blocks of a Markdown file.
+fn yaml_blocks(markdown: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut open: Option<String> = None;
+    for line in markdown.lines() {
+        match (&mut open, line.trim_end()) {
+            (None, "```yaml") => open = Some(String::new()),
+            (Some(_), "```") => blocks.extend(open.take()),
+            (Some(block), line) => {
+                block.push_str(line);
+                block.push('\n');
+            }
+            (None, _) => {}
+        }
+    }
+    blocks
+}
+
+/// Every property name in the schema, however deeply.
+fn properties(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(found)) = map.get("properties") {
+                names.extend(found.keys().cloned());
+            }
+            map.values().for_each(|value| properties(value, names));
+        }
+        Value::Array(items) => items.iter().for_each(|value| properties(value, names)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_reference_page_examples_load_cleanly() {
+    let blocks = yaml_blocks(GUIDE);
+    assert!(blocks.len() >= 12, "{}", blocks.len());
+    for block in blocks {
+        let loaded = config::load(&block).unwrap_or_else(|error| panic!("{block}\n{error}"));
+        assert!(loaded.warnings.is_empty(), "{block}\n{:?}", loaded.warnings);
+    }
+}
+
+#[test]
+fn the_reference_page_names_every_key() {
+    let mut names = Vec::new();
+    properties(&serde_json::from_str(SCHEMA).unwrap(), &mut names);
+    assert!(names.len() > 50);
+    for name in names {
+        // As `key`, `a.key` in a table, or `key:` in an example.
+        let named = [
+            format!("`{name}`"),
+            format!(".{name}`"),
+            format!("{name}:"),
+            format!("].{name}`"),
+        ];
+        assert!(
+            named.iter().any(|form| GUIDE.contains(form)),
+            "docs/CONFIG_REFERENCE.md does not mention `{name}`"
+        );
+    }
+}
