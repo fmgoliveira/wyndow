@@ -323,8 +323,6 @@ fn directional_focus_move_and_resize() {
     assert_eq!(model.focused_window(), Some(a));
     assert!(model.move_direction(a, Direction::Right));
     assert!(places(&model.commit()).contains(&(1, Placement::Rect(Rect::new(960, 0, 960, 1040)))));
-    // The edge of the workspace is T21's.
-    assert!(!model.move_direction(a, Direction::Right));
     model.resize(
         a,
         Some(Delta {
@@ -482,4 +480,108 @@ fn floating_windows_nudge_and_cross_monitors() {
     assert_eq!(at(&model), (1920, 0));
     // Nothing above.
     assert!(!model.move_direction(a, Direction::Up));
+}
+
+fn rects(model: &Model, workspace: WorkspaceId) -> Vec<(isize, i32, i32, i32, i32)> {
+    let mut all: Vec<_> = model
+        .tiled_rects(workspace)
+        .iter()
+        .map(|(id, r)| (model.windows[*id].hwnd.0, r.x, r.y, r.w, r.h))
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn presel_beats_the_cursor() {
+    let mut model = model("", 2);
+    let first = open(&mut model, 1);
+    assert!(model.preselect(Direction::Down));
+    // The cursor is on the other monitor.
+    model.cursor = Point { x: 2500, y: 500 };
+    let second = model.manage(new_window(2), Neighbourhood::Cursor).unwrap();
+    model.commit();
+    let workspace = model.windows[first].workspace;
+    assert_eq!(model.windows[second].workspace, workspace);
+    assert_eq!(
+        rects(&model, workspace),
+        [(1, 0, 0, 1920, 520), (2, 0, 520, 1920, 520)]
+    );
+    assert_eq!(model.presel(), None, "used up");
+}
+
+#[test]
+fn presel_expires_when_focus_moves() {
+    let mut model = model("", 1);
+    let first = open(&mut model, 1);
+    open(&mut model, 2);
+    model.focused(first);
+    model.commit();
+    assert!(model.preselect(Direction::Up));
+    model.focus_direction(Direction::Right);
+    model.commit();
+    assert_eq!(model.presel(), None);
+}
+
+#[test]
+fn presel_can_be_cancelled_and_needs_a_tile() {
+    let mut model = model("", 1);
+    assert!(!model.preselect(Direction::Left), "no window");
+    open(&mut model, 1);
+    assert!(model.preselect(Direction::Left));
+    model.cancel_presel();
+    open(&mut model, 2);
+    assert_eq!(
+        rects(&model, model.focused_workspace()),
+        [(1, 0, 0, 960, 1040), (2, 960, 0, 960, 1040)]
+    );
+}
+
+#[test]
+fn rotate_flips_the_parent_split() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    let second = open(&mut model, 2);
+    model.rotate(second);
+    assert_eq!(
+        rects(&model, model.focused_workspace()),
+        [(1, 0, 0, 1920, 520), (2, 0, 520, 1920, 520)]
+    );
+}
+
+#[test]
+fn moving_off_the_edge_enters_the_next_monitor() {
+    let mut model = model("", 2);
+    open(&mut model, 1);
+    let moving = open(&mut model, 2);
+    // Two tiles stacked on the second monitor.
+    for (hwnd, y) in [(3, 100), (4, 1000)] {
+        model.cursor = Point { x: 2880, y };
+        model
+            .manage(new_window(hwnd), Neighbourhood::Cursor)
+            .unwrap();
+        model.commit();
+    }
+    model.focus_window(moving);
+    model.commit();
+    let target = model.displayed(model.monitor_order[1]).unwrap();
+    assert!(model.move_direction(moving, Direction::Right));
+    model.commit();
+    assert_eq!(model.windows[moving].workspace, target);
+    assert_eq!(model.focused_window(), Some(moving));
+    // It takes the left half of one of the tiles on the near edge.
+    insta::assert_compact_debug_snapshot!(
+        rects(&model, target),
+        @"[(2, 1920, 0, 960, 520), (3, 2880, 0, 960, 520), (4, 1920, 520, 1920, 520)]"
+    );
+    // The origin collapses onto its remaining window.
+    let origin = model.displayed(model.monitor_order[0]).unwrap();
+    assert_eq!(rects(&model, origin), [(1, 0, 0, 1920, 1040)]);
+}
+
+#[test]
+fn moving_off_the_last_edge_does_nothing() {
+    let mut model = model("", 1);
+    let only = open(&mut model, 1);
+    assert!(!model.move_direction(only, Direction::Left));
 }

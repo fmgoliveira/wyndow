@@ -54,6 +54,7 @@ impl Model {
     /// The effects of everything since the last commit, in the order to apply
     /// them: place, then show, then hide, so a switch never flashes the desktop.
     pub fn commit(&mut self) -> Vec<Effect> {
+        self.expire_presel();
         let mut effects = std::mem::take(&mut self.actions);
         if !self.paused {
             self.place_changed(&mut effects);

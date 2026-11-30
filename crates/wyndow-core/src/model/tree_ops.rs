@@ -1,0 +1,125 @@
+//! Operations that fix a layout without changing modes (T21): presel, rotate
+//! and moving a tiled window onto the next monitor.
+
+use super::{Model, ModelEvent, StateKind, WorkspaceId};
+use crate::geom::{Direction, Rect};
+use crate::layout::WindowId;
+
+/// Where the next window goes: on `side` of `target`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presel {
+    pub target: WindowId,
+    pub side: Direction,
+}
+
+impl Model {
+    pub fn presel(&self) -> Option<Presel> {
+        self.presel
+    }
+
+    /// `presel --direction`. False unless a tiled window is focused.
+    pub fn preselect(&mut self, side: Direction) -> bool {
+        let Some(target) = self
+            .focused_window()
+            .filter(|id| self.windows[*id].state.kind() == StateKind::Tiling)
+        else {
+            return false;
+        };
+        self.presel = Some(Presel { target, side });
+        true
+    }
+
+    pub fn cancel_presel(&mut self) {
+        self.presel = None;
+    }
+
+    /// A presel ends when the focus moves to another window.
+    pub(super) fn expire_presel(&mut self) {
+        if self
+            .presel
+            .is_some_and(|presel| self.focused_window() != Some(presel.target))
+        {
+            self.presel = None;
+        }
+    }
+
+    /// The workspace a presel sends the next window to.
+    pub(super) fn presel_workspace(&self) -> Option<WorkspaceId> {
+        let target = self.presel?.target;
+        let workspace = self.windows.get(target)?.workspace;
+        self.workspaces[workspace]
+            .tree
+            .contains(target)
+            .then_some(workspace)
+    }
+
+    /// Inserts `window` where a presel asked for it, using the presel up.
+    pub(super) fn tile_preselected(&mut self, window: WindowId) -> bool {
+        let workspace = self.windows[window].workspace;
+        let Some(presel) = self.presel.filter(|presel| presel.target != window) else {
+            return false;
+        };
+        let ratio = self.config.layout.default_split_ratio;
+        let inserted = self.workspaces[workspace].tree.insert_beside(
+            presel.target,
+            window,
+            presel.side,
+            ratio,
+        );
+        if inserted {
+            self.presel = None;
+        }
+        inserted
+    }
+
+    /// `rotate`: flips the axis of the split holding `window`.
+    pub fn rotate(&mut self, window: WindowId) {
+        let workspace = self.windows[window].workspace;
+        if self.workspaces[workspace].tree.rotate(window) {
+            self.events.push(ModelEvent::LayoutChanged(workspace));
+        }
+    }
+
+    /// `move --direction` from a workspace's edge: into the neighbouring
+    /// monitor's displayed workspace, beside the window nearest the side it
+    /// came from.
+    pub(super) fn move_to_monitor(&mut self, window: WindowId, direction: Direction) -> bool {
+        let origin = self.windows[window].workspace;
+        let monitor = self.workspaces[origin].monitor;
+        let Some(target) = self
+            .monitor_in_direction(monitor, direction)
+            .and_then(|next| self.displayed(next))
+        else {
+            return false;
+        };
+        let Some(from) = self.rect_of(origin, window) else {
+            return false;
+        };
+        let entry = direction.inverse();
+        let rects = self.tiled_rects(target);
+        // Along the edge, the tile closest to where the window was.
+        let off = |rect: Rect| match direction {
+            Direction::Left | Direction::Right => (rect.center().y - from.center().y).abs(),
+            Direction::Up | Direction::Down => (rect.center().x - from.center().x).abs(),
+        };
+        let beside = self.workspaces[target]
+            .tree
+            .along_edge(&rects, entry)
+            .into_iter()
+            .min_by_key(|(_, rect)| off(*rect))
+            .map(|(id, _)| Presel {
+                target: id,
+                side: entry,
+            });
+        self.move_window_to(window, target, beside);
+        self.focus_window(window);
+        true
+    }
+
+    fn rect_of(&self, workspace: WorkspaceId, window: WindowId) -> Option<Rect> {
+        self.tiled_rects(workspace)
+            .iter()
+            .find(|(id, _)| *id == window)
+            .map(|(_, rect)| *rect)
+    }
+}

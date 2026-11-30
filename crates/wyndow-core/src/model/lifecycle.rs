@@ -1,7 +1,8 @@
 //! Window lifecycle, states, focus and movement.
 
 use super::{
-    Hwnd, Model, ModelEvent, MonitorId, Restored, StateKind, Window, WindowState, WorkspaceId,
+    Hwnd, Model, ModelEvent, MonitorId, Presel, Restored, StateKind, Window, WindowState,
+    WorkspaceId,
 };
 use crate::command::Delta;
 use crate::config::raw;
@@ -39,11 +40,16 @@ impl Model {
             return None;
         }
         let own_monitor = self.monitor_for_rect(new.rect)?;
+        self.expire_presel();
         let workspace = match at {
             Neighbourhood::Startup => self.displayed(own_monitor)?,
+            // A presel wins over the cursor.
             Neighbourhood::Cursor => self
-                .monitor_at(self.cursor)
-                .and_then(|monitor| self.displayed(monitor))
+                .presel_workspace()
+                .or_else(|| {
+                    self.monitor_at(self.cursor)
+                        .and_then(|monitor| self.displayed(monitor))
+                })
                 .unwrap_or(self.focused_workspace),
         };
         let monitor = self.workspaces[workspace].monitor;
@@ -174,7 +180,11 @@ impl Model {
     /// focused one.
     fn tile(&mut self, window: WindowId, at: Neighbourhood) {
         let workspace = self.windows[window].workspace;
-        if let Some(position) = self.windows[window].position.take()
+        let position = self.windows[window].position.take();
+        if at == Neighbourhood::Cursor && self.tile_preselected(window) {
+            return;
+        }
+        if let Some(position) = position
             && self.workspaces[workspace].tree.restore(window, position)
         {
             return;
@@ -488,8 +498,8 @@ impl Model {
         }
     }
 
-    /// `move --direction` within a workspace: swap with the neighbour. At the
-    /// workspace's edge nothing happens until T21.
+    /// `move --direction`: swap with the neighbour, or from the workspace's edge
+    /// move onto the next monitor.
     pub fn move_direction(&mut self, window: WindowId, direction: Direction) -> bool {
         match self.windows[window].state.kind() {
             StateKind::Tiling => {}
@@ -504,7 +514,7 @@ impl Model {
             direction,
             &self.workspaces[workspace].windows,
         ) else {
-            return false;
+            return self.move_to_monitor(window, direction);
         };
         self.workspaces[workspace].tree.swap(window, other);
         self.events.push(ModelEvent::LayoutChanged(workspace));
@@ -549,7 +559,7 @@ impl Model {
                 rect.w.min(area.w),
                 rect.h.min(area.h),
             );
-            self.move_window_to(window, target);
+            self.move_window_to(window, target, None);
             self.windows[window].floating_rect = moved;
             self.focus_window(window);
             return true;
@@ -668,7 +678,7 @@ impl Model {
                 if let Some(target) = target
                     && target != workspace
                 {
-                    self.move_window_to(window, target);
+                    self.move_window_to(window, target, None);
                     self.focused(window);
                 }
             }
@@ -705,9 +715,14 @@ impl Model {
         self.windows[window].title = title.into();
     }
 
-    /// Moves a window to another workspace, splitting that workspace's focused
-    /// tile if it is tiled.
-    pub(super) fn move_window_to(&mut self, window: WindowId, target: WorkspaceId) {
+    /// Moves a window to another workspace. A tiled one goes where `beside`
+    /// says, else it splits the workspace's focused tile.
+    pub(super) fn move_window_to(
+        &mut self,
+        window: WindowId,
+        target: WorkspaceId,
+        beside: Option<Presel>,
+    ) {
         let origin = self.windows[window].workspace;
         let tiled = self.workspaces[origin].tree.contains(window);
         if self.windows[window].state != WindowState::Ignored {
@@ -730,9 +745,20 @@ impl Model {
         entry.position = None;
         entry.applied = None;
         if tiled {
-            // Beside the target's most recent window, which is not under any
-            // cursor yet.
-            self.tile(window, Neighbourhood::Startup);
+            let ratio = self.config.layout.default_split_ratio;
+            let placed = beside.is_some_and(|beside| {
+                self.workspaces[target].tree.insert_beside(
+                    beside.target,
+                    window,
+                    beside.side,
+                    ratio,
+                )
+            });
+            if !placed {
+                // Beside the target's most recent window, which is not under
+                // any cursor yet.
+                self.tile(window, Neighbourhood::Startup);
+            }
         }
         // It becomes the target's most recent window.
         self.workspaces[target].windows.insert(0, window);

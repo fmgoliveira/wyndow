@@ -9,6 +9,7 @@
 
 mod lifecycle;
 mod sync;
+mod tree_ops;
 mod workspaces;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use crate::layout::{Gaps, Position, Tree, WindowId};
 
 pub use lifecycle::{Neighbourhood, NewWindow};
 pub use sync::{Effect, ModelEvent, Placement};
+pub use tree_ops::Presel;
 
 new_key_type! {
     pub struct MonitorId;
@@ -177,6 +179,7 @@ pub struct Model {
     focused_workspace: WorkspaceId,
     recent_workspace: Option<Arc<str>>,
     pub paused: bool,
+    presel: Option<Presel>,
     /// The cursor as of the event being handled.
     pub cursor: Point,
     events: Vec<ModelEvent>,
@@ -199,6 +202,7 @@ impl Model {
             focused_workspace: WorkspaceId::default(),
             recent_workspace: None,
             paused: false,
+            presel: None,
             cursor: Point::default(),
             events: Vec::new(),
             actions: Vec::new(),

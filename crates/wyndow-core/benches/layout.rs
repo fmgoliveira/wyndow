@@ -38,5 +38,36 @@ fn compute(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, compute);
+/// T21: each tree operation at most 100 µs on 50 windows.
+fn operations(c: &mut Criterion) {
+    let mut tree = tree(50);
+    let area = Rect::new(0, 0, 3840, 2160);
+    let gaps = Gaps {
+        inner: 4,
+        outer: [0; 4],
+        smart: false,
+    };
+    let windows = tree.windows();
+    let last = windows[windows.len() - 1];
+    c.bench_function("rotate/50", |b| {
+        b.iter(|| tree.rotate(std::hint::black_box(last)));
+    });
+    let rects = tree.compute(area, &gaps);
+    c.bench_function("along_edge/50", |b| {
+        b.iter(|| tree.along_edge(std::hint::black_box(&rects), Direction::Left));
+    });
+    c.bench_function("insert_remove/50", |b| {
+        let mut ids: SlotMap<WindowId, ()> = SlotMap::with_key();
+        for _ in 0..50 {
+            ids.insert(());
+        }
+        let new = ids.insert(());
+        b.iter(|| {
+            tree.insert_beside(last, new, Direction::Right, 0.5);
+            tree.remove(new)
+        });
+    });
+}
+
+criterion_group!(benches, compute, operations);
 criterion_main!(benches);

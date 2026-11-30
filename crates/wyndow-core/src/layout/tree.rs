@@ -217,6 +217,41 @@ impl Tree {
         true
     }
 
+    /// Flips the axis of the split that holds `window`. False if it is alone.
+    pub fn rotate(&mut self, window: WindowId) -> bool {
+        let Some(leaf) = self.leaf(window) else {
+            return false;
+        };
+        let parent = self.nodes[leaf].parent;
+        if parent.is_null() {
+            return false;
+        }
+        let Kind::Split { ref mut axis, .. } = self.nodes[parent].kind else {
+            return false;
+        };
+        *axis = match *axis {
+            Axis::Horizontal => Axis::Vertical,
+            Axis::Vertical => Axis::Horizontal,
+        };
+        true
+    }
+
+    /// The windows touching the `edge` of the tree's area, with their rects.
+    pub fn along_edge(&self, rects: &Rects, edge: Direction) -> Rects {
+        let distance = |rect: &Rect| match edge {
+            Direction::Left => rect.x,
+            Direction::Right => -rect.right(),
+            Direction::Up => rect.y,
+            Direction::Down => -rect.bottom(),
+        };
+        let nearest = rects.iter().map(|(_, rect)| distance(rect)).min();
+        rects
+            .iter()
+            .filter(|(_, rect)| Some(distance(rect)) == nearest)
+            .copied()
+            .collect()
+    }
+
     /// The rects of every window inside `work_area`. The last child of a split
     /// takes the rounding remainder, so there are no seams.
     pub fn compute(&self, work_area: Rect, gaps: &Gaps) -> Rects {
