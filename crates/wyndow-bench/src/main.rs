@@ -335,6 +335,7 @@ fn open_close() -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
     let mut wm = Wm::start()?;
     let mut samples = Vec::with_capacity(200);
+    let mut pipe = Pipe::open()?;
     for round in 0..200 {
         let before = wm.ring.count();
         let hwnd = test.open(false)?;
@@ -358,8 +359,10 @@ fn open_close() -> Result<Vec<Check>, String> {
             samples.push(milliseconds(place.ticks - shown.ticks));
         }
         test.close_all()?;
-        // Wait for the manager to hear of the close.
-        std::thread::sleep(Duration::from_millis(20));
+        // Wait until the manager has heard of the close and is idle again: a
+        // reply comes only once Core has finished what it was doing.
+        std::thread::sleep(Duration::from_millis(50));
+        pipe.round_trip(r#"{"query":"focused"}"#)?;
     }
     if samples.len() < 195 {
         return Err(format!("only {} of 200 windows were traced", samples.len()));
