@@ -351,7 +351,7 @@ keybindings:
 # ---------------------------------------------------------------------------
 
 layout:
-  split: cursor
+  split: dwindle
   default_split_ratio: 0.5
 
 animations:

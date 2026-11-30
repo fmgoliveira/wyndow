@@ -605,11 +605,24 @@
       "type": "object"
     },
     "SplitMode": {
-      "enum": [
-        "cursor",
-        "longest"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "longest"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "dwindle",
+          "description": "Wide tiles split side by side and tall ones stacked; the half under the\ncursor takes the new window.",
+          "type": "string"
+        },
+        {
+          "const": "proportional",
+          "description": "The edge nearest the cursor, relative to the tile's size.",
+          "type": "string"
+        }
+      ]
     },
     "StateDefaults": {
       "properties": {

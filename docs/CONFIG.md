@@ -65,7 +65,7 @@ Defaults shown. Tokens (`theme:`) are listed in `docs/design/tokens.yaml`.
 theme: {}                    # token overrides as flat keys, e.g. color.accent: "#ff9900"
 
 layout:
-  split: cursor              # cursor | longest            (D6)
+  split: dwindle             # dwindle | proportional | longest (D6)
   default_split_ratio: 0.5   # 0.1..0.9
 
 workspaces:
@@ -111,6 +111,8 @@ window_behavior:
 `equalize` gives every tiled window of the focused workspace the same share. `toggle-tiling-direction` is a presel across the focused window's split (right or below; a lone window counts as split side by side) and, used again, cancels it.
 
 Window effects: `corner_style` applies per focus state, as in GlazeWM (a `theme:` `corner.style` covers both). Windows borders have no transparency, so a focused floating window's `color.floating` is mixed over `color.inactive`.
+
+`layout.split` decides where a new window goes in the tile under the cursor. `dwindle`: a wide tile splits side by side and a tall one stacked, and the new window takes the half the cursor is in. `proportional`: the edge nearest the cursor, relative to the tile's size, picks side and axis. `longest`: split along the longer side, new window right or bottom.
 
 Window-rule additions use the `commands` list: `settle ...`, `set-animation ...`, `move --scratchpad <n>`.
 

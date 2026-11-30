@@ -572,7 +572,7 @@ fn moving_off_the_edge_enters_the_next_monitor() {
     // It takes the left half of one of the tiles on the near edge.
     insta::assert_compact_debug_snapshot!(
         rects(&model, target),
-        @"[(2, 1920, 0, 960, 520), (3, 2880, 0, 960, 520), (4, 1920, 520, 1920, 520)]"
+        @"[(2, 1920, 0, 480, 1040), (3, 2400, 0, 480, 1040), (4, 2880, 0, 960, 1040)]"
     );
     // The origin collapses onto its remaining window.
     let origin = model.displayed(model.monitor_order[0]).unwrap();
@@ -798,14 +798,14 @@ fn settling_does_not_take_the_focus_back() {
 #[test]
 fn equalize_shares_the_workspace_evenly() {
     let mut model = model("", 1);
-    // 1 | (2 | 3): halves of halves.
+    // A half and two quarters become three thirds.
     for hwnd in 1..=3 {
         open(&mut model, hwnd);
     }
     model.equalize();
     insta::assert_compact_debug_snapshot!(
         rects(&model, model.focused_workspace()),
-        @"[(1, 0, 0, 640, 1040), (2, 640, 0, 640, 1040), (3, 1280, 0, 640, 1040)]"
+        @"[(1, 0, 0, 640, 1040), (2, 640, 520, 1280, 520), (3, 640, 0, 1280, 520)]"
     );
 }
 

@@ -534,7 +534,7 @@ impl Tree {
         }
     }
 
-    /// The side and axis on which a new window goes into `target`'s rect.
+    /// The side and axis on which a new window goes into `target`'s rect (D6).
     pub fn side_for(rect: Rect, mode: SplitMode, cursor: Option<Point>) -> Direction {
         let longest = if rect.w >= rect.h {
             Direction::Right
@@ -546,15 +546,29 @@ impl Tree {
         };
         match mode {
             SplitMode::Longest => longest,
-            SplitMode::Cursor => [
-                (cursor.x - rect.x, Direction::Left),
-                (rect.right() - 1 - cursor.x, Direction::Right),
-                (cursor.y - rect.y, Direction::Up),
-                (rect.bottom() - 1 - cursor.y, Direction::Down),
-            ]
-            .into_iter()
-            .min_by_key(|(distance, _)| *distance)
-            .map_or(longest, |(_, side)| side),
+            // The tile's shape picks the axis, the cursor's half the side.
+            SplitMode::Dwindle => match longest.axis() {
+                Axis::Horizontal if cursor.x < rect.center().x => Direction::Left,
+                Axis::Horizontal => Direction::Right,
+                Axis::Vertical if cursor.y < rect.center().y => Direction::Up,
+                Axis::Vertical => Direction::Down,
+            },
+            // The nearest edge, each distance taken as a share of the tile.
+            SplitMode::Proportional => {
+                let share = |distance: i32, extent: i32| {
+                    i64::from(distance) * i64::from(rect.w) * i64::from(rect.h)
+                        / i64::from(extent.max(1))
+                };
+                [
+                    (share(cursor.x - rect.x, rect.w), Direction::Left),
+                    (share(rect.right() - 1 - cursor.x, rect.w), Direction::Right),
+                    (share(cursor.y - rect.y, rect.h), Direction::Up),
+                    (share(rect.bottom() - 1 - cursor.y, rect.h), Direction::Down),
+                ]
+                .into_iter()
+                .min_by_key(|(distance, _)| *distance)
+                .map_or(longest, |(_, side)| side)
+            }
         }
     }
 }

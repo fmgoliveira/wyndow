@@ -339,8 +339,12 @@ pub struct Layout {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitMode {
+    /// Wide tiles split side by side and tall ones stacked; the half under the
+    /// cursor takes the new window.
     #[default]
-    Cursor,
+    Dwindle,
+    /// The edge nearest the cursor, relative to the tile's size.
+    Proportional,
     Longest,
 }
 

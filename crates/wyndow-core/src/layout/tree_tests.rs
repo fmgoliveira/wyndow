@@ -66,12 +66,12 @@ fn at(x: i32, y: i32) -> Point {
 #[test]
 fn four_quadrants_make_a_grid() {
     let mut setup = Setup::new();
-    setup.open(SplitMode::Cursor, at(0, 0));
+    setup.open(SplitMode::Proportional, at(0, 0));
     // Near the right edge of the only window.
-    setup.open(SplitMode::Cursor, at(1900, 500));
+    setup.open(SplitMode::Proportional, at(1900, 500));
     // Near the bottom of the left window, then of the right one.
-    setup.open(SplitMode::Cursor, at(480, 1070));
-    setup.open(SplitMode::Cursor, at(1440, 1070));
+    setup.open(SplitMode::Proportional, at(480, 1070));
+    setup.open(SplitMode::Proportional, at(1440, 1070));
     insta::assert_snapshot!(setup.dump(), @r"
     1: 0,0 960x540
     3: 0,540 960x540
@@ -83,9 +83,9 @@ fn four_quadrants_make_a_grid() {
 #[test]
 fn right_edge_makes_a_spiral() {
     let mut setup = Setup::new();
-    setup.open(SplitMode::Cursor, at(0, 0));
-    setup.open(SplitMode::Cursor, at(1919, 540));
-    setup.open(SplitMode::Cursor, at(1919, 540));
+    setup.open(SplitMode::Proportional, at(0, 0));
+    setup.open(SplitMode::Proportional, at(1919, 540));
+    setup.open(SplitMode::Proportional, at(1919, 540));
     insta::assert_snapshot!(setup.dump(), @r"
     1: 0,0 960x1080
     2: 960,0 480x1080
@@ -117,9 +117,9 @@ fn longest_side_sequence() {
 #[test]
 fn left_and_top_put_the_new_window_first() {
     let mut setup = Setup::new();
-    setup.open(SplitMode::Cursor, at(0, 0));
-    setup.open(SplitMode::Cursor, at(3, 540));
-    setup.open(SplitMode::Cursor, at(1440, 3));
+    setup.open(SplitMode::Proportional, at(0, 0));
+    setup.open(SplitMode::Proportional, at(3, 540));
+    setup.open(SplitMode::Proportional, at(1440, 3));
     insta::assert_snapshot!(setup.dump(), @r"
     2: 0,0 960x1080
     3: 960,0 960x540
@@ -132,18 +132,39 @@ fn cursor_off_the_target_falls_back_to_longest() {
     let tall = Rect::new(0, 0, 100, 400);
     for cursor in [None, Some(at(900, 900))] {
         assert_eq!(
-            Tree::side_for(tall, SplitMode::Cursor, cursor),
+            Tree::side_for(tall, SplitMode::Proportional, cursor),
             Direction::Down
         );
     }
 }
 
 #[test]
+fn the_two_cursor_rules_on_a_wide_tile() {
+    let wide = Rect::new(0, 0, 2880, 900);
+    let side = |mode, cursor| Tree::side_for(wide, mode, Some(cursor));
+    // Near the top, left of the middle.
+    let near_top = at(1200, 100);
+    assert_eq!(side(SplitMode::Dwindle, near_top), Direction::Left);
+    assert_eq!(side(SplitMode::Proportional, near_top), Direction::Up);
+    // A fifth of the way in, halfway down: far from the left edge in pixels,
+    // near it for a tile this wide.
+    let leftish = at(576, 450);
+    assert_eq!(side(SplitMode::Dwindle, leftish), Direction::Left);
+    assert_eq!(side(SplitMode::Proportional, leftish), Direction::Left);
+    // A tall tile stacks whatever the cursor's x.
+    let tall = Rect::new(0, 0, 900, 1800);
+    assert_eq!(
+        Tree::side_for(tall, SplitMode::Dwindle, Some(at(10, 1000))),
+        Direction::Down
+    );
+}
+
+#[test]
 fn remove_and_restore() {
     let mut setup = Setup::new();
-    let a = setup.open(SplitMode::Cursor, at(0, 0));
-    let b = setup.open(SplitMode::Cursor, at(1900, 500));
-    let c = setup.open(SplitMode::Cursor, at(1440, 1070));
+    let a = setup.open(SplitMode::Proportional, at(0, 0));
+    let b = setup.open(SplitMode::Proportional, at(1900, 500));
+    let c = setup.open(SplitMode::Proportional, at(1440, 1070));
     let before = setup.dump();
     let position = setup.tree.remove(b).unwrap();
     assert_eq!(setup.tree.len(), 2);
@@ -162,9 +183,9 @@ fn remove_and_restore() {
 #[test]
 fn swap_and_neighbours() {
     let mut setup = Setup::new();
-    let a = setup.open(SplitMode::Cursor, at(0, 0));
-    let b = setup.open(SplitMode::Cursor, at(1900, 500));
-    let c = setup.open(SplitMode::Cursor, at(1440, 1070));
+    let a = setup.open(SplitMode::Proportional, at(0, 0));
+    let b = setup.open(SplitMode::Proportional, at(1900, 500));
+    let c = setup.open(SplitMode::Proportional, at(1440, 1070));
     let rects = setup.tree.compute(AREA, &NO_GAPS);
     assert_eq!(neighbour(&rects, a, Direction::Right, &[c, b]), Some(c));
     assert_eq!(neighbour(&rects, a, Direction::Right, &[b, c]), Some(b));
@@ -189,8 +210,8 @@ fn rect_of(setup: &Setup, window: WindowId, gaps: &Gaps) -> Rect {
 #[test]
 fn resize_grows_the_window_and_clamps() {
     let mut setup = Setup::new();
-    let a = setup.open(SplitMode::Cursor, at(0, 0));
-    let b = setup.open(SplitMode::Cursor, at(1900, 500));
+    let a = setup.open(SplitMode::Proportional, at(0, 0));
+    let b = setup.open(SplitMode::Proportional, at(1900, 500));
     assert!(setup.tree.resize(a, Axis::Horizontal, 96, AREA, &NO_GAPS));
     assert_eq!(rect_of(&setup, a, &NO_GAPS).w, 1056);
     assert!(setup.tree.resize(b, Axis::Horizontal, 96, AREA, &NO_GAPS));
@@ -210,9 +231,9 @@ fn resize_grows_the_window_and_clamps() {
 #[test]
 fn move_edge_moves_the_right_split() {
     let mut setup = Setup::new();
-    let a = setup.open(SplitMode::Cursor, at(0, 0));
-    let b = setup.open(SplitMode::Cursor, at(1900, 500));
-    let c = setup.open(SplitMode::Cursor, at(1900, 500));
+    let a = setup.open(SplitMode::Proportional, at(0, 0));
+    let b = setup.open(SplitMode::Proportional, at(1900, 500));
+    let c = setup.open(SplitMode::Proportional, at(1900, 500));
     // The middle window's left edge belongs to the outer split.
     assert!(
         setup
@@ -237,9 +258,9 @@ fn smart_gaps() {
         smart: true,
     };
     let mut setup = Setup::new();
-    let a = setup.open(SplitMode::Cursor, at(0, 0));
+    let a = setup.open(SplitMode::Proportional, at(0, 0));
     assert_eq!(rect_of(&setup, a, &gaps), AREA);
-    setup.open(SplitMode::Cursor, at(1900, 500));
+    setup.open(SplitMode::Proportional, at(1900, 500));
     assert_eq!(rect_of(&setup, a, &gaps), Rect::new(10, 10, 948, 1060));
 }
 
