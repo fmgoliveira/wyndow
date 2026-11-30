@@ -22,7 +22,7 @@ use windows::Win32::System::Memory::{
 use wyndow_core::geom::Rect;
 
 use crate::window::{self, Hwnd};
-use crate::{cloak, taskbar};
+use crate::{cloak, dwm, taskbar};
 
 const SIZE: usize = 4096;
 const MAGIC: u32 = u32::from_le_bytes(*b"WYR1");
@@ -32,6 +32,27 @@ const CLOAKED: u32 = 1;
 const HIDDEN: u32 = 2;
 const TOPMOST: u32 = 4;
 const NO_TAB: u32 = 8;
+const BORDER: u32 = 16;
+const CORNER: u32 = 32;
+/// `WS_EX_LAYERED` was added by us.
+const LAYERED: u32 = 64;
+const NO_CAPTION: u32 = 128;
+
+/// Puts back what [`crate::dwm`] changed, as the record's flags say.
+fn undress(hwnd: Hwnd, flags: u32) {
+    if flags & BORDER != 0 {
+        dwm::border(hwnd, None);
+    }
+    if flags & CORNER != 0 {
+        dwm::corner(hwnd, None);
+    }
+    if flags & LAYERED != 0 {
+        dwm::unlayer(hwnd);
+    }
+    if flags & NO_CAPTION != 0 {
+        dwm::caption(hwnd, true);
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -56,6 +77,8 @@ pub struct Entry {
     pub topmost: bool,
     /// Its taskbar button was removed.
     pub no_tab: bool,
+    /// The flags of the effects applied to it.
+    effects: u32,
 }
 
 /// `%LOCALAPPDATA%\wyndow\restore.bin`.
@@ -163,6 +186,7 @@ impl Mapping {
                         hidden: raw.flags & HIDDEN != 0,
                         topmost: raw.flags & TOPMOST != 0,
                         no_tab: raw.flags & NO_TAB != 0,
+                        effects: raw.flags & (BORDER | CORNER | LAYERED | NO_CAPTION),
                     },
                 )
             })
@@ -207,8 +231,10 @@ impl Guard {
             .find(|index| self.mapping.read(*index).hwnd == 0)
             .or_else(|| {
                 // Full: give up the record of a window that is not hidden.
-                let index = (0..SLOTS)
-                    .find(|index| self.mapping.read(*index).flags & (CLOAKED | TOPMOST) == 0)?;
+                let index = (0..SLOTS).find(|index| {
+                    self.mapping.read(*index).flags & (CLOAKED | TOPMOST | LAYERED | NO_CAPTION)
+                        == 0
+                })?;
                 self.slots.retain(|_, slot| *slot != index);
                 Some(index)
             })
@@ -282,6 +308,63 @@ impl Guard {
         }
     }
 
+    /// `None` restores the system's border.
+    pub fn set_border(&mut self, hwnd: Hwnd, rgb: Option<(u8, u8, u8)>) {
+        let (set, clear) = if rgb.is_some() {
+            (BORDER, 0)
+        } else {
+            (0, BORDER)
+        };
+        self.set_flags(hwnd, set, clear);
+        dwm::border(hwnd, rgb);
+    }
+
+    pub fn set_corner(&mut self, hwnd: Hwnd, corner: Option<dwm::Corner>) {
+        let (set, clear) = if corner.is_some() {
+            (CORNER, 0)
+        } else {
+            (0, CORNER)
+        };
+        self.set_flags(hwnd, set, clear);
+        dwm::corner(hwnd, corner);
+    }
+
+    /// `None` is fully opaque. A window that is layered by its own app is left
+    /// alone.
+    pub fn set_opacity(&mut self, hwnd: Hwnd, alpha: Option<u8>) {
+        let ours = self
+            .entry(hwnd)
+            .is_some_and(|entry| entry.effects & LAYERED != 0);
+        if !ours && (alpha.is_none() || dwm::is_layered(hwnd)) {
+            return;
+        }
+        // Record first, and only the record can tell the layer is ours.
+        if self.set_flags(hwnd, LAYERED, 0) {
+            dwm::opacity(hwnd, alpha.unwrap_or(u8::MAX));
+        }
+    }
+
+    /// True if the window's frame changed.
+    pub fn set_title_bar(&mut self, hwnd: Hwnd, shown: bool) -> bool {
+        let removed = self
+            .entry(hwnd)
+            .is_some_and(|entry| entry.effects & NO_CAPTION != 0);
+        // Only take away what is there, and only give back what was taken.
+        if shown != removed || (!shown && !dwm::has_caption(hwnd)) {
+            return false;
+        }
+        let (set, clear) = if shown {
+            (0, NO_CAPTION)
+        } else {
+            (NO_CAPTION, 0)
+        };
+        if !self.set_flags(hwnd, set, clear) {
+            return false;
+        }
+        dwm::caption(hwnd, shown);
+        true
+    }
+
     pub fn set_topmost(&mut self, hwnd: Hwnd, topmost: bool) {
         let (set, clear) = if topmost { (TOPMOST, 0) } else { (0, TOPMOST) };
         self.set_flags(hwnd, set, clear);
@@ -304,6 +387,7 @@ impl Guard {
             if raw.flags & TOPMOST != 0 {
                 window::set_topmost(hwnd, false);
             }
+            undress(hwnd, raw.flags);
         }
         self.mapping.write(index, Raw::default());
     }
@@ -344,6 +428,7 @@ pub fn restore_all(path: &Path) -> io::Result<usize> {
             if entry.topmost {
                 window::set_topmost(entry.hwnd, false);
             }
+            undress(entry.hwnd, entry.effects);
         }
         mapping.write(index, Raw::default());
     }
