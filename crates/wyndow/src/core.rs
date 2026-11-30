@@ -10,6 +10,7 @@ use wyndow_core::bindings::active_table;
 use wyndow_core::command::Command;
 use wyndow_core::config::{self, Commands, Config};
 use wyndow_core::event::Event;
+use wyndow_core::geom::Rect;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{Effect, Hwnd, Model, Neighbourhood, NewWindow, Placement, WindowState};
 use wyndow_core::rules::manageable::{Verdict, manageable};
@@ -57,6 +58,8 @@ pub struct Core {
     process_names: HashMap<u32, Arc<str>>,
     elevated_logged: HashSet<u32>,
     placed_at: HashMap<Hwnd, Instant>,
+    /// What the last batch asked for, to see who refused (T17).
+    placed: Vec<(Hwnd, Rect, Rect)>,
     removed_at: Option<Instant>,
     /// The window being moved or resized with the mouse.
     dragging: Option<Hwnd>,
@@ -88,6 +91,7 @@ impl Core {
             process_names: HashMap::new(),
             elevated_logged: HashSet::new(),
             placed_at: HashMap::new(),
+            placed: Vec::with_capacity(64),
             removed_at: None,
             dragging: None,
             exit: false,
@@ -620,8 +624,20 @@ impl Core {
 
     /// Puts the model's changes on screen and tells subscribers.
     pub fn apply(&mut self) {
+        // A window that refuses its tile changes the layout. Bounded, so that
+        // one growing with every placement cannot keep us here.
+        for _ in 0..4 {
+            if !self.apply_once() {
+                break;
+            }
+        }
+    }
+
+    /// True if a window turned out larger than asked.
+    fn apply_once(&mut self) -> bool {
         let effects = self.model.commit();
         let mut changes = Vec::new();
+        self.placed.clear();
         for effect in effects {
             if !matches!(effect, Effect::Place(..)) {
                 self.batch.apply();
@@ -632,6 +648,7 @@ impl Core {
                         trace::record(trace::Kind::Place, hwnd.0 as u64);
                         self.filter.expect(hwnd, queued.outer);
                         self.placed_at.insert(hwnd, Instant::now());
+                        self.placed.push((hwnd, queued.outer, rect));
                     }
                 }
                 Effect::Place(hwnd, Placement::Maximized) => window::maximize(hwnd),
@@ -648,18 +665,44 @@ impl Core {
                     }
                 }
                 Effect::CursorTo(point) => cursor::set_position(point),
+                Effect::TooSmallTile(hwnd) => log::warn!(
+                    "{:#x} cannot be as small as its tile; it floats now",
+                    hwnd.0
+                ),
                 Effect::Event(change) => changes.push(change),
             }
         }
         self.batch.apply();
-        if self.clients.is_empty() {
-            return;
-        }
-        for change in changes {
-            if let Some((name, data)) = wyndow_core::ipc::proto::model_event(&self.model, &change) {
-                self.publish(name, data);
+        let refused = self.check_sizes();
+        if !self.clients.is_empty() {
+            for change in changes {
+                if let Some((name, data)) =
+                    wyndow_core::ipc::proto::model_event(&self.model, &change)
+                {
+                    self.publish(name, data);
+                }
             }
         }
+        refused
+    }
+
+    /// Records the windows of the last batch that stayed larger than asked.
+    fn check_sizes(&mut self) -> bool {
+        let mut refused = false;
+        for &(hwnd, outer, target) in &self.placed {
+            // A hung window moves when it wakes.
+            if window::is_hung(hwnd) {
+                continue;
+            }
+            let Some(now) = window::window_rect(hwnd) else {
+                continue;
+            };
+            if now.w > outer.w || now.h > outer.h {
+                let actual = (target.w + now.w - outer.w, target.h + now.h - outer.h);
+                refused |= self.model.placed_larger(hwnd, (target.w, target.h), actual);
+            }
+        }
+        refused
     }
 }
 

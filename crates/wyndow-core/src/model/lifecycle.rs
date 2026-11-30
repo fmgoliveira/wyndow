@@ -66,6 +66,8 @@ impl Model {
             floating = area.centered(width.max(1), height.max(1));
         }
 
+        self.serial += 1;
+        let serial = self.serial;
         let id = self.windows.insert(Window {
             hwnd: new.hwnd,
             process: new.process.into(),
@@ -74,7 +76,8 @@ impl Model {
             state,
             prev_state: None,
             floating_rect: floating,
-            min_size: None,
+            min_size: (0, 0),
+            serial,
             maximizable: new.maximizable,
             workspace,
             done_rules: Vec::new(),
@@ -121,7 +124,8 @@ impl Model {
             state: WindowState::Ignored,
             prev_state: None,
             floating_rect: new.rect,
-            min_size: None,
+            min_size: (0, 0),
+            serial: 0,
             maximizable: new.maximizable,
             workspace,
             done_rules: Vec::new(),
@@ -619,6 +623,11 @@ impl Model {
         let height = height.map(|delta| pixels(delta, area.h));
         match self.windows[window].state.kind() {
             StateKind::Tiling => {
+                self.forget_min(
+                    window,
+                    width.is_some_and(|pixels| pixels < 0),
+                    height.is_some_and(|pixels| pixels < 0),
+                );
                 let tree = &mut self.workspaces[workspace].tree;
                 for (axis, amount) in [(Axis::Horizontal, width), (Axis::Vertical, height)] {
                     if let Some(amount) = amount {
@@ -648,6 +657,9 @@ impl Model {
                     .find(|(id, _)| *id == window)
                     .map(|(_, rect)| *rect);
                 let Some(old) = old else { return };
+                // Made smaller than the recorded minimum: it was wrong.
+                let min = self.windows[window].min_size;
+                self.forget_min(window, rect.w < min.0, rect.h < min.1);
                 // A drag keeps the size: it snaps back (re-insert is P4).
                 if (old.w, old.h) != (rect.w, rect.h) {
                     let monitor = self.workspaces[workspace].monitor;
@@ -735,6 +747,9 @@ impl Model {
 
         let from = self.workspaces[origin].monitor;
         let to = self.workspaces[target].monitor;
+        if self.monitors[from].dpi != self.monitors[to].dpi {
+            self.windows[window].min_size = (0, 0);
+        }
         if from != to {
             let area = self.monitors[to].work_area;
             let size = self.windows[window].floating_rect;

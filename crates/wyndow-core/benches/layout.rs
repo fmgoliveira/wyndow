@@ -35,6 +35,16 @@ fn compute(c: &mut Criterion) {
         c.bench_function(&format!("compute/{windows}"), |b| {
             b.iter(|| std::hint::black_box(&tree).compute(std::hint::black_box(area), &gaps));
         });
+        // Every third window has a minimum size (T17).
+        let mut constrained = self::tree(windows);
+        for window in constrained.windows().into_iter().step_by(3) {
+            constrained.set_min(window, (200, 120));
+        }
+        c.bench_function(&format!("compute_min_sizes/{windows}"), |b| {
+            b.iter(|| {
+                std::hint::black_box(&constrained).compute(std::hint::black_box(area), &gaps)
+            });
+        });
     }
 }
 

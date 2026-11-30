@@ -8,6 +8,7 @@
 //! <https://github.com/glzr-io/glazewm/tree/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src>
 
 mod lifecycle;
+mod min_size;
 mod sync;
 mod tree_ops;
 mod workspaces;
@@ -120,8 +121,10 @@ pub struct Window {
     pub prev_state: Option<Restored>,
     /// Visual rect used while floating.
     pub floating_rect: Rect,
-    /// Set by T17.
-    pub min_size: Option<(i32, i32)>,
+    /// The smallest visual size it accepts, zero on an axis where unknown.
+    pub min_size: (i32, i32),
+    /// Counts up with each managed window: the highest is the newest.
+    serial: u64,
     pub maximizable: bool,
     pub workspace: WorkspaceId,
     /// Indices of the window rules already run on it.
@@ -187,6 +190,7 @@ pub struct Model {
     actions: Vec<Effect>,
     focus_requested: bool,
     jump_requested: bool,
+    serial: u64,
 }
 
 impl Model {
@@ -208,6 +212,7 @@ impl Model {
             actions: Vec::new(),
             focus_requested: false,
             jump_requested: false,
+            serial: 0,
         };
         for info in monitors {
             let id = model.monitors.insert(Monitor {

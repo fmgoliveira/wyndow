@@ -585,3 +585,49 @@ fn moving_off_the_last_edge_does_nothing() {
     let only = open(&mut model, 1);
     assert!(!model.move_direction(only, Direction::Left));
 }
+
+#[test]
+fn a_minimum_size_pushes_the_split() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    open(&mut model, 2);
+    assert!(model.placed_larger(Hwnd(1), (960, 1040), (1200, 1040)));
+    let effects = model.commit();
+    assert_eq!(
+        places(&effects),
+        [
+            (2, Placement::Rect(Rect::new(1200, 0, 720, 1040))),
+            (1, Placement::Rect(Rect::new(0, 0, 1200, 1040))),
+        ]
+    );
+    // Told again, there is nothing new to do.
+    assert!(!model.placed_larger(Hwnd(1), (960, 1040), (1200, 1040)));
+}
+
+#[test]
+fn minimums_that_cannot_both_fit_float_the_newer() {
+    let mut model = model("", 1);
+    let older = open(&mut model, 1);
+    let newer = open(&mut model, 2);
+    model.placed_larger(Hwnd(2), (960, 1040), (1100, 1040));
+    model.commit();
+    model.placed_larger(Hwnd(1), (820, 1040), (1100, 1040));
+    let effects = model.commit();
+    assert!(effects.contains(&Effect::TooSmallTile(Hwnd(2))));
+    assert_eq!(model.windows[older].state, WindowState::Tiling);
+    assert_eq!(model.windows[newer].state.kind(), StateKind::Floating);
+    assert!(places(&effects).contains(&(1, Placement::Rect(Rect::new(0, 0, 1920, 1040)))));
+}
+
+#[test]
+fn shrinking_by_hand_forgets_the_minimum() {
+    let mut model = model("", 1);
+    let first = open(&mut model, 1);
+    open(&mut model, 2);
+    model.placed_larger(Hwnd(1), (960, 1040), (1200, 1040));
+    model.commit();
+    // Dragging its right edge in proves the minimum wrong.
+    model.moved_by_user(first, Rect::new(0, 0, 700, 1040));
+    assert_eq!(model.windows[first].min_size, (0, 0));
+    assert!(places(&model.commit()).contains(&(1, Placement::Rect(Rect::new(0, 0, 700, 1040)))));
+}

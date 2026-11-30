@@ -25,6 +25,8 @@ pub enum Effect {
     /// `None` focuses the desktop.
     Focus(Option<Hwnd>),
     CursorTo(Point),
+    /// Its minimum size fits no tile, so it now floats.
+    TooSmallTile(Hwnd),
     Event(ModelEvent),
 }
 
@@ -55,6 +57,9 @@ impl Model {
     /// them: place, then show, then hide, so a switch never flashes the desktop.
     pub fn commit(&mut self) -> Vec<Effect> {
         self.expire_presel();
+        if !self.paused {
+            self.apply_min_sizes();
+        }
         let mut effects = std::mem::take(&mut self.actions);
         if !self.paused {
             self.place_changed(&mut effects);

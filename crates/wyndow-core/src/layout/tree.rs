@@ -35,6 +35,8 @@ enum Kind {
 struct Node {
     parent: NodeId,
     kind: Kind,
+    /// A leaf's smallest width and height; zero where unknown (T17).
+    min: (i32, i32),
 }
 
 /// Where a removed window was, so it can go back (minimize, float, fullscreen).
@@ -106,6 +108,7 @@ impl Tree {
         self.root = self.nodes.insert(Node {
             parent: NodeId::null(),
             kind: Kind::Leaf(new),
+            min: (0, 0),
         });
         true
     }
@@ -132,6 +135,7 @@ impl Tree {
         let leaf = self.nodes.insert(Node {
             parent: NodeId::null(),
             kind: Kind::Leaf(new),
+            min: (0, 0),
         });
         let (a, b) = if new_first {
             (leaf, node)
@@ -146,6 +150,7 @@ impl Tree {
                 a,
                 b,
             },
+            min: (0, 0),
         });
         self.nodes[node].parent = split;
         self.nodes[leaf].parent = split;
@@ -176,6 +181,7 @@ impl Tree {
         let Node {
             parent: grandparent,
             kind: Kind::Split { axis, ratio, a, b },
+            ..
         } = self.nodes[parent]
         else {
             unreachable!("a leaf's parent is a split");
@@ -214,7 +220,104 @@ impl Tree {
         };
         self.nodes[a].kind = Kind::Leaf(second);
         self.nodes[b].kind = Kind::Leaf(first);
+        // A minimum goes with its window.
+        let (min_a, min_b) = (self.nodes[a].min, self.nodes[b].min);
+        self.nodes[a].min = min_b;
+        self.nodes[b].min = min_a;
         true
+    }
+
+    /// The smallest rect `window` accepts; zero on an axis where unknown.
+    pub fn set_min(&mut self, window: WindowId, min: (i32, i32)) {
+        if let Some(leaf) = self.leaf(window) {
+            self.nodes[leaf].min = min;
+        }
+    }
+
+    /// The smallest size the subtree under `node` accepts.
+    fn min_of(&self, node: NodeId, inner: i32) -> (i32, i32) {
+        let entry = &self.nodes[node];
+        match entry.kind {
+            Kind::Leaf(_) => entry.min,
+            Kind::Split { axis, a, b, .. } => {
+                let (a, b) = (self.min_of(a, inner), self.min_of(b, inner));
+                let sum = |x: i32, y: i32| if x + y == 0 { 0 } else { x + inner + y };
+                match axis {
+                    Axis::Horizontal => (sum(a.0, b.0), a.1.max(b.1)),
+                    Axis::Vertical => (a.0.max(b.0), sum(a.1, b.1)),
+                }
+            }
+        }
+    }
+
+    /// The two halves of `split`'s `rect`, honouring minimum sizes when any
+    /// window has one. `None` for a leaf.
+    fn split_rect(
+        &self,
+        split: NodeId,
+        rect: Rect,
+        inner: i32,
+        constrained: bool,
+    ) -> Option<(NodeId, Rect, NodeId, Rect)> {
+        let Kind::Split { axis, ratio, a, b } = self.nodes[split].kind else {
+            return None;
+        };
+        let (min_a, min_b) = if constrained {
+            let (a, b) = (self.min_of(a, inner), self.min_of(b, inner));
+            match axis {
+                Axis::Horizontal => (a.0, b.0),
+                Axis::Vertical => (a.1, b.1),
+            }
+        } else {
+            (0, 0)
+        };
+        let (first, second) = halves(rect, axis, ratio, inner, min_a, min_b);
+        Some((a, first, b, second))
+    }
+
+    fn constrained(&self) -> bool {
+        self.nodes.values().any(|node| node.min != (0, 0))
+    }
+
+    /// The windows of the first split whose two sides cannot both have their
+    /// minimum size, those with a minimum on that axis only.
+    pub fn conflict(&self, work_area: Rect, gaps: &Gaps) -> SmallVec<[WindowId; 4]> {
+        let mut found = SmallVec::new();
+        if !self.constrained() {
+            return found;
+        }
+        let mut stack: SmallVec<[(NodeId, Rect); 32]> = SmallVec::new();
+        stack.push((self.root, gaps.inside(work_area)));
+        while let Some((id, rect)) = stack.pop() {
+            let Kind::Split { axis, a, b, .. } = self.nodes[id].kind else {
+                continue;
+            };
+            let along = |size: (i32, i32)| match axis {
+                Axis::Horizontal => size.0,
+                Axis::Vertical => size.1,
+            };
+            let (min_a, min_b) = (
+                along(self.min_of(a, gaps.inner)),
+                along(self.min_of(b, gaps.inner)),
+            );
+            if (min_a > 0 || min_b > 0) && min_a + min_b > along((rect.w, rect.h)) - gaps.inner {
+                let mut below: SmallVec<[NodeId; 32]> = SmallVec::new();
+                below.push(id);
+                while let Some(node) = below.pop() {
+                    match self.nodes[node].kind {
+                        Kind::Leaf(window) if along(self.nodes[node].min) > 0 => found.push(window),
+                        Kind::Leaf(_) => {}
+                        Kind::Split { a, b, .. } => below.extend([a, b]),
+                    }
+                }
+                return found;
+            }
+            if let Some((a, first, b, second)) = self.split_rect(id, rect, gaps.inner, true) {
+                stack.push((b, second));
+                stack.push((a, first));
+            }
+        }
+        found
     }
 
     /// Flips the axis of the split that holds `window`. False if it is alone.
@@ -279,11 +382,11 @@ impl Tree {
         if !self.root.is_null() {
             stack.push((self.root, area));
         }
+        let constrained = self.constrained();
         while let Some((id, rect)) = stack.pop() {
             let node = &self.nodes[id];
             each(node, rect);
-            if let Kind::Split { axis, ratio, a, b } = node.kind {
-                let (first, second) = halves(rect, axis, ratio, inner);
+            if let Some((a, first, b, second)) = self.split_rect(id, rect, inner, constrained) {
                 stack.push((b, second));
                 stack.push((a, first));
             }
@@ -298,10 +401,10 @@ impl Tree {
             current = self.nodes[current].parent;
         }
         let mut rect = area;
+        let constrained = self.constrained();
         for pair in path.windows(2).rev() {
             let (child, parent) = (pair[0], pair[1]);
-            if let Kind::Split { axis, ratio, a, .. } = self.nodes[parent].kind {
-                let (first, second) = halves(rect, axis, ratio, inner);
+            if let Some((a, first, _, second)) = self.split_rect(parent, rect, inner, constrained) {
                 rect = if a == child { first } else { second };
             }
         }
@@ -339,22 +442,29 @@ impl Tree {
 
     fn shift(&mut self, split: NodeId, work_area: Rect, gaps: &Gaps, pixels: i32) -> bool {
         let rect = self.node_rect(split, gaps.inside(work_area), gaps.inner);
-        let Kind::Split {
-            axis,
-            ref mut ratio,
-            ..
-        } = self.nodes[split].kind
-        else {
+        let Kind::Split { axis, ratio, .. } = self.nodes[split].kind else {
             return false;
         };
-        let extent = match axis {
+        let along = |rect: Rect| match axis {
             Axis::Horizontal => rect.w,
             Axis::Vertical => rect.h,
-        } - gaps.inner;
+        };
+        let extent = along(rect) - gaps.inner;
         if extent <= 0 {
             return false;
         }
-        let new = (*ratio + pixels as f32 / extent as f32).clamp(MIN_RATIO, MAX_RATIO);
+        // From where the split is seen, which a minimum size may have moved.
+        let mut current = ratio;
+        if self.constrained()
+            && let Some((_, first, _, _)) = self.split_rect(split, rect, gaps.inner, true)
+            && first != halves(rect, axis, ratio, gaps.inner, 0, 0).0
+        {
+            current = along(first) as f32 / extent as f32;
+        }
+        let new = (current + pixels as f32 / extent as f32).clamp(MIN_RATIO, MAX_RATIO);
+        let Kind::Split { ref mut ratio, .. } = self.nodes[split].kind else {
+            return false;
+        };
         let changed = new != *ratio;
         *ratio = new;
         changed
@@ -420,13 +530,27 @@ impl Tree {
     }
 }
 
-fn halves(rect: Rect, axis: Axis, ratio: f32, inner: i32) -> (Rect, Rect) {
+/// `min_first` and `min_second` move the split when both fit.
+fn halves(
+    rect: Rect,
+    axis: Axis,
+    ratio: f32,
+    inner: i32,
+    min_first: i32,
+    min_second: i32,
+) -> (Rect, Rect) {
     let extent = match axis {
         Axis::Horizontal => rect.w,
         Axis::Vertical => rect.h,
     };
     let usable = (extent - inner).max(2);
-    let first = ((usable as f32 * ratio).round() as i32).clamp(1, usable - 1);
+    let mut first = ((usable as f32 * ratio).round() as i32).clamp(1, usable - 1);
+    if min_first + min_second <= usable {
+        first = first.clamp(
+            min_first.clamp(1, usable - 1),
+            (usable - min_second).clamp(1, usable - 1),
+        );
+    }
     let second = usable - first;
     match axis {
         Axis::Horizontal => (
