@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Receiver;
 use wyndow_core::bindings::active_table;
 use wyndow_core::command::Command;
-use wyndow_core::config::{self, Commands, Config};
+use wyndow_core::config::{Commands, Config};
 use wyndow_core::event::Event;
 use wyndow_core::geom::Rect;
 use wyndow_core::layout::WindowId;
@@ -25,7 +25,7 @@ use wyndow_platform::restore::Guard;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
-use crate::trace;
+use crate::{reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
@@ -358,6 +358,11 @@ impl Core {
     fn event(&mut self, event: Event) {
         match event {
             Event::Timer => self.settle(),
+            Event::ConfigChanged => {
+                if let Err(message) = self.reload_config() {
+                    log::error!("{message}");
+                }
+            }
             Event::Destroyed(hwnd) => {
                 self.seen.remove(&hwnd);
                 if let Some(id) = self.model.window_by_hwnd(hwnd) {
@@ -617,10 +622,19 @@ impl Core {
 
     /// Parses and validates the whole file before swapping it in.
     pub fn reload_config(&mut self) -> Result<(), String> {
-        let loaded = std::fs::read_to_string(&self.config_path)
-            .map_err(|error| error.to_string())
-            .and_then(|text| config::load(&text).map_err(|error| error.to_string()))
-            .map_err(|error| format!("the config was not reloaded: {error}"))?;
+        let loaded = match reload::load(&self.config_path) {
+            Ok(loaded) => loaded,
+            Err(errors) => {
+                self.publish(
+                    wyndow_core::ipc::proto::EventName::ConfigReloaded,
+                    serde_json::json!({ "ok": false, "errors": errors }),
+                );
+                return Err(format!(
+                    "the config was not reloaded: {}",
+                    errors.join("; ")
+                ));
+            }
+        };
         for warning in &loaded.warnings {
             log::warn!("config: {warning}");
         }
@@ -634,7 +648,7 @@ impl Core {
         self.refresh_bindings();
         self.publish(
             wyndow_core::ipc::proto::EventName::ConfigReloaded,
-            serde_json::json!({ "warnings": loaded.warnings }),
+            serde_json::json!({ "ok": true, "warnings": loaded.warnings }),
         );
         log::info!("config reloaded");
         self.run_commands(&config.general.config_reload_commands, None);

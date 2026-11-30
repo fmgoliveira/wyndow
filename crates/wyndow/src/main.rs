@@ -7,12 +7,14 @@ mod cli;
 mod commands;
 mod core;
 mod logger;
+mod reload;
 mod trace;
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use wyndow_core::bindings::active_table;
@@ -21,9 +23,12 @@ use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::Input;
 use wyndow_platform::timer::Timer;
-use wyndow_platform::{monitor, pipe, process, restore, wait, window};
+use wyndow_platform::{fs_watch, monitor, pipe, process, restore, wait, window};
 
 use crate::core::{Core, Message};
+
+/// How long the config must be left alone before it is read again (T20).
+const DEBOUNCE: Duration = Duration::from_millis(100);
 
 const USAGE: &str = "usage: wyndow [--config <path>] [--verbose]
        wyndow command <command...>
@@ -140,6 +145,7 @@ impl Events {
         server: Option<pipe::Setup>,
         record: PathBuf,
         timer: Timer,
+        config: PathBuf,
     ) -> Result<Events, String> {
         let (ready, started) = crossbeam_channel::bounded(1);
         let join = std::thread::Builder::new()
@@ -171,6 +177,13 @@ impl Events {
                     }
                 };
                 let mut registry = wait::Registry::default();
+                let changed = messages.clone();
+                let watched = fs_watch::watch(&mut registry, &config, DEBOUNCE, move || {
+                    let _ = changed.send(Message::Event(Event::ConfigChanged));
+                });
+                if let Err(error) = watched {
+                    log::warn!("{} is not watched: {error}", config.display());
+                }
                 let fired = messages.clone();
                 timer.register(&mut registry, move || {
                     let _ = fired.send(Message::Event(Event::Timer));
@@ -269,6 +282,7 @@ fn run(options: Options) -> ExitCode {
         server,
         record,
         timer.clone(),
+        config_path.clone(),
     ) {
         Ok(events) => events,
         Err(error) => return fail(&format!("cannot install the window hooks: {error}")),

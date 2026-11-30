@@ -9,8 +9,8 @@ use std::io;
 use windows::Win32::Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-    PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT,
+    DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_NOREMOVE,
+    PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage, WM_QUIT, WM_USER,
 };
 
 /// What a handler wants done with its handle after being called.
@@ -42,6 +42,14 @@ impl Registry {
             handler: Some(handler),
         });
     }
+}
+
+/// Creates the calling thread's message queue, so that others may post to it
+/// before [`run`] is reached.
+pub fn ensure_queue() {
+    let mut message = MSG::default();
+    // SAFETY: peeks at nothing, into a local.
+    let _ = unsafe { PeekMessageW(&mut message, None, WM_USER, WM_USER, PM_NOREMOVE) };
 }
 
 /// Blocks until `WM_QUIT`, dispatching messages and calling handlers.

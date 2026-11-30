@@ -2,6 +2,8 @@
 
 Path: D13. Format: YAML. The JSON Schema is generated from the Rust types (`cargo run -p wyndow -- schema > docs/config.schema.json`) and must be regenerated in any PR that changes a config type.
 
+The file is read again about 100 ms after it is saved (also by editors that save by renaming), and on `wm-reload-config`; `config_reload_commands` run after each successful reload. `ipc` changes need a restart.
+
 Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, toast once T32 exists) and ignored. Invalid values → the whole load fails; at startup Wyndow exits with the error, on hot reload it keeps the old config.
 
 ## GlazeWM keys
