@@ -32,9 +32,10 @@ window_rules:
     match:
       - window_process: { not_equals: wyndow-bench }
 keybindings:
-  - commands: ["resize --width +2%"]
+  # The split's axis depends on where the cursor is: resize on both.
+  - commands: ["resize --width +2% --height +2%"]
     bindings: ["ctrl+alt+shift+f9"]
-  - commands: ["resize --width -2%"]
+  - commands: ["resize --width -2% --height -2%"]
     bindings: ["ctrl+alt+shift+f10"]
 "#;
 
@@ -220,15 +221,22 @@ fn latency() -> Result<Vec<Check>, String> {
     let mut wm = Wm::start()?;
     open_windows(&test, &mut wm, 2)?;
     let mut samples = Vec::with_capacity(1000);
+    let start = wm.start;
     for press in 0..1000 {
         // Let the moves of the last press finish before listening again.
         while test.moved.recv_timeout(Duration::from_millis(2)).is_ok() {}
         let before = wm.ring.count();
         let key = if press % 2 == 0 { F9 } else { F10 };
         system::chord(&[CTRL, ALT, SHIFT, key])?;
+        // A test window reporting its new position ends the press: Wyndow has
+        // issued it, and the next press must not race it.
         test.moved
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| format!("press {press} moved nothing"))?;
+        wm.start = before;
+        let placed = wm.wait_for(|records| records.iter().any(|r| r.kind == Kind::Place as u64));
+        wm.start = start;
+        placed.map_err(|_| format!("press {press} issued no placement"))?;
         let records = wm.ring.since(before);
         let hotkey = records.iter().find(|r| r.kind == Kind::Hotkey as u64);
         let place = records.iter().find(|r| r.kind == Kind::Place as u64);
@@ -243,22 +251,23 @@ fn latency() -> Result<Vec<Check>, String> {
         ));
     }
 
-    // Command round trips over the pipe, without the CLI's process start.
+    let mut pipe = Pipe::open()?;
+    let mut round_trips = Vec::new();
+    for _ in 0..100 {
+        round_trips.push(pipe.round_trip(r#"{"query":"focused"}"#)?);
+    }
+    // Ten windows on each side of the switch (T12). Reported, not gated: the
+    // budget table has no row for it.
+    for workspace in [1, 2] {
+        wm.command(&format!("focus --workspace {workspace}"))?;
+        let already = if workspace == 1 { 2 } else { 0 };
+        open_windows(&test, &mut wm, 10 - already)?;
+    }
     let mut switches = Vec::new();
-    let mut pipe = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(wyndow_platform::pipe::NAME)
-        .map_err(|error| error.to_string())?;
-    let mut reader = std::io::BufReader::new(pipe.try_clone().map_err(|e| e.to_string())?);
-    for turn in 0..100 {
-        let name = if turn % 2 == 0 { "2" } else { "1" };
-        let started = Instant::now();
-        pipe.write_all(format!("{{\"command\":\"focus --workspace {name}\"}}\n").as_bytes())
-            .map_err(|error| error.to_string())?;
-        let mut reply = String::new();
-        std::io::BufRead::read_line(&mut reader, &mut reply).map_err(|e| e.to_string())?;
-        switches.push(started.elapsed().as_secs_f64() * 1000.0);
+    for turn in 0..40 {
+        let name = if turn % 2 == 0 { "1" } else { "2" };
+        let request = format!("{{\"command\":\"focus --workspace {name}\"}}");
+        switches.push(pipe.round_trip(&request)?);
     }
     Ok(vec![
         Check {
@@ -268,18 +277,65 @@ fn latency() -> Result<Vec<Check>, String> {
             unit: "ms",
         },
         Check {
-            name: "workspace switch over the pipe, median",
-            value: percentile(&mut switches, 50.0),
+            name: "IPC round trip, median",
+            value: percentile(&mut round_trips, 50.0),
             budget: 5.0,
             unit: "ms",
         },
+        Check {
+            name: "workspace switch, 10 windows a side, median (not gated)",
+            value: percentile(&mut switches, 50.0),
+            budget: f64::INFINITY,
+            unit: "ms",
+        },
     ])
+}
+
+/// One connection to the manager's pipe.
+struct Pipe {
+    writer: fs::File,
+    reader: std::io::BufReader<fs::File>,
+}
+
+impl Pipe {
+    fn open() -> Result<Pipe, String> {
+        let writer = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(wyndow_platform::pipe::NAME)
+            .map_err(|error| error.to_string())?;
+        let reader =
+            std::io::BufReader::new(writer.try_clone().map_err(|error| error.to_string())?);
+        Ok(Pipe { writer, reader })
+    }
+
+    /// Sends one request and returns the milliseconds until its reply.
+    fn round_trip(&mut self, request: &str) -> Result<f64, String> {
+        let started = Instant::now();
+        self.writer
+            .write_all(
+                format!(
+                    "{request}
+"
+                )
+                .as_bytes(),
+            )
+            .map_err(|error| error.to_string())?;
+        let mut reply = String::new();
+        std::io::BufRead::read_line(&mut self.reader, &mut reply)
+            .map_err(|error| error.to_string())?;
+        if !reply.starts_with("{\"") || reply.contains("\"ok\":false") {
+            return Err(format!("{request}: {reply}"));
+        }
+        Ok(started.elapsed().as_secs_f64() * 1000.0)
+    }
 }
 
 fn open_close() -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
     let mut wm = Wm::start()?;
     let mut samples = Vec::with_capacity(200);
+    let mut pipe = Pipe::open()?;
     for round in 0..200 {
         let before = wm.ring.count();
         let hwnd = test.open(false)?;
@@ -303,12 +359,20 @@ fn open_close() -> Result<Vec<Check>, String> {
             samples.push(milliseconds(place.ticks - shown.ticks));
         }
         test.close_all()?;
-        // Wait for the manager to hear of the close.
-        std::thread::sleep(Duration::from_millis(20));
+        // Wait until the manager has heard of the close and is idle again: a
+        // reply comes only once Core has finished what it was doing.
+        std::thread::sleep(Duration::from_millis(50));
+        pipe.round_trip(r#"{"query":"focused"}"#)?;
     }
     if samples.len() < 195 {
         return Err(format!("only {} of 200 windows were traced", samples.len()));
     }
+    println!(
+        "  shown to tiled: median {:.3} ms, p90 {:.3} ms, max {:.3} ms",
+        percentile(&mut samples, 50.0),
+        percentile(&mut samples, 90.0),
+        percentile(&mut samples, 100.0)
+    );
     Ok(vec![Check {
         name: "window shown to tiled, p99",
         value: percentile(&mut samples, 99.0),
@@ -331,6 +395,8 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
     let events = wm.ring.since(events_before).len();
 
     let mut input = 0.0;
+    // Wyndow names its threads; the system's pool and RPC threads have none.
+    let mut own = 0;
     let mut others = 0.0;
     for thread in &after.threads {
         let earlier = before
@@ -341,13 +407,17 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
         let rate = f64::from(thread.context_switches - earlier) / seconds as f64;
         let name = system::thread_name(thread.id);
         println!("  thread {} {name:8} {rate:.3} wakeups/s", thread.id);
+        own += usize::from(!name.is_empty());
         if name == "input" {
             input += rate;
         } else {
             others += rate;
         }
     }
-    println!("  window events from other processes during the run: {events}");
+    println!(
+        "  window events from other processes during the run: {events}; {} threads in all",
+        after.threads.len()
+    );
     let cpu = (after.cpu_100ns - before.cpu_100ns) as f64 / 1e7 / seconds as f64 * 100.0;
     Ok(vec![
         Check {
@@ -383,7 +453,7 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
         },
         Check {
             name: "Wyndow threads at idle",
-            value: after.threads.len() as f64,
+            value: own as f64,
             budget: 3.0,
             unit: "",
         },

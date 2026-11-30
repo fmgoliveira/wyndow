@@ -232,7 +232,7 @@ fn window_event(state: &mut State, event: u32, hwnd: Hwnd) {
             }
         }
     };
-    log::trace!("{out:?}");
+    log::debug!("{out:?}");
     (state.sink)(out);
 }
 

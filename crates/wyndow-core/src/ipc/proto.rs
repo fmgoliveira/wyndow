@@ -132,12 +132,18 @@ pub fn window(model: &Model, id: WindowId) -> Value {
     let window = &model.windows[id];
     let workspace = &model.workspaces[window.workspace];
     let focused = model.focused_window() == Some(id);
-    let rect = model
-        .tiled_rects(window.workspace)
-        .iter()
-        .find(|(tiled, _)| *tiled == id)
-        .map(|(_, rect)| *rect)
-        .unwrap_or(window.floating_rect);
+    let screen = &model.monitors[workspace.monitor];
+    let rect = match window.state {
+        WindowState::Fullscreen { maximized, .. } if maximized && window.maximizable => {
+            screen.work_area
+        }
+        WindowState::Fullscreen { .. } => screen.rect,
+        _ => model
+            .tiled_rects(window.workspace)
+            .iter()
+            .find(|(tiled, _)| *tiled == id)
+            .map_or(window.floating_rect, |(_, rect)| *rect),
+    };
     let display = if window.state.kind() == StateKind::Minimized {
         "minimized"
     } else if model.is_displayed(window.workspace) {

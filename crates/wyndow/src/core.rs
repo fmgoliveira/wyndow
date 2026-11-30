@@ -639,7 +639,14 @@ impl Core {
                 Effect::Uncloak(hwnd) => self.guard.uncloak(hwnd),
                 Effect::Cloak(hwnd) => self.guard.cloak(hwnd),
                 Effect::SetOnTop(hwnd, on_top) => self.guard.set_topmost(hwnd, on_top),
-                Effect::Focus(target) => shell::focus(target.unwrap_or_else(window::desktop)),
+                Effect::Focus(target) => {
+                    let target = target.unwrap_or_else(window::desktop);
+                    // Asking again costs 15 ms or more on a window just opened,
+                    // which usually has the focus already.
+                    if window::foreground() != target {
+                        shell::focus(target);
+                    }
+                }
                 Effect::CursorTo(point) => cursor::set_position(point),
                 Effect::Event(change) => changes.push(change),
             }

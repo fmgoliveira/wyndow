@@ -5,23 +5,25 @@
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
+use std::mem::ManuallyDrop;
 
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 
 use crate::window::{self, Hwnd};
 
 thread_local! {
-    static LIST: RefCell<Option<ITaskbarList>> = const { RefCell::new(None) };
+    // `ManuallyDrop`: see `cloak`.
+    static LIST: RefCell<Option<ManuallyDrop<ITaskbarList>>> = const { RefCell::new(None) };
 }
 
 fn create() -> windows::core::Result<ITaskbarList> {
     // SAFETY: plain COM calls.
     unsafe {
         // Fails harmlessly if the thread already initialised COM.
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let list: ITaskbarList = CoCreateInstance(&TaskbarList, None, CLSCTX_ALL)?;
         list.HrInit()?;
         Ok(list)
@@ -35,7 +37,7 @@ pub fn set_visible(hwnd: Hwnd, visible: bool) {
         let mut fresh = false;
         loop {
             if list.is_none() {
-                *list = Some(create()?);
+                *list = Some(ManuallyDrop::new(create()?));
                 fresh = true;
             }
             let Some(taskbar) = list.as_ref() else {
@@ -50,7 +52,7 @@ pub fn set_visible(hwnd: Hwnd, visible: bool) {
                 }
             };
             match result {
-                Err(_) if !fresh => *list = None,
+                Err(_) if !fresh => drop(list.take().map(ManuallyDrop::into_inner)),
                 result => return result,
             }
         }

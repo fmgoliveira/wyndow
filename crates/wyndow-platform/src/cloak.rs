@@ -9,11 +9,12 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 use std::ptr::null_mut;
 
 use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IServiceProvider,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, IServiceProvider,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindowAsync};
 use windows::core::{Error, GUID, HRESULT, IUnknown, Interface, Result};
@@ -32,7 +33,9 @@ type GetViewForHwnd = unsafe extern "system" fn(*mut c_void, HWND, *mut *mut c_v
 type SetCloak = unsafe extern "system" fn(*mut c_void, u32, i32) -> HRESULT;
 
 thread_local! {
-    static SHELL: RefCell<Option<IUnknown>> = const { RefCell::new(None) };
+    // `ManuallyDrop`: a thread-local destructor runs under the loader lock,
+    // where releasing a proxy to another process can hang the exit.
+    static SHELL: RefCell<Option<ManuallyDrop<IUnknown>>> = const { RefCell::new(None) };
     /// Windows hidden by the fallback, to be shown again rather than uncloaked.
     static HIDDEN: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
 }
@@ -41,7 +44,7 @@ fn view_collection() -> Result<IUnknown> {
     // SAFETY: plain COM calls; the out pointer is checked before use.
     unsafe {
         // Fails harmlessly if the thread already initialised COM.
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let shell: IServiceProvider = CoCreateInstance(&CLSID_IMMERSIVE_SHELL, None, CLSCTX_ALL)?;
         let mut views = null_mut();
         (shell.vtable().QueryService)(
@@ -91,14 +94,14 @@ fn through_shell(hwnd: Hwnd, cloaked: bool) -> Result<()> {
         let mut fresh = false;
         loop {
             if shell.is_none() {
-                *shell = Some(view_collection()?);
+                *shell = Some(ManuallyDrop::new(view_collection()?));
                 fresh = true;
             }
             let Some(views) = shell.as_ref() else {
                 return Err(Error::from_hresult(E_FAIL));
             };
             match set_cloak(views, hwnd, cloaked) {
-                Err(_) if !fresh => *shell = None,
+                Err(_) if !fresh => drop(shell.take().map(ManuallyDrop::into_inner)),
                 result => return result,
             }
         }
