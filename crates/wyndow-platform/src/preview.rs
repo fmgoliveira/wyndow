@@ -35,6 +35,7 @@ use windows::core::w;
 use wyndow_core::geom::Rect;
 
 use crate::dwm;
+use crate::sign::{self, Drawn, Sign};
 use crate::thumbnail::Thumbnail;
 use crate::wait::{Keep, Registry};
 use crate::window::{self, Hwnd};
@@ -79,6 +80,7 @@ impl Drop for Handle {
 struct Wanted {
     previews: Vec<Preview>,
     backdrop: Option<Backdrop>,
+    signs: Vec<Sign>,
 }
 
 struct Shared {
@@ -126,6 +128,7 @@ type Clicked = Box<dyn Fn(Hwnd)>;
 struct Stage {
     shown: Vec<Shown>,
     backdrop: Option<(Backdrop, Shown)>,
+    signs: Vec<(Sign, Drawn)>,
     clicked: Option<Clicked>,
 }
 
@@ -155,6 +158,11 @@ impl Previews {
         (window != 0).then_some(Hwnd(window))
     }
 
+    /// Makes Wyndow's own drawings on screen exactly these (T32).
+    pub fn signs(&self, wanted: Vec<Sign>) {
+        self.change(|all| all.signs = wanted);
+    }
+
     fn change(&self, change: impl FnOnce(&mut Wanted)) {
         change(&mut self.0.wanted.lock().unwrap_or_else(PoisonError::into_inner));
         // SAFETY: both handles are open as long as `self`.
@@ -180,6 +188,7 @@ impl Previews {
                     .clone();
                 apply(&wanted.previews);
                 let window = apply_backdrop(wanted.backdrop);
+                apply_signs(&wanted.signs);
                 shared.backdrop.store(window, Ordering::Release);
                 // SAFETY: the handle lives as long as `shared`.
                 let _ = unsafe { SetEvent(shared.applied.0) };
@@ -187,6 +196,19 @@ impl Previews {
             }),
         );
     }
+}
+
+/// Keeps the signs that have not changed and draws the rest anew.
+fn apply_signs(wanted: &[Sign]) {
+    let mut had = STAGE.with_borrow_mut(|stage| std::mem::take(&mut stage.signs));
+    let signs = wanted
+        .iter()
+        .filter_map(|sign| match had.iter().position(|(was, _)| was == sign) {
+            Some(at) => Some(had.swap_remove(at)),
+            None => sign::draw(sign).map(|drawn| (sign.clone(), drawn)),
+        })
+        .collect();
+    STAGE.with_borrow_mut(|stage| stage.signs = signs);
 }
 
 /// The backdrop's window afterwards, 0 for none.

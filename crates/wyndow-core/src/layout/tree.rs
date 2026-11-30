@@ -453,6 +453,32 @@ impl Tree {
         }
     }
 
+    /// The border that resizing `window` along `axis` moves: a line of no
+    /// width between the split's two sides, and the first side's share.
+    pub fn resize_border(
+        &self,
+        window: WindowId,
+        axis: Axis,
+        work_area: Rect,
+        gaps: &Gaps,
+    ) -> Option<(Rect, f32)> {
+        let (split, _) = self.ancestor(window, axis, None)?;
+        let rect = self.node_rect(split, gaps.inside(work_area), gaps.inner);
+        let (_, first, _, second) = self.split_rect(split, rect, gaps.inner, self.constrained())?;
+        Some(match axis {
+            Axis::Horizontal => {
+                let x = (first.right() + second.x) / 2;
+                let share = first.w as f32 / (first.w + second.w).max(1) as f32;
+                (Rect::new(x, rect.y, 0, rect.h), share)
+            }
+            Axis::Vertical => {
+                let y = (first.bottom() + second.y) / 2;
+                let share = first.h as f32 / (first.h + second.h).max(1) as f32;
+                (Rect::new(rect.x, y, rect.w, 0), share)
+            }
+        })
+    }
+
     fn shift(&mut self, split: NodeId, work_area: Rect, gaps: &Gaps, pixels: i32) -> bool {
         let rect = self.node_rect(split, gaps.inside(work_area), gaps.inner);
         let Kind::Split { axis, ratio, .. } = self.nodes[split].kind else {

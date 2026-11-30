@@ -17,6 +17,7 @@ pub mod preview;
 pub mod process;
 pub mod restore;
 pub mod shell;
+pub mod sign;
 pub mod socket;
 pub mod taskbar;
 pub mod thumbnail;

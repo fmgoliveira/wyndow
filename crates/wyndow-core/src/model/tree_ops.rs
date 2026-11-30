@@ -4,6 +4,7 @@
 use super::{Model, ModelEvent, StateKind, WorkspaceId};
 use crate::geom::{Axis, Direction, Rect};
 use crate::layout::{Tiling, WindowId};
+use smallvec::SmallVec;
 
 /// Where the next window goes: on `side` of `target`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,52 @@ impl Model {
         };
         self.presel = Some(Presel { target, side });
         true
+    }
+
+    /// The part of the screen the next window would take, for the presel
+    /// indicator (T32).
+    pub fn presel_rect(&self) -> Option<Rect> {
+        let presel = self.presel?;
+        let workspace = self.windows.get(presel.target)?.workspace;
+        if !self.is_displayed(workspace) {
+            return None;
+        }
+        let rect = self.rect_of(workspace, presel.target)?;
+        let ratio = self.config.layout.default_split_ratio;
+        // The ratio is the left or top half's share.
+        let first = |extent: i32| (extent as f32 * ratio).round() as i32;
+        Some(match presel.side {
+            Direction::Left => Rect::new(rect.x, rect.y, first(rect.w), rect.h),
+            Direction::Up => Rect::new(rect.x, rect.y, rect.w, first(rect.h)),
+            Direction::Right => {
+                let left = first(rect.w);
+                Rect::new(rect.x + left, rect.y, rect.w - left, rect.h)
+            }
+            Direction::Down => {
+                let top = first(rect.h);
+                Rect::new(rect.x, rect.y + top, rect.w, rect.h - top)
+            }
+        })
+    }
+
+    /// The borders that resizing the focused window would move, one for width
+    /// and one for height, as lines of no width with the first side's share.
+    pub fn resize_borders(&self) -> SmallVec<[(Rect, f32); 2]> {
+        let mut borders = SmallVec::new();
+        let Some(window) = self
+            .focused_window()
+            .filter(|id| self.windows[*id].state.kind() == StateKind::Tiling)
+        else {
+            return borders;
+        };
+        let workspace = self.windows[window].workspace;
+        let ws = &self.workspaces[workspace];
+        let area = self.area(workspace);
+        let gaps = self.gaps(ws.monitor);
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            borders.extend(ws.tiling.resize_border(window, axis, area, &gaps));
+        }
+        borders
     }
 
     pub fn cancel_presel(&mut self) {

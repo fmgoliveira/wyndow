@@ -90,7 +90,7 @@ overlays:
   resize_guide: true
   binding_mode_pill: true
   scroll_previews: true
-  toasts: errors             # errors | all | none
+  toasts: errors             # errors (failed reloads and warnings) | all (also success) | none
 
 ipc:
   pipe: true                 # \\.\pipe\wyndow             (T13)

@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use super::{Gaps, Rects, WindowId};
 use crate::config::raw::CenterFocused;
-use crate::geom::{Direction, Point, Rect};
+use crate::geom::{Axis, Direction, Point, Rect};
 
 /// The narrowest and widest a column gets, as shares of the work area.
 pub const MIN_WIDTH: f32 = 0.1;
@@ -440,6 +440,37 @@ impl Strip {
         let pixels = if edge == Some(row) { pixels } else { -pixels };
         if let Some(above) = edge {
             self.shift(window, above, pixels, work_area, gaps);
+        }
+    }
+
+    /// As [`super::Tree::resize_border`]: the column's right edge with its
+    /// share of the viewport, or the border within the stack.
+    pub fn resize_border(
+        &self,
+        window: WindowId,
+        axis: Axis,
+        work_area: Rect,
+        gaps: &Gaps,
+    ) -> Option<(Rect, f32)> {
+        let (column, row) = self.find(window)?;
+        let rects = self.compute(work_area, gaps);
+        let of = |id: WindowId| rects.iter().find(|(of, _)| *of == id).map(|(_, r)| *r);
+        match axis {
+            Axis::Horizontal => {
+                let rect = of(window)?;
+                let x = (rect.right() + gaps.inner / 2).min(work_area.right());
+                let line = Rect::new(x, work_area.y, 0, work_area.h);
+                Some((line, self.columns[column].width))
+            }
+            Axis::Vertical => {
+                let above = self.edge_pair(window, row)?;
+                let tiles = &self.columns[column].tiles;
+                let upper = of(tiles[above].window)?;
+                let lower = of(tiles.get(above + 1)?.window)?;
+                let y = (upper.bottom() + lower.y) / 2;
+                let share = upper.h as f32 / (upper.h + lower.h).max(1) as f32;
+                Some((Rect::new(upper.x, y, upper.w, 0), share))
+            }
         }
     }
 
