@@ -1089,3 +1089,25 @@ fn a_dragged_window_moves_to_an_empty_monitor_and_splits_a_full_one() {
     model.commit();
     assert_eq!(rect_of(&model, b), Rect::new(960, 0, 960, 1040));
 }
+
+#[test]
+fn a_rule_sends_a_settling_newcomer_to_a_scratchpad() {
+    let mut model = model(PADS, 1);
+    let a = open(&mut model, 1);
+    model.cursor = Point { x: 1900, y: 500 };
+    let b = model.manage(new_window(2), Neighbourhood::Cursor).unwrap();
+    // As Core does: the window's rules run, then its settle begins.
+    assert!(model.move_to_scratchpad(b, "term"));
+    model.begin_settle(b, 0);
+    model.commit();
+    model.release(b, 200);
+    model.commit();
+    assert!(
+        model.is_cloaked(b),
+        "hidden until the scratchpad is asked for"
+    );
+    assert_eq!(model.focused_window(), Some(a));
+    toggled(&mut model, "term");
+    assert!(!model.is_cloaked(b));
+    assert_eq!(rect_of(&model, b), Rect::new(480, 260, 960, 520));
+}
