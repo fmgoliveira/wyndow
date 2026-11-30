@@ -346,8 +346,16 @@ impl Stage {
         }
         let from = Pose::from_values(track.timeline.value()).visible();
         let to = job.to.visible();
+        // Proxies made before the job was clipped to one monitor.
+        if let Some(clip) = job.clip {
+            let overlays = &self.overlays;
+            track.proxies.retain(|(at, _)| overlays[*at].area() == clip);
+        }
         for (at, overlay) in self.overlays.iter().enumerate() {
             let area = overlay.area();
+            if job.clip.is_some_and(|clip| clip != area) {
+                continue;
+            }
             let crosses = intersection(from, area).is_some() || intersection(to, area).is_some();
             if crosses
                 && !track.proxies.iter().any(|(of, _)| *of == at)

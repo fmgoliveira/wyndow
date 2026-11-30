@@ -6,6 +6,7 @@ use crate::command::AnimationMode;
 use crate::config::raw::SwitchStyle;
 use crate::config::theme::EventAnim;
 use crate::geom::Rect;
+use crate::layout::strip::{self, Visibility};
 use crate::model::{Effect, Hwnd, Model, MonitorId, Placement, WindowState, WorkspaceId};
 
 /// UWP windows keep their old layout while cloaked
@@ -13,13 +14,32 @@ use crate::model::{Effect, Hwnd, Model, MonitorId, Placement, WindowState, Works
 const UWP_CLASS: &str = "ApplicationFrameWindow";
 
 /// The workspace a monitor was showing before a commit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub monitor: MonitorId,
     pub workspace: WorkspaceId,
     /// Its position in the config, kept because the workspace may be gone by
     /// the time it is asked for.
     pub order: usize,
+    /// A scrolling workspace's viewport as it was.
+    pub strip: Option<Viewed>,
+}
+
+/// Where a strip's windows were, in or out of view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Viewed {
+    pub offset: i32,
+    pub rects: Vec<(Hwnd, Rect)>,
+}
+
+fn viewed(model: &Model, workspace: WorkspaceId) -> Option<Viewed> {
+    let offset = model.workspaces.get(workspace)?.tiling.strip()?.offset();
+    let rects = model
+        .tiled_rects(workspace)
+        .into_iter()
+        .map(|(id, rect)| (model.windows[id].hwnd, rect))
+        .collect();
+    Some(Viewed { offset, rects })
 }
 
 pub fn shown(model: &Model) -> Vec<Shown> {
@@ -32,6 +52,7 @@ pub fn shown(model: &Model) -> Vec<Shown> {
                 monitor,
                 workspace,
                 order: model.workspaces.get(workspace)?.order,
+                strip: viewed(model, workspace),
             })
         })
         .collect()
@@ -54,6 +75,9 @@ pub struct Scene<'a> {
 /// The jobs for a commit's effects. Everything not named here happens at once.
 pub fn plan(scene: &Scene, effects: &[Effect]) -> Vec<AnimJob> {
     let mut jobs: Vec<AnimJob> = Vec::new();
+    for entry in scene.before {
+        scrolled(scene, entry, &mut jobs);
+    }
     for effect in effects {
         let hwnd = match *effect {
             Effect::Place(hwnd, _) | Effect::Uncloak(hwnd) | Effect::Cloak(hwnd) => hwnd,
@@ -67,6 +91,66 @@ pub fn plan(scene: &Scene, effects: &[Effect]) -> Vec<AnimJob> {
         }
     }
     jobs
+}
+
+/// The jobs of a strip that stayed on screen while its columns moved (T31).
+/// Positions are the strip's own: a column slides out of view and into it,
+/// clipped to its monitor, though its window never leaves it.
+fn scrolled(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
+    let model = scene.model;
+    if model.displayed(entry.monitor) != Some(entry.workspace) {
+        return;
+    }
+    let (Some(old), Some(new)) = (&entry.strip, viewed(model, entry.workspace)) else {
+        return;
+    };
+    let area = model.monitors[entry.monitor].work_area;
+    for &(hwnd, to) in &new.rects {
+        let Some(&(_, from)) = old.rects.iter().find(|(of, _)| *of == hwnd) else {
+            continue;
+        };
+        let was = strip::visibility(from, area);
+        let now = strip::visibility(to, area);
+        if from == to || (was == Visibility::Hidden && now == Visibility::Hidden) {
+            continue;
+        }
+        if (scene.running)(hwnd) == Some(Kind::Close) || (scene.opening)(hwnd) {
+            continue;
+        }
+        let Some((AnimationMode::Proxy, _)) = mode(model, hwnd) else {
+            continue;
+        };
+        if model
+            .window_by_hwnd(hwnd)
+            .is_none_or(|id| model.is_pending(id))
+        {
+            continue;
+        }
+        let name = if (from.w, from.h) != (to.w, to.h) {
+            "window_resize"
+        } else if old.offset != new.offset {
+            "scroll"
+        } else {
+            "window_move"
+        };
+        let Some((_, motion)) = event(model, name) else {
+            continue;
+        };
+        let kind = match (was, now) {
+            (_, Visibility::Partial | Visibility::Hidden) => Kind::SwitchOut,
+            (Visibility::Full, Visibility::Full) => Kind::Move,
+            _ => Kind::SwitchIn,
+        };
+        jobs.push(AnimJob {
+            hwnd,
+            kind,
+            from: Pose::at(from),
+            to: Pose::at(to),
+            motion,
+            direct: false,
+            clip: Some(area),
+        });
+    }
 }
 
 /// Whether the window may be animated at all, and how.
@@ -124,13 +208,14 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         .find(|entry| entry.monitor == monitor)
         .filter(|entry| Some(entry.workspace) != now_shown);
 
-    let build = |kind, from: Pose, to: Pose, motion| AnimJob {
+    let build = |kind, from: Pose, to: Pose, motion, clip| AnimJob {
         hwnd,
         kind,
         from,
         to,
         motion,
         direct: mode == AnimationMode::Direct,
+        clip,
     };
 
     if let Some(left) = switched
@@ -146,6 +231,8 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
             return None;
         }
         let area = model.monitors[monitor].rect;
+        // Sliding away must not show on the next monitor.
+        let clip = Some(model.monitors[monitor].work_area);
         let arriving = model.workspaces.get(now_shown?)?.order;
         // Later in the config comes in from the right, or from below.
         let sign = if arriving > left.order { 1 } else { -1 };
@@ -165,6 +252,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
                 Pose::at(from),
                 away(from, -sign),
                 motion,
+                clip,
             ))
         } else {
             Some(build(
@@ -172,6 +260,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
                 away(target, sign),
                 Pose::at(target),
                 motion,
+                clip,
             ))
         };
     }
@@ -187,7 +276,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
             opacity,
             scale,
         };
-        return Some(build(Kind::Open, from, Pose::at(target), motion));
+        return Some(build(Kind::Open, from, Pose::at(target), motion, None));
     }
 
     if hides || shows || model.is_pending(id) || !matches!(placed, Some(Placement::Rect(_))) {
@@ -203,7 +292,13 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         "window_resize"
     };
     let (_, motion) = event(model, name)?;
-    Some(build(Kind::Move, Pose::at(from), Pose::at(target), motion))
+    Some(build(
+        Kind::Move,
+        Pose::at(from),
+        Pose::at(target),
+        motion,
+        None,
+    ))
 }
 
 /// The job for the `close` command, if the window can be animated.
@@ -230,6 +325,7 @@ pub fn close(model: &Model, hwnd: Hwnd, visual: &dyn Fn(Hwnd) -> Option<Rect>) -
         },
         motion,
         direct: false,
+        clip: None,
     })
 }
 

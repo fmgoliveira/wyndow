@@ -22,6 +22,7 @@ use wyndow_platform::hooks::Filter;
 use wyndow_platform::input::Input;
 use wyndow_platform::pipe::{ClientId, Incoming, Outbox};
 use wyndow_platform::place::Batch;
+use wyndow_platform::preview::{Preview, Previews};
 use wyndow_platform::restore::Guard;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
@@ -29,7 +30,7 @@ use wyndow_platform::{cloak, cursor, monitor, shell, window};
 use crate::animator::{Animator, Done};
 use crate::effects::Effects;
 use crate::motion::{Ended, Motions};
-use crate::{reload, trace};
+use crate::{previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
@@ -81,6 +82,9 @@ pub struct Core {
     /// Back from sleep or the lock screen: apply everything again when the
     /// display configuration is reported.
     resumed: bool,
+    /// The edge previews of the scrolling strips, and what they were last told.
+    previews: Previews,
+    shown_previews: Vec<Preview>,
     /// Armed for the next window to settle.
     timer: Timer,
     armed: Option<u64>,
@@ -95,6 +99,7 @@ pub struct Core {
 }
 
 impl Core {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         config: Arc<Config>,
         config_path: PathBuf,
@@ -102,6 +107,7 @@ impl Core {
         filter: Filter,
         outbox: Option<Outbox>,
         timer: Timer,
+        previews: Previews,
     ) -> Core {
         filter.set_follow_cursor(config.general.focus_follows_cursor);
         let mut guard = guard;
@@ -128,6 +134,8 @@ impl Core {
             placed: Vec::with_capacity(64),
             resumed: false,
             timer,
+            previews,
+            shown_previews: Vec::new(),
             armed: None,
             epoch: Instant::now(),
             seen: HashSet::new(),
@@ -231,6 +239,7 @@ impl Core {
             }
         }
         self.motion.shut_down();
+        self.previews.set(Vec::new());
         // Show everything again. Windows stay where they are.
         let hidden: Vec<Hwnd> = self.model.cloaked_windows().collect();
         for hwnd in hidden {
@@ -497,6 +506,14 @@ impl Core {
                     self.model.moved_by_user(id, frame.visual);
                 }
             }
+            // Focusing it scrolls its column into view.
+            Event::PreviewClicked(hwnd) => {
+                if let Some(id) = self.model.window_by_hwnd(hwnd) {
+                    self.model.focus_window(id);
+                    // The cursor is already there.
+                    self.model.cancel_cursor_jump();
+                }
+            }
             Event::LocationChanged(hwnd) => self.location_changed(hwnd),
             Event::TitleChanged(hwnd) => {
                 if let Some(id) = self.model.window_by_hwnd(hwnd) {
@@ -630,7 +647,28 @@ impl Core {
         }
     }
 
+    /// Brings the edge previews of the scrolling strips up to date (D8). A
+    /// monitor with something still moving has none; `ending` has stopped.
+    fn sync_previews(&mut self, ending: Option<Hwnd>) {
+        let wanted = if self.model.config().overlays.scroll_previews {
+            let motion = &self.motion;
+            previews::wanted(&self.model, |hwnd| {
+                Some(hwnd) != ending && motion.is_running(hwnd)
+            })
+        } else {
+            Vec::new()
+        };
+        if wanted != self.shown_previews {
+            self.previews.set(wanted.clone());
+            self.shown_previews = wanted;
+        }
+    }
+
     fn animation_done(&mut self, done: Done) {
+        // A column that has just left shows its preview before its proxy goes.
+        if self.motion.ends_hidden(done) {
+            self.sync_previews(Some(done.hwnd));
+        }
         let now = self.now();
         match self.motion.done(done, now, &mut self.guard) {
             Ended::Nothing => {}
@@ -985,6 +1023,7 @@ impl Core {
                 window::close(hwnd);
             }
         }
+        self.sync_previews(None);
         if !jobs.is_empty() {
             self.motion.go();
         }

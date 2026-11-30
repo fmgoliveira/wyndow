@@ -2,7 +2,7 @@
 
 #![allow(unsafe_code)]
 
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE,
     DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmRegisterThumbnail, DwmUnregisterThumbnail,
@@ -27,8 +27,13 @@ pub struct Thumbnail(isize);
 
 impl Thumbnail {
     pub fn register(overlay: &Overlay, source: Hwnd) -> Option<Thumbnail> {
-        // SAFETY: the overlay is live; a stale source returns an error.
-        match unsafe { DwmRegisterThumbnail(overlay.window, window::raw(source)) } {
+        Thumbnail::register_into(overlay.window, source)
+    }
+
+    pub(crate) fn register_into(destination: HWND, source: Hwnd) -> Option<Thumbnail> {
+        // SAFETY: the destination is ours and live; a stale source returns an
+        // error.
+        match unsafe { DwmRegisterThumbnail(destination, window::raw(source)) } {
             Ok(id) => Some(Thumbnail(id)),
             Err(error) => {
                 log::debug!("thumbnail of {:#x}: {error}", source.0);

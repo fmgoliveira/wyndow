@@ -289,6 +289,13 @@ impl Motions {
         }
     }
 
+    /// Whether the job `done` reports leaves its window hidden.
+    pub fn ends_hidden(&self, done: Done) -> bool {
+        self.running
+            .get(&done.hwnd)
+            .is_some_and(|job| job.generation == done.generation && job.kind == Kind::SwitchOut)
+    }
+
     /// A job ran to its end.
     pub fn done(&mut self, done: Done, now: u64, guard: &mut Guard) -> Ended {
         let Some(job) = self.running.get(&done.hwnd).copied() else {

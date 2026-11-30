@@ -13,6 +13,7 @@ pub mod monitor;
 pub mod overlay;
 pub mod pipe;
 pub mod place;
+pub mod preview;
 pub mod process;
 pub mod restore;
 pub mod shell;

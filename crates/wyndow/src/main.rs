@@ -10,6 +10,7 @@ mod core;
 mod effects;
 mod logger;
 mod motion;
+mod previews;
 mod reload;
 mod trace;
 
@@ -26,6 +27,7 @@ use wyndow_core::config::{self, Config};
 use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::Input;
+use wyndow_platform::preview::Previews;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::{fs_watch, monitor, pipe, process, restore, socket, wait, window};
 
@@ -147,6 +149,7 @@ struct Events {
 }
 
 impl Events {
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         messages: Sender<Message>,
         filter: Filter,
@@ -155,6 +158,7 @@ impl Events {
         record: PathBuf,
         timer: Timer,
         config: PathBuf,
+        previews: Previews,
     ) -> Result<Events, String> {
         let (ready, started) = crossbeam_channel::bounded(1);
         let join = std::thread::Builder::new()
@@ -194,6 +198,10 @@ impl Events {
                 if let Err(error) = watched {
                     log::warn!("{} is not watched: {error}", config.display());
                 }
+                let clicked = messages.clone();
+                previews.register(&mut registry, move |hwnd| {
+                    let _ = clicked.send(Message::Event(Event::PreviewClicked(hwnd)));
+                });
                 let fired = messages.clone();
                 timer.register(&mut registry, move || {
                     let _ = fired.send(Message::Event(Event::Timer));
@@ -307,6 +315,10 @@ fn run(options: Options) -> ExitCode {
         Ok(timer) => timer,
         Err(error) => return fail(&format!("cannot create a timer: {error}")),
     };
+    let previews = match Previews::new() {
+        Ok(previews) => previews,
+        Err(error) => return fail(&format!("cannot create an event: {error}")),
+    };
     // Hooks go in before the windows are listed, so none is missed.
     let events = match Events::spawn(
         messages.clone(),
@@ -316,6 +328,7 @@ fn run(options: Options) -> ExitCode {
         record,
         timer.clone(),
         config_path.clone(),
+        previews.clone(),
     ) {
         Ok(events) => events,
         Err(error) => return fail(&format!("cannot install the window hooks: {error}")),
@@ -326,7 +339,15 @@ fn run(options: Options) -> ExitCode {
         Arc::new(move |done| finished.try_send(Message::AnimDone(done)).is_ok()),
         filter.clone(),
     );
-    let mut core = Core::new(config.clone(), config_path, guard, filter, outbox, timer);
+    let mut core = Core::new(
+        config.clone(),
+        config_path,
+        guard,
+        filter,
+        outbox,
+        timer,
+        previews,
+    );
     core.attach_animator(animator);
     if let Some(outbox) = glazewm_outbox {
         core.attach_glazewm(outbox);
