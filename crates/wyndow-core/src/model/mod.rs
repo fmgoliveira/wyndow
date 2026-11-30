@@ -134,6 +134,8 @@ pub struct Window {
     serial: u64,
     /// A `settle` rule's values for this window.
     pub settle: Option<crate::command::SettleArgs>,
+    /// A `set-animation` rule's choice.
+    pub animation: crate::command::AnimationMode,
     /// Hidden, holding its place, until its size settles.
     pending: bool,
     /// Another window took the focus while this one was settling.

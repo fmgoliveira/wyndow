@@ -1,5 +1,6 @@
 //! Pure logic of Wyndow. No Win32.
 
+pub mod anim;
 pub mod bindings;
 pub mod command;
 pub mod config;
