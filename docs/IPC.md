@@ -10,6 +10,7 @@ Each message is one line of UTF-8 JSON ending in `\n`. A client may send any num
 wyndow command <command...>      # e.g. wyndow command focus --direction left
 wyndow query <what>
 wyndow subscribe <event...>      # prints one line per event until interrupted
+wyndow debug window [--hwnd <n>] # what Wyndow knows about a window, laid out to be read
 ```
 
 Each prints the reply line, and exits with code 1 on an error or when Wyndow is not running. `wyndow.exe` has no console window of its own, so PowerShell does not wait for it unless its output is used: pipe it (`wyndow query windows | ConvertFrom-Json`) or end it with `| Out-String` when the exit code matters.
@@ -51,6 +52,23 @@ Any command of `docs/CONFIG.md#commands`, acting on the focused window. The repl
 {"query": "config_path"}
 {"ok": true, "data": {"configPath": "C:\\Users\\me\\.config\\wyndow\\config.yaml"}}
 ```
+
+### `debug_window`
+
+The window `handle` names (a number; the CLI also takes `0x…`), else the one under the cursor. For writing window rules.
+
+```json
+{"query": "debug_window", "handle": 197204}
+{"ok": true, "data": {"handle": 197204, "processName": "zen", "processId": 4242, "className": "MozillaWindowClass", "title": "…",
+  "style": "0x14cf0000", "exStyle": "0x00000100", "elevated": false,
+  "verdict": "managed", "reason": "it is managed",
+  "rules": [{"rule": "window_rules[2]", "match": ["process equals \"zen\""], "commands": ["…"], "ran": true}],
+  "currentRect": {"x": 0, "y": 0, "width": 960, "height": 1040}, "targetRect": {"x": 0, "y": 0, "width": 960, "height": 1040},
+  "state": {"type": "tiling"}, "workspace": "1", "pending": false, "cloaked": false, "minSize": [0, 0],
+  "history": [{"msAgo": 912, "event": "managed", "width": 1280, "height": 900}]}}
+```
+
+`verdict` is `managed`, `ignored` (by a rule, named in `reason`), `left` (and `reason` says why), `elevated` or `not yet managed`. `history` holds the last ten settle and enforce events, oldest first: `managed`, `settling`, `resized`, `settled`, `put_back`, `accepted`, `too_large`. A window that is not managed has no `state`, `workspace`, `targetRect` and the other fields about one.
 
 ### `subscribe`
 

@@ -8,6 +8,8 @@ mod cli;
 mod commands;
 mod core;
 mod effects;
+mod history;
+mod inspect;
 mod logger;
 mod motion;
 mod previews;
@@ -44,6 +46,7 @@ const USAGE: &str = "usage: wyndow [--config <path>] [--verbose]
        wyndow command <command...>
        wyndow query <monitors|workspaces|windows|focused|binding_modes|config_path>
        wyndow subscribe <event...>
+       wyndow debug window [--hwnd <n>]
        wyndow recover
        wyndow schema";
 
@@ -54,6 +57,7 @@ fn main() -> ExitCode {
         Some("command") => cli::command(&arguments[1..]),
         Some("query") => cli::query(&arguments[1..]),
         Some("subscribe") => cli::subscribe(&arguments[1..]),
+        Some("debug") => cli::debug(&arguments[1..]),
         Some("schema") => print(&config::schema::json()),
         Some("recover") => recover(),
         _ => match Options::parse(&arguments) {

@@ -9,6 +9,12 @@ use crate::config::Commands;
 pub struct Regex(regex_lite::Regex);
 
 impl Regex {
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Regex {
     pub fn new(source: &str) -> Result<Regex, String> {
         regex_lite::Regex::new(source)
             .map(Regex)
@@ -72,6 +78,29 @@ pub struct Matcher {
 impl Matcher {
     pub fn is_empty(&self) -> bool {
         self.process.is_none() && self.class.is_none() && self.title.is_none()
+    }
+
+    /// As `process equals "zen", title regex ".*"`.
+    pub fn describe(&self) -> String {
+        [
+            ("process", &self.process),
+            ("class", &self.class),
+            ("title", &self.title),
+        ]
+        .into_iter()
+        .filter_map(|(key, pattern)| {
+            let (how, what) = match pattern.as_ref()? {
+                Pattern::Equals(text) => ("equals", text.as_str()),
+                Pattern::Includes(text) => ("includes", text.as_str()),
+                Pattern::NotEquals(text) => ("not_equals", text.as_str()),
+                Pattern::Regex(regex) => ("regex", regex.as_str()),
+                Pattern::NotRegex(regex) => ("not_regex", regex.as_str()),
+                Pattern::Never => ("invalid regex", ""),
+            };
+            Some(format!("{key} {how} {what:?}"))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
     }
 
     pub fn is_match(&self, window: WindowFacts<'_>) -> bool {

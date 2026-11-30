@@ -61,6 +61,48 @@ pub fn command(words: &[String]) -> ExitCode {
     request(&json!({ "command": words.join(" ") }), false)
 }
 
+/// `debug window [--hwnd <n>]`: the report, laid out to be read.
+pub fn debug(words: &[String]) -> ExitCode {
+    const USAGE: &str = "usage: wyndow debug window [--hwnd <n>]";
+    let handle = match words {
+        [what] if what == "window" => None,
+        [what, flag, value] if what == "window" && flag == "--hwnd" => {
+            let parsed = match value.strip_prefix("0x") {
+                Some(hex) => isize::from_str_radix(hex, 16),
+                None => value.parse(),
+            };
+            match parsed {
+                Ok(handle) => Some(handle),
+                Err(_) => return fail(USAGE),
+            }
+        }
+        _ => return fail(USAGE),
+    };
+    let body = match handle {
+        Some(handle) => json!({ "query": "debug_window", "handle": handle }),
+        None => json!({ "query": "debug_window" }),
+    };
+    let Ok(mut pipe) = connect() else {
+        return fail("wyndow is not running");
+    };
+    if let Err(error) = pipe.write_all(format!("{body}\n").as_bytes()) {
+        return fail(&error.to_string());
+    }
+    let Some(Ok(reply)) = BufReader::new(pipe).lines().next() else {
+        return fail("wyndow closed the connection");
+    };
+    let Ok(reply) = serde_json::from_str::<Value>(&reply) else {
+        return fail("wyndow's reply is not JSON");
+    };
+    if reply["ok"] != Value::Bool(true) {
+        return fail(reply["error"].as_str().unwrap_or("the request failed"));
+    }
+    match serde_json::to_string_pretty(&reply["data"]) {
+        Ok(text) if writeln!(std::io::stdout(), "{text}").is_ok() => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    }
+}
+
 pub fn query(words: &[String]) -> ExitCode {
     match words {
         [what] => request(&json!({ "query": what }), false),
