@@ -24,6 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::Win32::UI::WindowsAndMessaging::{
     HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETDRAGFULLWINDOWS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
 use windows::core::w;
 use wyndow_core::geom::{Point, Rect};
 use wyndow_platform::monitor;
@@ -275,6 +278,21 @@ pub fn drag(from: Point, to: Point, held: impl FnOnce()) -> Result<(), String> {
     pause(300);
     held();
     send(button(MOUSEEVENTF_LEFTUP))
+}
+
+/// Windows' "Show window contents while dragging".
+pub fn drags_full_windows() -> bool {
+    let mut enabled = windows::core::BOOL(1);
+    // SAFETY: this action writes one BOOL.
+    let result = unsafe {
+        SystemParametersInfoW(
+            SPI_GETDRAGFULLWINDOWS,
+            0,
+            Some((&raw mut enabled).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    result.is_err() || enabled.as_bool()
 }
 
 /// A left click at a screen point.
