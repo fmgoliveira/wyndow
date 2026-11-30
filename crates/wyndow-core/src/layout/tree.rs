@@ -320,6 +320,35 @@ impl Tree {
         found
     }
 
+    /// The axis of the split that holds `window`; `None` if it is alone.
+    pub fn parent_axis(&self, window: WindowId) -> Option<Axis> {
+        let parent = self.nodes[self.leaf(window)?].parent;
+        match self.nodes.get(parent)?.kind {
+            Kind::Split { axis, .. } => Some(axis),
+            Kind::Leaf(_) => None,
+        }
+    }
+
+    /// Gives each split the ratio of the windows on its two sides, so that all
+    /// windows get the same area (as far as the ratio limits allow).
+    pub fn equalize(&mut self) {
+        if !self.root.is_null() {
+            self.equalize_under(self.root);
+        }
+    }
+
+    /// Returns how many windows are under `node`.
+    fn equalize_under(&mut self, node: NodeId) -> u16 {
+        let Kind::Split { a, b, .. } = self.nodes[node].kind else {
+            return 1;
+        };
+        let (first, second) = (self.equalize_under(a), self.equalize_under(b));
+        if let Kind::Split { ratio, .. } = &mut self.nodes[node].kind {
+            *ratio = (f32::from(first) / f32::from(first + second)).clamp(MIN_RATIO, MAX_RATIO);
+        }
+        first + second
+    }
+
     /// Flips the axis of the split that holds `window`. False if it is alone.
     pub fn rotate(&mut self, window: WindowId) -> bool {
         let Some(leaf) = self.leaf(window) else {

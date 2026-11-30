@@ -129,7 +129,7 @@ fn commands_without_a_window_or_a_task_fail() {
     for command in [
         "close",
         "toggle-floating",
-        "equalize",
+        "toggle-tiling-direction",
         "presel --direction left",
     ] {
         let command: Command = command.parse().unwrap();

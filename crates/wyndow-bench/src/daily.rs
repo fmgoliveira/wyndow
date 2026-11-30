@@ -61,6 +61,10 @@ pub fn run() -> Result<Vec<Check>, String> {
         within(second, || visual(first).is_ok_and(|r| r.w > 640)).is_some(),
     );
     let area = visual(first)?;
+    check(
+        "a settled window has the focus",
+        within(second, || window::foreground() == first).is_some(),
+    );
 
     wm.command("presel --direction right")?;
     let wide = area.w * 7 / 10;

@@ -2,7 +2,7 @@
 //! and moving a tiled window onto the next monitor.
 
 use super::{Model, ModelEvent, StateKind, WorkspaceId};
-use crate::geom::{Direction, Rect};
+use crate::geom::{Axis, Direction, Rect};
 use crate::layout::WindowId;
 
 /// Where the next window goes: on `side` of `target`.
@@ -70,6 +70,32 @@ impl Model {
             self.presel = None;
         }
         inserted
+    }
+
+    /// `toggle-tiling-direction`: a presel across the focused window's parent
+    /// split, right or below. Asked again, it is taken back. A lone window
+    /// counts as split side by side. False unless a tiled window is focused.
+    pub fn toggle_tiling_direction(&mut self) -> bool {
+        let Some(target) = self.focused_window() else {
+            return false;
+        };
+        let workspace = self.windows[target].workspace;
+        let side = match self.workspaces[workspace].tree.parent_axis(target) {
+            Some(Axis::Vertical) => Direction::Right,
+            Some(Axis::Horizontal) | None => Direction::Down,
+        };
+        if self.presel == Some(Presel { target, side }) {
+            self.presel = None;
+            return true;
+        }
+        self.preselect(side)
+    }
+
+    /// `equalize`: every tile of the focused workspace the same share.
+    pub fn equalize(&mut self) {
+        let workspace = self.focused_workspace;
+        self.workspaces[workspace].tree.equalize();
+        self.events.push(ModelEvent::LayoutChanged(workspace));
     }
 
     /// `rotate`: flips the axis of the split holding `window`.

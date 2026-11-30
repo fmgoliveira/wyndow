@@ -24,11 +24,25 @@ fn rgb(color: Color) -> (u8, u8, u8) {
     (color.r, color.g, color.b)
 }
 
+/// Windows borders have no alpha: a translucent colour is mixed over `under`.
+fn mixed(color: Color, under: Color) -> Color {
+    let share = u32::from(color.a);
+    let mix = |over: u8, under: u8| {
+        ((u32::from(over) * share + u32::from(under) * (255 - share) + 127) / 255) as u8
+    };
+    Color {
+        r: mix(color.r, under.r),
+        g: mix(color.g, under.g),
+        b: mix(color.b, under.b),
+        a: u8::MAX,
+    }
+}
+
 fn look(config: &Config, state: WindowState, focused: bool) -> Look {
     let theme = &config.theme;
     let (border, hide_title_bar, opacity) = if focused {
         let color = if matches!(state, WindowState::Floating { .. }) {
-            theme.color.floating
+            mixed(theme.color.floating, theme.color.inactive)
         } else {
             theme.color.accent
         };
@@ -44,13 +58,16 @@ fn look(config: &Config, state: WindowState, focused: bool) -> Look {
             theme.opacity_unfocused,
         )
     };
-    let corner = config
-        .corner_style_enabled
-        .then_some(match theme.corner_style {
-            CornerStyle::Square => Corner::Square,
-            CornerStyle::Rounded => Corner::Rounded,
-            CornerStyle::SmallRounded => Corner::SmallRounded,
-        });
+    let corner = if focused {
+        config.focused_corner
+    } else {
+        config.other_corner
+    }
+    .map(|style| match style {
+        CornerStyle::Square => Corner::Square,
+        CornerStyle::Rounded => Corner::Rounded,
+        CornerStyle::SmallRounded => Corner::SmallRounded,
+    });
     let alpha = (opacity < 1.0).then(|| (opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
     Look {
         border,
@@ -126,6 +143,32 @@ mod tests {
             (focused.corner, focused.alpha, focused.hide_title_bar),
             (None, None, false)
         );
+    }
+
+    #[test]
+    fn a_floating_border_mixes_accent_with_inactive() {
+        let text = include_str!("../../../docs/reference/glazewm-config.yaml");
+        let config = wyndow_core::config::load(text).unwrap().config;
+        let floating = WindowState::Floating {
+            centered: true,
+            on_top: false,
+        };
+        // 60 % #8dbcff over #a1a1a1.
+        assert_eq!(
+            look(&config, floating, true).border,
+            Some((0x95, 0xb1, 0xd9))
+        );
+    }
+
+    #[test]
+    fn corners_follow_each_focus_state() {
+        let yaml = "window_effects:
+  focused_window: {corner_style: {enabled: true, style: square}}
+  other_windows: {corner_style: {enabled: true, style: small_rounded}}";
+        let config = wyndow_core::config::load(yaml).unwrap().config;
+        let corner = |focused| look(&config, WindowState::Tiling, focused).corner;
+        assert_eq!(corner(true), Some(Corner::Square));
+        assert_eq!(corner(false), Some(Corner::SmallRounded));
     }
 
     #[test]

@@ -779,3 +779,56 @@ fn a_pending_window_that_closes_is_forgotten() {
     model.unmanage(new);
     assert_eq!(model.next_settle_deadline(), None);
 }
+
+#[test]
+fn settling_does_not_take_the_focus_back() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    let (new, _) = open_unsettled(&mut model, 2);
+    // A click on the other window.
+    model.foreground_moved(Hwnd(1));
+    model.focused(model.window_by_hwnd(Hwnd(1)).unwrap());
+    model.commit();
+    model.release(new, 150);
+    let effects = model.commit();
+    assert!(effects.contains(&Effect::Uncloak(Hwnd(2))));
+    assert!(focuses(&effects).is_empty());
+}
+
+#[test]
+fn equalize_shares_the_workspace_evenly() {
+    let mut model = model("", 1);
+    // 1 | (2 | 3): halves of halves.
+    for hwnd in 1..=3 {
+        open(&mut model, hwnd);
+    }
+    model.equalize();
+    insta::assert_compact_debug_snapshot!(
+        rects(&model, model.focused_workspace()),
+        @"[(1, 0, 0, 640, 1040), (2, 640, 0, 640, 1040), (3, 1280, 0, 640, 1040)]"
+    );
+}
+
+#[test]
+fn toggling_the_direction_presels_across_and_back() {
+    let mut model = model("", 1);
+    let lone = open(&mut model, 1);
+    assert!(model.toggle_tiling_direction());
+    assert_eq!(
+        model.presel(),
+        Some(Presel {
+            target: lone,
+            side: Direction::Down
+        })
+    );
+    assert!(model.toggle_tiling_direction());
+    assert_eq!(model.presel(), None);
+    // Side by side, so the next goes below; stacked, so it goes right.
+    let second = open(&mut model, 2);
+    model.toggle_tiling_direction();
+    assert_eq!(model.presel().map(|p| p.side), Some(Direction::Down));
+    model.cancel_presel();
+    model.rotate(second);
+    model.toggle_tiling_direction();
+    assert_eq!(model.presel().map(|p| p.side), Some(Direction::Right));
+}
