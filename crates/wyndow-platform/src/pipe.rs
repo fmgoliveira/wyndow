@@ -53,11 +53,11 @@ pub enum Incoming {
     Closed(ClientId),
 }
 
-enum Outgoing {
+pub(crate) enum Outgoing {
     Send(ClientId, Vec<u8>),
 }
 
-struct Event(HANDLE);
+pub(crate) struct Event(pub(crate) HANDLE);
 
 // SAFETY: an event handle may be used from any thread.
 unsafe impl Send for Event {}
@@ -65,7 +65,7 @@ unsafe impl Send for Event {}
 unsafe impl Sync for Event {}
 
 impl Event {
-    fn new(manual_reset: bool) -> windows::core::Result<Event> {
+    pub(crate) fn new(manual_reset: bool) -> windows::core::Result<Event> {
         // SAFETY: an unnamed event.
         unsafe { CreateEventW(None, manual_reset, false, PCWSTR::null()) }.map(Event)
     }
@@ -91,9 +91,7 @@ pub struct Outbox {
 }
 
 impl Outbox {
-    /// `line` gets its newline here.
-    pub fn send(&self, client: ClientId, mut line: Vec<u8>) {
-        line.push(b'\n');
+    pub fn send(&self, client: ClientId, line: Vec<u8>) {
         if self.queue.send(Outgoing::Send(client, line)).is_ok() {
             self.wake.set();
         }
@@ -102,10 +100,11 @@ impl Outbox {
 
 /// What the server needs to start, made on any thread.
 pub struct Setup {
-    queue: Receiver<Outgoing>,
-    wake: Arc<Event>,
+    pub(crate) queue: Receiver<Outgoing>,
+    pub(crate) wake: Arc<Event>,
 }
 
+/// An outbox and what its server needs, for the pipe or the socket.
 pub fn channel() -> io::Result<(Outbox, Setup)> {
     let (sender, receiver) = crossbeam_channel::unbounded();
     // Auto reset: one wake drains the queue.
@@ -455,7 +454,9 @@ impl Server {
         }
     }
 
-    fn queue(&mut self, client: ClientId, message: Vec<u8>) {
+    /// `message` gets its newline here.
+    fn queue(&mut self, client: ClientId, mut message: Vec<u8>) {
+        message.push(b'\n');
         let index = (client & 0xff) as usize;
         if index >= self.instances.len() || self.id(index) != client {
             return;

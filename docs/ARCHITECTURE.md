@@ -73,4 +73,4 @@ Every budget is a CI gate from T15 on. Numbers are starting targets: T02/T03 mea
 | Binary | `wyndow.exe` ≤ 4 MB, release, LTO, stripped | CI artifact size |
 | Threads | 3 at idle, 4 while animating | Thread count check in the harness |
 
-Rules that keep them: no polling; no allocation on hot paths; one `DeferWindowPos` batch per layout; skip unchanged rects; filter `LOCATIONCHANGE` in the callback; heavy subsystems (GPU devices, overlays, WebSocket listener) start lazily and are released when idle.
+Rules that keep them: no polling; no allocation on hot paths; one `DeferWindowPos` batch per layout; skip unchanged rects; filter `LOCATIONCHANGE` in the callback; heavy subsystems (GPU devices, overlays) start lazily and are released when idle.

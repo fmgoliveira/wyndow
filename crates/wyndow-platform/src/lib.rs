@@ -14,6 +14,7 @@ pub mod place;
 pub mod process;
 pub mod restore;
 pub mod shell;
+pub mod socket;
 pub mod taskbar;
 pub mod timer;
 pub mod trace;
