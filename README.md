@@ -24,9 +24,9 @@ There is **no built-in bar**. For bars, Wyndow serves a [subset of GlazeWM's Web
 
 ## Install
 
-No release has been published yet, so for now [build from source](#build-from-source).
+Download the installer from the [releases page](https://github.com/fmgoliveira/wyndow/releases), or [build from source](#build-from-source).
 
-Releases come as an installer on the [releases page](https://github.com/fmgoliveira/wyndow/releases). It installs for your user only, needs no administrator rights, adds a Start menu entry and, unless you untick it, puts `wyndow` on your `PATH`. The installer is not signed, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**. Each release lists the installer's SHA-256 if you want to check the download.
+The installer installs for your user only, needs no administrator rights, adds a Start menu entry and, unless you untick it, puts `wyndow` on your `PATH`. The installer is not signed, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**. Each release lists the installer's SHA-256 if you want to check the download.
 
 ## First run
 
