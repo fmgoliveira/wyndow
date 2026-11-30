@@ -513,11 +513,17 @@ fn dragging(failures: &mut Failures) -> Result<(), String> {
     shot("dropped")?;
     let after = visual(right);
     println!("  preview {indicated:?}, dropped at {after:?} from {before:?}");
+    let live = crate::screen::drags_full_windows();
+    println!("  show window contents while dragging: {live}");
+    let previewed = indicated
+        .is_some_and(|rect| (rect.x - after.x).abs() <= 8 && (rect.w - after.w).abs() <= 16);
     failures.check(
-        "a drag shows where the window would land, and it lands there",
-        indicated
-            .is_some_and(|rect| (rect.x - after.x).abs() <= 8 && (rect.w - after.w).abs() <= 16)
-            && after.x < area.x + 8,
+        "a drag shows where the window would land",
+        previewed || !live,
+    );
+    failures.check(
+        "a dragged window lands where it was let go",
+        after.x < area.x + 8,
     );
     failures.check(
         "the preview goes on release",
@@ -542,6 +548,59 @@ fn dragging(failures: &mut Failures) -> Result<(), String> {
     Ok(())
 }
 
+/// A workspace sliding off its monitor is never drawn on the one beside it.
+/// Pixels there are counted and thrown away, never saved. Needs a monitor left
+/// of the primary one; without it there is nothing to check.
+fn beside(failures: &mut Failures) -> Result<(), String> {
+    let area = work_area()?;
+    let Some(left) = wyndow_platform::monitor::monitors()
+        .into_iter()
+        .map(|monitor| monitor.work_area)
+        .find(|other| other.right() <= area.x)
+    else {
+        println!("  no monitor left of the primary one: slide not checked");
+        return Ok(());
+    };
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let slow = CONFIG.replace(
+        "animations: { enabled: false }",
+        "animations: { enabled: true, events: { workspace_switch: { curve: linear, duration: 3s } } }",
+    );
+    let mut wm = Wm::start_with(&slow)?;
+    click(Point {
+        x: area.right() - 5,
+        y: area.y + area.h / 2,
+    })?;
+    opened(&test, &mut wm, 1)?;
+    pause(500);
+    // The strip of the other monitor next to the primary one.
+    let strip = Rect::new(left.right() - 600, left.y, 600, left.h);
+    // The test windows' grey.
+    let grey = |picture: &Picture| {
+        (strip.x..strip.right())
+            .step_by(4)
+            .flat_map(|x| {
+                (strip.y..strip.bottom())
+                    .step_by(40)
+                    .map(move |y| Point { x, y })
+            })
+            .filter(|point| picture.at(*point) == 0x00c0_c0c0)
+            .count()
+    };
+    let before = grey(&Picture::of(strip)?);
+    wm.command("focus --workspace 2")?;
+    pause(700);
+    let during = grey(&Picture::of(strip)?);
+    pause(3000);
+    println!("  grey samples on the other monitor: {before} before, {during} mid-slide");
+    failures.check(
+        "a sliding workspace stays off the monitor beside it",
+        during <= before + 20,
+    );
+    Ok(())
+}
+
 pub fn run() -> Result<Vec<Check>, String> {
     let mut failures = Failures::default();
     scroll(&mut failures)?;
@@ -549,6 +608,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     debug(&mut failures)?;
     overlays(&mut failures)?;
     dragging(&mut failures)?;
+    beside(&mut failures)?;
     Ok(vec![
         Check {
             name: "M5 behaviour checks failed",

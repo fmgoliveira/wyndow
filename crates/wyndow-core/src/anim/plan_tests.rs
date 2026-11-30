@@ -293,3 +293,48 @@ fn a_scratchpad_slides_in_from_its_edge_and_back() {
     assert_eq!(jobs[0].kind, Kind::SwitchOut);
     assert_eq!(jobs[0].to.rect.y, jobs[0].from.rect.y - 780);
 }
+
+#[test]
+fn a_switch_beside_another_monitor_stays_on_its_own() {
+    let config = Arc::new(
+        crate::config::load("workspaces: [{name: '1', bind_to_monitor: 1}, {name: '2', bind_to_monitor: 1}, {name: '3'}]")
+            .unwrap()
+            .config,
+    );
+    let monitor = |index: i32| MonitorInfo {
+        device: format!("\\\\.\\DISPLAY{}", index + 1),
+        rect: Rect::new(index * 1920, 0, 1920, 1080),
+        work_area: Rect::new(index * 1920, 0, 1920, 1040),
+        dpi: 96,
+        primary: index == 0,
+    };
+    let mut world = World::new(Model::new(config, vec![monitor(0), monitor(1)]));
+    let right = Rect::new(1920, 0, 1920, 1040);
+    // Opened with the cursor on the right monitor.
+    world.model.cursor = Point { x: 3000, y: 500 };
+    let window = NewWindow {
+        hwnd: Hwnd(1),
+        process: "app".into(),
+        class: "Class".into(),
+        title: String::new(),
+        rect: Rect::new(2000, 100, 800, 600),
+        resizable: true,
+        maximizable: true,
+        minimized: false,
+        maximized: false,
+    };
+    world.model.manage(window, Neighbourhood::Cursor);
+    let before = shown(&world.model);
+    world.step(&before, &[]);
+
+    // The old workspace leaves to the left, towards the other monitor: its
+    // proxy must not be drawn there.
+    let jobs = world.switch("2");
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].kind, Kind::SwitchOut);
+    assert!(jobs[0].to.rect.x < right.x);
+    assert_eq!(jobs[0].clip, Some(right));
+    let jobs = world.switch("1");
+    assert_eq!(jobs[0].kind, Kind::SwitchIn);
+    assert_eq!(jobs[0].clip, Some(right));
+}
