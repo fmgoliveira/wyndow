@@ -1,5 +1,5 @@
 # Pushing a tag `v<version>` publishes a GitHub release and submits it to winget.
-# Run by hand, it only builds the package and checks the manifests.
+# Run by hand, it only builds the installer and checks the manifests.
 # See docs/RELEASING.md.
 
 name: Release
@@ -43,15 +43,18 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p wyndow
 
-      - name: Package and fill the winget manifests
+      - name: Build the installer and fill the winget manifests
         shell: pwsh
         run: |
           $version = "${{ steps.meta.outputs.version }}"
-          $name = "wyndow-$version-x64.zip"
-          New-Item -ItemType Directory dist, stage | Out-Null
-          Copy-Item target/release/wyndow.exe, LICENSE, README.md stage
-          Copy-Item docs/examples/config.yaml stage/config.example.yaml
-          Compress-Archive -Path stage/* -DestinationPath "dist/$name"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup did not install" }
+          }
+          & $iscc "/DVersion=$version" packaging\installer\wyndow.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer did not build" }
+          $name = "wyndow-$version-x64-setup.exe"
           $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash
           "$hash  $name" | Set-Content "dist/$name.sha256"
           ./packaging/winget/fill.ps1 -Version $version -Sha256 $hash `

@@ -26,6 +26,8 @@ There is **no built-in bar**. For bars, Wyndow serves a [subset of GlazeWM's Web
 
 No release has been published yet, so for now [build from source](#build-from-source).
 
+Releases come as an installer on the [releases page](https://github.com/fmgoliveira/wyndow/releases). It installs for your user only, needs no administrator rights, adds a Start menu entry and, unless you untick it, puts `wyndow` on your `PATH`. The installer is not signed, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**. Each release lists the installer's SHA-256 if you want to check the download.
+
 ## First run
 
 Wyndow reads `%USERPROFILE%\.config\wyndow\config.yaml`.
@@ -37,6 +39,8 @@ Wyndow reads `%USERPROFILE%\.config\wyndow\config.yaml`.
   New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\wyndow" | Out-Null
   Invoke-WebRequest https://raw.githubusercontent.com/fmgoliveira/wyndow/main/docs/examples/config.yaml -OutFile "$env:USERPROFILE\.config\wyndow\config.yaml"
   ```
+
+The installer also puts the example config in `%LOCALAPPDATA%\Programs\Wyndow\config.example.yaml`.
 
 Then run `wyndow`. It has no window of its own, only a tray icon whose menu reloads the config, opens it, pauses Wyndow, sets **Start with Windows** (off by default) and exits.
 
@@ -109,11 +113,19 @@ cd wyndow
 cargo build --release -p wyndow
 ```
 
-The program is `target\release\wyndow.exe`, a single file you can copy anywhere.
+The program is `target\release\wyndow.exe`, a single file you can copy anywhere. [docs/RELEASING.md](docs/RELEASING.md#installer) says how to build the installer.
 
 ## Uninstall
 
-Turn off **Start with Windows** in the tray menu, choose **Exit**, then delete `wyndow.exe`. The config is in `%USERPROFILE%\.config\wyndow` and the log in `%LOCALAPPDATA%\wyndow`.
+Installed with the installer: uninstall **Wyndow** from Settings, Apps. It exits Wyndow and removes the program, its `PATH` entry and its Start with Windows setting.
+
+Built from source: turn off **Start with Windows** in the tray menu, choose **Exit**, then delete `wyndow.exe`.
+
+Either way the config stays in `%USERPROFILE%\.config\wyndow` and the log in `%LOCALAPPDATA%\wyndow`.
+
+## License
+
+[MIT](LICENSE).
 
 ## Contributing
 

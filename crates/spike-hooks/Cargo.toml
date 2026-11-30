@@ -3,6 +3,8 @@ name = "spike-hooks"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 windows = { version = "0.62", features = [

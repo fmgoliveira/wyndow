@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (not yet released)
 
 First public version.
 
@@ -11,3 +11,4 @@ First public version.
 - Overlays for presel, resizing, binding modes and errors.
 - Command line client, named-pipe IPC and a GlazeWM-compatible WebSocket for Nutch.
 - Tray icon, Start with Windows, and window restore after a crash.
+- Per-user installer.

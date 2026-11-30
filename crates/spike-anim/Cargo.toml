@@ -3,6 +3,8 @@ name = "spike-anim"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 spike-hooks = { path = "../spike-hooks" }

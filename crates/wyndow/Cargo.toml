@@ -3,6 +3,8 @@ name = "wyndow"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [features]
 # Trace spans for `wyndow-bench`; not in release builds by default.
