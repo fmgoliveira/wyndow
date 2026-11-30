@@ -8,7 +8,7 @@ Wyndow is one process with three blocking threads at idle (four while animating)
 |---|---|---|---|
 | `crates/wyndow` | bin `wyndow.exe` | `main`, thread wiring, CLI client (`wyndow command ...`, `wyndow query ...`, `wyndow debug window`) | No |
 | `crates/wyndow-core` | lib | Pure logic, no Win32: `model` (monitors, workspaces, windows, states), `layout` (tree and scroll strip to rects), `config` (types, YAML, GlazeWM shim, validation, schema), `command` (parser and AST), `rules` (window matching), `anim` (curves, springs, timelines), `ipc::proto` (message types) | No |
-| `crates/wyndow-platform` | lib | Every Win32/DWM/COM call behind safe wrappers: `window`, `monitor`, `cursor`, `place`, `cloak`, `restore`, `taskbar`, `hooks`, `wait`, `input`, `shell`, `pipe`, `process`, `trace`; later `dwm`, `thumbnail`, `composition`, `fs_watch`, `timer` | Yes, only here |
+| `crates/wyndow-platform` | lib | Every Win32/DWM/COM call behind safe wrappers: `window`, `monitor`, `cursor`, `place`, `cloak`, `restore`, `taskbar`, `hooks`, `wait`, `input`, `shell`, `pipe`, `process`, `trace`, `dwm`, `fs_watch`, `timer`; later `thumbnail`, `composition` | Yes, only here |
 | `crates/wyndow-bench` | bin | Perf harness (T15): spawns test windows, scripts input, writes JSON | Minimal, for test windows |
 
 `wyndow-core` builds and tests on any OS; CI runs everything on `windows-latest`.

@@ -12,10 +12,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
-    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SW_SHOWNORMAL, SWP_NOMOVE,
-    SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
-    WM_QUIT, WM_USER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetMessageW,
+    GetWindowLongPtrW, MINMAXINFO, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
+    RegisterClassW, SW_SHOWNORMAL, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_GETMINMAXINFO, WM_QUIT,
+    WM_USER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::w;
 use wyndow_platform::window::Hwnd;
@@ -34,6 +35,15 @@ unsafe extern "system" fn procedure(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_GETMINMAXINFO => {
+            // SAFETY: our own window.
+            let width = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as i32;
+            if width > 0 {
+                // SAFETY: the system passes a MINMAXINFO to fill in.
+                unsafe { (*(lparam.0 as *mut MINMAXINFO)).ptMinTrackSize.x = width };
+                return LRESULT(0);
+            }
+        }
         WM_WINDOWPOSCHANGED => MOVED.with_borrow(|moved| {
             if let Some(moved) = moved {
                 let _ = moved.send(Hwnd(hwnd.0 as isize));
@@ -50,7 +60,7 @@ unsafe extern "system" fn procedure(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-fn create(index: usize, resize_after_show: bool) -> Option<HWND> {
+fn create(index: usize, resize_after_show: bool, min_width: i32) -> Option<HWND> {
     let title: Vec<u16> = format!("wyndow-bench {index}\0").encode_utf16().collect();
     // SAFETY: the class is registered below and the title outlives the call.
     unsafe {
@@ -70,6 +80,7 @@ fn create(index: usize, resize_after_show: bool) -> Option<HWND> {
             None,
         )
         .ok()?;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, min_width as isize);
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         if resize_after_show {
             // As Firefox does: a second size once it is already visible.
@@ -104,7 +115,8 @@ fn run(ready: Sender<u32>, opened: Sender<Hwnd>, moved: Sender<Hwnd>) {
             match message.message {
                 OPEN if message.hwnd.0.is_null() => {
                     created += 1;
-                    if let Some(hwnd) = create(created, message.wParam.0 != 0) {
+                    let min_width = message.lParam.0 as i32;
+                    if let Some(hwnd) = create(created, message.wParam.0 != 0, min_width) {
                         windows.push(hwnd);
                         let _ = opened.send(Hwnd(hwnd.0 as isize));
                     }
@@ -149,27 +161,37 @@ impl TestWindows {
         })
     }
 
-    fn post(&self, message: u32, argument: usize) -> Result<(), String> {
+    fn post(&self, message: u32, argument: usize, second: isize) -> Result<(), String> {
         // SAFETY: a thread message with no pointers.
-        unsafe { PostThreadMessageW(self.thread, message, WPARAM(argument), LPARAM(0)) }
+        unsafe { PostThreadMessageW(self.thread, message, WPARAM(argument), LPARAM(second)) }
             .map_err(|error| error.to_string())
     }
 
     pub fn open(&self, resize_after_show: bool) -> Result<Hwnd, String> {
-        self.post(OPEN, usize::from(resize_after_show))?;
+        self.post(OPEN, usize::from(resize_after_show), 0)?;
+        self.next()
+    }
+
+    /// A window that refuses to be narrower than `min_width`.
+    pub fn open_min(&self, min_width: i32) -> Result<Hwnd, String> {
+        self.post(OPEN, 0, min_width as isize)?;
+        self.next()
+    }
+
+    fn next(&self) -> Result<Hwnd, String> {
         self.opened
             .recv_timeout(Duration::from_secs(5))
             .map_err(|error| format!("no test window: {error}"))
     }
 
     pub fn close_all(&self) -> Result<(), String> {
-        self.post(CLOSE_ALL, 0)
+        self.post(CLOSE_ALL, 0, 0)
     }
 }
 
 impl Drop for TestWindows {
     fn drop(&mut self) {
-        if self.post(WM_QUIT, 0).is_ok()
+        if self.post(WM_QUIT, 0, 0).is_ok()
             && let Some(join) = self.join.take()
         {
             let _ = join.join();

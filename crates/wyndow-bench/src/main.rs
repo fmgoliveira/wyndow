@@ -5,6 +5,7 @@
 //!
 //! Wyndow runs with a config that ignores every window but the harness's.
 
+mod daily;
 mod system;
 mod windows;
 
@@ -20,8 +21,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str =
-    "usage: wyndow-bench [idle|latency|open-close|settle|startup|layout|all] [--idle-seconds <n>]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|startup|layout|all] [--idle-seconds <n>]";
 
 const CONFIG: &str = r#"
 general:
@@ -573,8 +573,8 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .filter(|n| *n > 0)
                     .ok_or(USAGE)?;
             }
-            name
-            @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle" | "all") => {
+            name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle"
+            | "daily" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -588,6 +588,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
         "latency",
         "open-close",
         "settle",
+        "daily",
         "idle",
     ] {
         if what != "all" && what != name {
@@ -600,6 +601,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "latency" => latency()?,
             "open-close" => open_close()?,
             "settle" => settle()?,
+            "daily" => daily::run()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks)?;
