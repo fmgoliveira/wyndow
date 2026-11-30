@@ -12,7 +12,9 @@ use wyndow_core::config::{self, Commands, Config};
 use wyndow_core::event::Event;
 use wyndow_core::geom::Rect;
 use wyndow_core::layout::WindowId;
-use wyndow_core::model::{Effect, Hwnd, Model, Neighbourhood, NewWindow, Placement, WindowState};
+use wyndow_core::model::{
+    Effect, Enforce, Hwnd, Model, Neighbourhood, NewWindow, Placement, WindowState,
+};
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
 use wyndow_platform::hooks::Filter;
@@ -20,7 +22,8 @@ use wyndow_platform::input::Input;
 use wyndow_platform::pipe::{ClientId, Incoming, Outbox};
 use wyndow_platform::place::Batch;
 use wyndow_platform::restore::Guard;
-use wyndow_platform::{cursor, monitor, shell, window};
+use wyndow_platform::timer::Timer;
+use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
 use crate::trace;
 
@@ -63,6 +66,13 @@ pub struct Core {
     /// Back from sleep or the lock screen: apply everything again when the
     /// display configuration is reported.
     resumed: bool,
+    /// Armed for the next window to settle.
+    timer: Timer,
+    armed: Option<u64>,
+    /// What the model counts its milliseconds from.
+    epoch: Instant,
+    /// Windows managed before: shown again, they are not new.
+    seen: HashSet<Hwnd>,
     removed_at: Option<Instant>,
     /// The window being moved or resized with the mouse.
     dragging: Option<Hwnd>,
@@ -76,6 +86,7 @@ impl Core {
         guard: Guard,
         filter: Filter,
         outbox: Option<Outbox>,
+        timer: Timer,
     ) -> Core {
         filter.set_follow_cursor(config.general.focus_follows_cursor);
         let mut guard = guard;
@@ -96,6 +107,10 @@ impl Core {
             placed_at: HashMap::new(),
             placed: Vec::with_capacity(64),
             resumed: false,
+            timer,
+            armed: None,
+            epoch: Instant::now(),
+            seen: HashSet::new(),
             removed_at: None,
             dragging: None,
             exit: false,
@@ -137,8 +152,37 @@ impl Core {
                 Message::Pipe(incoming) => self.pipe(incoming),
             }
             self.apply();
+            self.arm_timer();
         }
         self.shut_down();
+    }
+
+    fn now(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn arm_timer(&mut self) {
+        let next = self.model.next_settle_deadline();
+        if next != self.armed {
+            self.armed = next;
+            let now = self.now();
+            self.timer
+                .set(next.map(|at| Duration::from_millis(at.saturating_sub(now))));
+        }
+    }
+
+    /// Places the new windows whose size has settled.
+    fn settle(&mut self) {
+        self.armed = None;
+        for id in self.model.settle_due(self.now()) {
+            let hwnd = self.model.windows[id].hwnd;
+            // Some close or hide again before ever settling.
+            if !window::exists(hwnd) || (!window::is_visible(hwnd) && !cloak::used_fallback(hwnd)) {
+                self.remove(id);
+            } else {
+                self.model.release(id, self.now());
+            }
+        }
     }
 
     fn shut_down(&mut self) {
@@ -225,6 +269,7 @@ impl Core {
         let rules = matching_commands(&config.window_rules, facts);
         // Watched either way, so its end is reported.
         self.filter.watch(hwnd);
+        let new_to_us = self.seen.insert(hwnd);
         if rules.first().is_some_and(|(_, c)| **c == Command::Ignore) {
             log::debug!("ignoring {:#x} ({})", hwnd.0, new.process);
             self.model.manage_ignored(new);
@@ -247,6 +292,9 @@ impl Core {
         }
         for (rule, command) in rules {
             self.run_rule(id, rule, command);
+        }
+        if at == Neighbourhood::Cursor && new_to_us {
+            self.model.begin_settle(id, self.now());
         }
     }
 
@@ -309,7 +357,9 @@ impl Core {
 
     fn event(&mut self, event: Event) {
         match event {
+            Event::Timer => self.settle(),
             Event::Destroyed(hwnd) => {
+                self.seen.remove(&hwnd);
                 if let Some(id) = self.model.window_by_hwnd(hwnd) {
                     self.remove(id);
                 }
@@ -334,7 +384,8 @@ impl Core {
             Event::Foreground(hwnd) => self.foreground(hwnd),
             Event::Hidden(hwnd) => {
                 if let Some(id) = self.model.window_by_hwnd(hwnd)
-                    && !self.model.is_cloaked(id)
+                    && (!self.model.is_cloaked(id)
+                        || (self.model.is_pending(id) && !cloak::used_fallback(hwnd)))
                     && !window::is_visible(hwnd)
                 {
                     self.remove(id);
@@ -365,7 +416,12 @@ impl Core {
                     self.model.unminimized(id);
                 }
             }
-            Event::MoveSizeStart(hwnd) => self.dragging = Some(hwnd),
+            Event::MoveSizeStart(hwnd) => {
+                self.dragging = Some(hwnd);
+                if let Some(id) = self.model.window_by_hwnd(hwnd) {
+                    self.model.stop_enforcing(id);
+                }
+            }
             Event::MoveSizeEnd(hwnd) => {
                 self.dragging = None;
                 if let Some(id) = self.model.window_by_hwnd(hwnd)
@@ -422,6 +478,10 @@ impl Core {
         let Some(id) = self.model.window_by_hwnd(hwnd) else {
             return;
         };
+        let now = self.now();
+        if self.model.settle_stirred(id, now) || self.enforce(id, hwnd, now) {
+            return;
+        }
         if self
             .placed_at
             .get(&hwnd)
@@ -447,6 +507,36 @@ impl Core {
                 self.model.moved_by_user(id, frame.visual);
             }
         }
+    }
+
+    /// Puts a freshly placed window back when it moves itself. True if the
+    /// report is dealt with.
+    fn enforce(&mut self, id: WindowId, hwnd: Hwnd, now: u64) -> bool {
+        if !self.model.is_enforced(id, now) || window::is_maximized(hwnd) {
+            return false;
+        }
+        let Some(Placement::Rect(target)) = self.model.applied(id) else {
+            return false;
+        };
+        let Some(frame) = window::frame_bounds(hwnd) else {
+            return false;
+        };
+        if frame.visual == target {
+            return true;
+        }
+        match self.model.strayed(id, now) {
+            Some(Enforce::PutBack) => self.model.reapply(id),
+            Some(Enforce::Accept) => {
+                log::debug!("{:#x} will not stay in its tile", hwnd.0);
+                self.model.placed_larger(
+                    hwnd,
+                    (target.w, target.h),
+                    (frame.visual.w, frame.visual.h),
+                );
+            }
+            None => return false,
+        }
+        true
     }
 
     fn run_commands(&mut self, commands: &Commands, subject: Option<WindowId>) {

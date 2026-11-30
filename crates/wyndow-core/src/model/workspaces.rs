@@ -328,7 +328,9 @@ impl Model {
     /// `wm-toggle-pause`.
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
-        if !self.paused {
+        if self.paused {
+            self.abandon_settling();
+        } else {
             self.redraw();
         }
         self.events.push(ModelEvent::PausedChanged);
@@ -342,7 +344,9 @@ impl Model {
         let shown: Vec<Effect> = self
             .windows
             .iter()
-            .filter(|(_, w)| w.state != WindowState::Ignored && self.is_displayed(w.workspace))
+            .filter(|(_, w)| {
+                w.state != WindowState::Ignored && !w.pending && self.is_displayed(w.workspace)
+            })
             .map(|(_, w)| Effect::Uncloak(w.hwnd))
             .collect();
         self.actions.extend(shown);

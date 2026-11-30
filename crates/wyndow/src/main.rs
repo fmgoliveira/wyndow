@@ -20,6 +20,7 @@ use wyndow_core::config::{self, Config};
 use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::Input;
+use wyndow_platform::timer::Timer;
 use wyndow_platform::{monitor, pipe, process, restore, wait, window};
 
 use crate::core::{Core, Message};
@@ -138,6 +139,7 @@ impl Events {
         filter: Filter,
         server: Option<pipe::Setup>,
         record: PathBuf,
+        timer: Timer,
     ) -> Result<Events, String> {
         let (ready, started) = crossbeam_channel::bounded(1);
         let join = std::thread::Builder::new()
@@ -169,6 +171,10 @@ impl Events {
                     }
                 };
                 let mut registry = wait::Registry::default();
+                let fired = messages.clone();
+                timer.register(&mut registry, move || {
+                    let _ = fired.send(Message::Event(Event::Timer));
+                });
                 if let Some(setup) = server {
                     let served = pipe::serve(
                         &mut registry,
@@ -252,13 +258,23 @@ fn run(options: Options) -> ExitCode {
         }
         None => (None, None),
     };
+    let timer = match Timer::new() {
+        Ok(timer) => timer,
+        Err(error) => return fail(&format!("cannot create a timer: {error}")),
+    };
     // Hooks go in before the windows are listed, so none is missed.
-    let events = match Events::spawn(messages.clone(), filter.clone(), server, record) {
+    let events = match Events::spawn(
+        messages.clone(),
+        filter.clone(),
+        server,
+        record,
+        timer.clone(),
+    ) {
         Ok(events) => events,
         Err(error) => return fail(&format!("cannot install the window hooks: {error}")),
     };
 
-    let mut core = Core::new(config.clone(), config_path, guard, filter, outbox);
+    let mut core = Core::new(config.clone(), config_path, guard, filter, outbox, timer);
     let bound = messages.clone();
     let input = Input::spawn(
         active_table(&config, &[], false),

@@ -87,6 +87,35 @@ pub struct BindingMode {
     pub keybindings: Vec<Keybinding>,
 }
 
+/// `window_behavior.settle`, or a rule's `settle` command over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settle {
+    pub ms: u32,
+    pub max_ms: u32,
+    pub enforce_ms: u32,
+    pub enforce_retries: u32,
+}
+
+impl Settle {
+    pub fn with(self, args: crate::command::SettleArgs) -> Settle {
+        Settle {
+            ms: args.ms,
+            max_ms: args.max.unwrap_or(self.max_ms),
+            enforce_ms: args.enforce.unwrap_or(self.enforce_ms),
+            enforce_retries: args.retries.unwrap_or(self.enforce_retries),
+        }
+    }
+
+    fn compile(raw: raw::Settle) -> Settle {
+        Settle {
+            ms: raw.ms.unwrap_or(150),
+            max_ms: raw.max_ms.unwrap_or(800),
+            enforce_ms: raw.enforce_ms.unwrap_or(2000),
+            enforce_retries: raw.enforce_retries.unwrap_or(3),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Layout {
     pub split: raw::SplitMode,
@@ -118,6 +147,7 @@ pub struct Config {
     pub initial_state: raw::InitialState,
     pub floating: raw::FloatingDefaults,
     pub fullscreen: raw::FullscreenDefaults,
+    pub settle: Settle,
     pub workspaces: Vec<WorkspaceConfig>,
     pub window_rules: Vec<WindowRule>,
     pub keybindings: Vec<Keybinding>,
@@ -489,6 +519,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         initial_state: raw.window_behavior.initial_state,
         floating: raw.window_behavior.state_defaults.floating,
         fullscreen: raw.window_behavior.state_defaults.fullscreen,
+        settle: Settle::compile(raw.window_behavior.settle),
         workspaces,
         window_rules,
         keybindings,
