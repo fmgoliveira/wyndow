@@ -8,6 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use wyndow_core::geom::Rect;
 
+use crate::monitor;
 use crate::window::{self, Hwnd};
 
 const FLAGS: SET_WINDOW_POS_FLAGS =
@@ -18,6 +19,10 @@ pub struct Move {
     pub hwnd: Hwnd,
     /// The rect passed to `SetWindowPos`.
     pub outer: Rect,
+    /// The visible frame asked for.
+    pub target: Rect,
+    /// It crosses to a monitor of another DPI.
+    rescaled: bool,
 }
 
 /// Collects moves, then applies them together. Reuse it: `push` does not
@@ -54,6 +59,8 @@ impl Batch {
         let queued = Move {
             hwnd,
             outer: frame.outer_for(target),
+            target,
+            rescaled: monitor::dpi_at(frame.visual) != monitor::dpi_at(target),
         };
         self.moves.push(queued);
         Some(queued)
@@ -63,7 +70,9 @@ impl Batch {
         self.moves.is_empty()
     }
 
-    pub fn apply(&mut self) {
+    /// Moves the queued windows. `correcting` is told of each second move,
+    /// before it is made.
+    pub fn apply(&mut self, mut correcting: impl FnMut(Move)) {
         // A hung window would stall the whole batch: it moves when it wakes.
         self.moves.retain(|queued| {
             // SAFETY: plain query.
@@ -80,6 +89,22 @@ impl Batch {
             for queued in &self.moves {
                 move_one(*queued, FLAGS);
             }
+        }
+        // A window that changed DPI has invisible borders of another width,
+        // and may have resized itself on the way: place it once more.
+        for queued in self.moves.iter().filter(|queued| queued.rescaled) {
+            let Some(frame) = window::frame_bounds(queued.hwnd) else {
+                continue;
+            };
+            if frame.visual == queued.target {
+                continue;
+            }
+            let again = Move {
+                outer: frame.outer_for(queued.target),
+                ..*queued
+            };
+            correcting(again);
+            move_one(again, FLAGS);
         }
         self.moves.clear();
     }

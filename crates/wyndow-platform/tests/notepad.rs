@@ -65,7 +65,7 @@ fn notepad_is_read_and_placed() {
     let target = Rect::new(area.work_area.x + 100, area.work_area.y + 80, 900, 600);
     let mut batch = Batch::new();
     assert!(batch.push(hwnd, target).is_some());
-    batch.apply();
+    batch.apply(|_| {});
     let visual = wait_for("the rect", || {
         let visual = window::frame_bounds(hwnd)?.visual;
         let close = |a: i32, b: i32| (a - b).abs() <= 1;
