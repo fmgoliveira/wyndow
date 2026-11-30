@@ -48,7 +48,7 @@ pub struct Position {
     was_first: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Tree {
     nodes: SlotMap<NodeId, Node>,
     root: NodeId,

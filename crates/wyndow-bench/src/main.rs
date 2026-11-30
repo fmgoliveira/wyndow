@@ -84,6 +84,24 @@ struct Wm {
     exe: PathBuf,
 }
 
+/// With several monitors, binds the two workspaces that are switched between
+/// to the primary one, where the test windows open; the others get a third.
+fn on_one_monitor(yaml: &str) -> String {
+    const PAIR: &str = "workspaces: [{ name: \"1\" }, { name: \"2\" }]";
+    let mut monitors = wyndow_platform::monitor::monitors();
+    monitors.sort_by_key(|monitor| (monitor.rect.x, monitor.rect.y));
+    let primary = monitors.iter().position(|monitor| monitor.primary);
+    match primary {
+        Some(at) if monitors.len() > 1 => yaml.replace(
+            PAIR,
+            &format!(
+                "workspaces: [{{ name: \"1\", bind_to_monitor: {at} }},                  {{ name: \"2\", bind_to_monitor: {at} }}, {{ name: \"3\" }}]"
+            ),
+        ),
+        _ => yaml.to_owned(),
+    }
+}
+
 fn exe_dir() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     exe.parent()
@@ -106,7 +124,7 @@ impl Wm {
             ));
         }
         let config = std::env::temp_dir().join("wyndow-bench-config.yaml");
-        fs::write(&config, yaml).map_err(|error| error.to_string())?;
+        fs::write(&config, on_one_monitor(yaml)).map_err(|error| error.to_string())?;
         let ring = Ring::open().map_err(|error| error.to_string())?;
         let start = ring.count();
         let child = Command::new(&exe)

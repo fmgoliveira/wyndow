@@ -120,6 +120,8 @@ Scrolling workspaces (`layout: scroll`, or `toggle-layout`): a new window is a c
 
 Scratchpads: `move --scratchpad <n>`, as a command or in a rule, puts a window in one without showing it; `toggle-scratchpad --name <n>` shows it centred on the focused monitor at its `size`, sliding from its `edge`, and hides it again. One is shown at a time, and an empty one is not shown. While it has the focus, new windows open in it. Windows leave it by `move --workspace`. With `hide_on_focus_loss` (the default) it hides when the focus goes elsewhere; asking for the workspace behind it also goes back there. It is not one of the numbered workspaces: `focus --workspace`, the `workspaces` query and the GlazeWM WebSocket leave it out.
 
+Dragging a tiled window by its title bar re-inserts it: where it would land is shown, splitting the tile under the cursor (as the others stand once it has left) on the half the cursor is in, and letting go puts it there, on any monitor. Let go over a workspace with no windows, it moves there; anywhere else it goes back. A floating window just moves.
+
 Window effects: `corner_style` applies per focus state, as in GlazeWM (a `theme:` `corner.style` covers both). Windows borders have no transparency, so a focused floating window's `color.floating` is mixed over `color.inactive`.
 
 `layout.split` decides where a new window goes in the tile under the cursor. `dwindle`: a wide tile splits side by side and a tall one stacked, and the new window takes the half the cursor is in. `proportional`: the edge nearest the cursor, relative to the tile's size, picks side and axis. `longest`: split along the longer side, new window right or bottom.

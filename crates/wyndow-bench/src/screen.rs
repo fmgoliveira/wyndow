@@ -238,6 +238,45 @@ pub fn raise(window: wyndow_platform::window::Hwnd) {
     }
 }
 
+/// Holds the left button at `from` and moves to `to` in steps, calls `held`
+/// there, and lets go.
+pub fn drag(from: Point, to: Point, held: impl FnOnce()) -> Result<(), String> {
+    let button = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+    let to_cursor = |x, y| {
+        // SAFETY: plain call.
+        unsafe { SetCursorPos(x, y) }.map_err(|error| error.to_string())
+    };
+    let send = |input: INPUT| {
+        // SAFETY: the slice and element size match.
+        match unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } {
+            1 => Ok(()),
+            _ => Err("SendInput was blocked".to_owned()),
+        }
+    };
+    to_cursor(from.x, from.y)?;
+    pause(100);
+    send(button(MOUSEEVENTF_LEFTDOWN))?;
+    for step in 1..=20 {
+        pause(15);
+        to_cursor(
+            from.x + (to.x - from.x) * step / 20,
+            from.y + (to.y - from.y) * step / 20,
+        )?;
+    }
+    pause(300);
+    held();
+    send(button(MOUSEEVENTF_LEFTUP))
+}
+
 /// A left click at a screen point.
 pub fn click(point: Point) -> Result<(), String> {
     let input = |flags| INPUT {
