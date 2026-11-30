@@ -251,6 +251,12 @@ pub fn is_cloaked(hwnd: Hwnd) -> bool {
     cloaked_state(hwnd) != 0
 }
 
+/// Whether the window has stopped answering messages.
+pub fn is_hung(hwnd: Hwnd) -> bool {
+    // SAFETY: plain query.
+    unsafe { IsHungAppWindow(raw(hwnd)) }.as_bool()
+}
+
 pub fn is_minimized(hwnd: Hwnd) -> bool {
     // SAFETY: plain query.
     unsafe { IsIconic(raw(hwnd)) }.as_bool()

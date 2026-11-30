@@ -8,7 +8,9 @@
 //! <https://github.com/glzr-io/glazewm/tree/5709ad0a3c7c386bbc3e38166a865ffc12937515/packages/wm/src>
 
 mod lifecycle;
+mod min_size;
 mod sync;
+mod tree_ops;
 mod workspaces;
 
 use std::collections::HashMap;
@@ -22,6 +24,7 @@ use crate::layout::{Gaps, Position, Tree, WindowId};
 
 pub use lifecycle::{Neighbourhood, NewWindow};
 pub use sync::{Effect, ModelEvent, Placement};
+pub use tree_ops::Presel;
 
 new_key_type! {
     pub struct MonitorId;
@@ -118,8 +121,10 @@ pub struct Window {
     pub prev_state: Option<Restored>,
     /// Visual rect used while floating.
     pub floating_rect: Rect,
-    /// Set by T17.
-    pub min_size: Option<(i32, i32)>,
+    /// The smallest visual size it accepts, zero on an axis where unknown.
+    pub min_size: (i32, i32),
+    /// Counts up with each managed window: the highest is the newest.
+    serial: u64,
     pub maximizable: bool,
     pub workspace: WorkspaceId,
     /// Indices of the window rules already run on it.
@@ -177,6 +182,7 @@ pub struct Model {
     focused_workspace: WorkspaceId,
     recent_workspace: Option<Arc<str>>,
     pub paused: bool,
+    presel: Option<Presel>,
     /// The cursor as of the event being handled.
     pub cursor: Point,
     events: Vec<ModelEvent>,
@@ -184,6 +190,7 @@ pub struct Model {
     actions: Vec<Effect>,
     focus_requested: bool,
     jump_requested: bool,
+    serial: u64,
 }
 
 impl Model {
@@ -199,11 +206,13 @@ impl Model {
             focused_workspace: WorkspaceId::default(),
             recent_workspace: None,
             paused: false,
+            presel: None,
             cursor: Point::default(),
             events: Vec::new(),
             actions: Vec::new(),
             focus_requested: false,
             jump_requested: false,
+            serial: 0,
         };
         for info in monitors {
             let id = model.monitors.insert(Monitor {

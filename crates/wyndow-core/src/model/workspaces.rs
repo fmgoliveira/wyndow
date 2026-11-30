@@ -253,7 +253,7 @@ impl Model {
         if target == origin {
             return;
         }
-        self.move_window_to(window, target);
+        self.move_window_to(window, target, None);
         self.events.push(ModelEvent::WorkspaceUpdated(target));
         self.focus_requested = true;
         self.events.push(ModelEvent::FocusChanged);

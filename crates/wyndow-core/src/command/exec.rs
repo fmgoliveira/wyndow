@@ -55,7 +55,6 @@ pub fn execute(
     match command {
         Command::FocusDirection(direction) => model.focus_direction(*direction),
         Command::FocusWorkspace(target) => model.focus_workspace(target),
-        // At a workspace's edge this does nothing until T21.
         Command::MoveDirection(direction) => {
             model.move_direction(needed()?, *direction);
         }
@@ -109,11 +108,16 @@ pub fn execute(
         Command::DisableBindingMode(name) => {
             return Ok(Some(Action::DisableBindingMode(name.clone())));
         }
-        Command::ToggleTilingDirection
-        | Command::Presel(_)
-        | Command::PreselCancel
-        | Command::Equalize
-        | Command::Rotate => return Err("not implemented yet (T21)".into()),
+        Command::Presel(side) => {
+            if !model.preselect(*side) {
+                return Err("no tiled window is focused".into());
+            }
+        }
+        Command::PreselCancel => model.cancel_presel(),
+        Command::Rotate => model.rotate(needed()?),
+        Command::ToggleTilingDirection | Command::Equalize => {
+            return Err("not implemented yet (T21)".into());
+        }
         Command::ToggleLayout(_) | Command::Scroll(_) => {
             return Err("not implemented yet (T30, T31)".into());
         }
