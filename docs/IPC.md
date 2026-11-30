@@ -1,6 +1,6 @@
 # IPC
 
-Wyndow serves a named pipe, `\\.\pipe\wyndow`, to the current user on this PC only. `ipc.pipe: false` turns it off. The GlazeWM-compatible WebSocket for Nutch is separate (T22).
+Wyndow serves a named pipe, `\\.\pipe\wyndow`, to the current user on this PC only. `ipc.pipe: false` turns it off. The [GlazeWM-compatible WebSocket](#glazewm-compatible-websocket) for Nutch is separate.
 
 Each message is one line of UTF-8 JSON ending in `\n`. A client may send any number of requests on one connection. Up to 16 clients can be connected at once. A client that stops reading is disconnected once 1 MB is queued for it.
 
@@ -110,6 +110,43 @@ Monitor = {
 | `paused_changed` | `{"isPaused": true}` |
 
 `scratchpad_toggled` comes with T33.
+
+## GlazeWM-compatible WebSocket
+
+`ws://127.0.0.1:6123` speaks the part of GlazeWM 3.10's IPC that Nutch uses (D17), so Nutch works unchanged. `ipc.glazewm_compat: false` turns it off. If the port is taken (GlazeWM is running), Wyndow logs an error and runs without it until restarted.
+
+A handshake with an `Origin` header is refused with `403`: browsers always send one, so no web page can send commands. A client that stops reading is disconnected once 1 MB is queued for it; a message over 64 KB closes the connection.
+
+Messages are text. Each gets one reply, which echoes it as `clientMessage`:
+
+| Message | `data` of the reply |
+|---|---|
+| `sub -e <events...>` | `{}`; events follow |
+| `query monitors` | `{"monitors": [...]}` |
+| `command <command...>` | `null`; any command of `docs/CONFIG.md#commands`, sent after the screen is updated |
+
+```json
+{"messageType": "client_response", "clientMessage": "command focus --workspace 3",
+ "data": null, "error": null, "success": true}
+```
+
+Anything else gets `"success": false` and an `error` string.
+
+`query monitors` has only what Nutch reads:
+
+```json
+{"monitors": [{"type": "monitor", "deviceName": "\\\\.\\DISPLAY1", "children": [
+  {"type": "workspace", "name": "1", "isDisplayed": true, "hasFocus": true,
+   "children": [{"type": "window"}]}
+]}]}
+```
+
+The events are `focus_changed`, `workspace_activated`, `workspace_deactivated` and `workspace_updated`. They say only that something happened; query the monitors again for what. A window that appears or goes also sends `workspace_updated`. Several changes of one kind at once send one message.
+
+```json
+{"messageType": "event_subscription", "data": {"eventType": "focus_changed"},
+ "error": null, "success": true}
+```
 
 ## Debug builds
 

@@ -12,6 +12,7 @@ mod reload;
 mod trace;
 
 use std::io::Write;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -24,12 +25,15 @@ use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::Input;
 use wyndow_platform::timer::Timer;
-use wyndow_platform::{fs_watch, monitor, pipe, process, restore, wait, window};
+use wyndow_platform::{fs_watch, monitor, pipe, process, restore, socket, wait, window};
 
 use crate::core::{Core, Message};
 
 /// How long the config must be left alone before it is read again (T20).
 const DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// GlazeWM's port, where Nutch looks (D17).
+const GLAZEWM_PORT: u16 = 6123;
 
 const USAGE: &str = "usage: wyndow [--config <path>] [--verbose]
        wyndow command <command...>
@@ -133,7 +137,7 @@ fn load_config(argument: Option<PathBuf>) -> Result<(Arc<Config>, PathBuf), Stri
     Ok((Arc::new(loaded.config), found.path))
 }
 
-/// The Events thread: hooks, broadcast messages and the pipe on one wait.
+/// The Events thread: hooks, broadcast messages and IPC on one wait.
 struct Events {
     thread: u32,
     join: Option<std::thread::JoinHandle<()>>,
@@ -144,6 +148,7 @@ impl Events {
         messages: Sender<Message>,
         filter: Filter,
         server: Option<pipe::Setup>,
+        glazewm: Option<pipe::Setup>,
         record: PathBuf,
         timer: Timer,
         config: PathBuf,
@@ -189,6 +194,22 @@ impl Events {
                 timer.register(&mut registry, move || {
                     let _ = fired.send(Message::Event(Event::Timer));
                 });
+                if let Some(setup) = glazewm {
+                    let sender = messages.clone();
+                    let served = socket::serve(
+                        &mut registry,
+                        setup,
+                        (Ipv4Addr::LOCALHOST, GLAZEWM_PORT).into(),
+                        Box::new(move |incoming| {
+                            let _ = sender.send(Message::Glazewm(incoming));
+                        }),
+                    );
+                    if let Err(error) = served {
+                        log::error!(
+                            "no GlazeWM IPC on port {GLAZEWM_PORT} (is GlazeWM running?): {error}"
+                        );
+                    }
+                }
                 if let Some(setup) = server {
                     let served = pipe::serve(
                         &mut registry,
@@ -224,6 +245,18 @@ impl Drop for Events {
         {
             let _ = join.join();
         }
+    }
+}
+
+/// The way from Core to one of the IPC servers, if it is turned on.
+fn channel(wanted: bool, what: &str) -> (Option<pipe::Outbox>, Option<pipe::Setup>) {
+    match wanted.then(pipe::channel) {
+        Some(Ok((outbox, setup))) => (Some(outbox), Some(setup)),
+        Some(Err(error)) => {
+            log::error!("no {what}: {error}");
+            (None, None)
+        }
+        None => (None, None),
     }
 }
 
@@ -264,14 +297,8 @@ fn run(options: Options) -> ExitCode {
     let (messages, receiver): (Sender<Message>, Receiver<Message>) =
         crossbeam_channel::bounded(4096);
     let filter = Filter::new();
-    let (outbox, server) = match config.ipc.pipe.then(pipe::channel) {
-        Some(Ok((outbox, setup))) => (Some(outbox), Some(setup)),
-        Some(Err(error)) => {
-            log::error!("no IPC pipe: {error}");
-            (None, None)
-        }
-        None => (None, None),
-    };
+    let (outbox, server) = channel(config.ipc.pipe, "IPC pipe");
+    let (glazewm_outbox, glazewm) = channel(config.ipc.glazewm_compat, "GlazeWM IPC");
     let timer = match Timer::new() {
         Ok(timer) => timer,
         Err(error) => return fail(&format!("cannot create a timer: {error}")),
@@ -281,6 +308,7 @@ fn run(options: Options) -> ExitCode {
         messages.clone(),
         filter.clone(),
         server,
+        glazewm,
         record,
         timer.clone(),
         config_path.clone(),
@@ -290,6 +318,9 @@ fn run(options: Options) -> ExitCode {
     };
 
     let mut core = Core::new(config.clone(), config_path, guard, filter, outbox, timer);
+    if let Some(outbox) = glazewm_outbox {
+        core.attach_glazewm(outbox);
+    }
     let bound = messages.clone();
     let input = Input::spawn(
         active_table(&config, &[], false),

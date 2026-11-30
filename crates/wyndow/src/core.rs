@@ -11,9 +11,10 @@ use wyndow_core::command::Command;
 use wyndow_core::config::{Commands, Config};
 use wyndow_core::event::Event;
 use wyndow_core::geom::Rect;
+use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{
-    Effect, Enforce, Hwnd, Model, Neighbourhood, NewWindow, Placement, WindowState,
+    Effect, Enforce, Hwnd, Model, ModelEvent, Neighbourhood, NewWindow, Placement, WindowState,
 };
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
@@ -42,6 +43,8 @@ pub enum Message {
     /// A binding was pressed.
     Bound(Commands),
     Pipe(Incoming),
+    /// From the GlazeWM WebSocket (T22).
+    Glazewm(Incoming),
 }
 
 #[derive(Default)]
@@ -59,6 +62,9 @@ pub struct Core {
     input: Option<Input>,
     outbox: Option<Outbox>,
     clients: HashMap<ClientId, Client>,
+    glazewm: Option<Outbox>,
+    /// The event bits each WebSocket client subscribed to.
+    glazewm_clients: HashMap<ClientId, u32>,
     binding_modes: Vec<String>,
     process_names: HashMap<u32, Arc<str>>,
     elevated_logged: HashSet<u32>,
@@ -104,6 +110,8 @@ impl Core {
             input: None,
             outbox,
             clients: HashMap::new(),
+            glazewm: None,
+            glazewm_clients: HashMap::new(),
             binding_modes: Vec::new(),
             process_names: HashMap::new(),
             elevated_logged: HashSet::new(),
@@ -122,6 +130,10 @@ impl Core {
 
     pub fn attach_input(&mut self, input: Input) {
         self.input = Some(input);
+    }
+
+    pub fn attach_glazewm(&mut self, outbox: Outbox) {
+        self.glazewm = Some(outbox);
     }
 
     /// Manages every window already open, bottom of the z-order first, and lays
@@ -153,6 +165,7 @@ impl Core {
                     self.run_commands(&commands, None);
                 }
                 Message::Pipe(incoming) => self.pipe(incoming),
+                Message::Glazewm(incoming) => self.glazewm(incoming),
             }
             self.apply();
             self.arm_timer();
@@ -704,15 +717,7 @@ impl Core {
                 if let Some(reply) = self.debug_command(&text) {
                     return reply;
                 }
-                let command: Command = match text.parse() {
-                    Ok(command) => command,
-                    Err(error) => return proto::error(&error.to_string()),
-                };
-                self.read_cursor();
-                let result = crate::commands::run(self, &command, None);
-                // The screen is up to date by the time the reply is read.
-                self.apply();
-                match result {
+                match self.client_command(&text) {
                     Ok(()) => proto::ok(),
                     Err(message) => proto::error(&message),
                 }
@@ -735,6 +740,48 @@ impl Core {
                 proto::ok()
             }
         }
+    }
+
+    fn glazewm(&mut self, incoming: Incoming) {
+        let (client, message) = match incoming {
+            Incoming::Line(client, message) => (client, message),
+            Incoming::Closed(client) => {
+                self.glazewm_clients.remove(&client);
+                return;
+            }
+        };
+        let parsed = glazewm::parse(&message);
+        // A command goes first: the other replies borrow the model.
+        let ran = match parsed {
+            Ok(glazewm::Request::Command(text)) => Some(self.client_command(text)),
+            _ => None,
+        };
+        let result = match parsed {
+            Ok(glazewm::Request::Subscribe(events)) => {
+                *self.glazewm_clients.entry(client).or_default() |= events;
+                Ok(glazewm::Data::Empty {})
+            }
+            Ok(glazewm::Request::Monitors) => Ok(glazewm::monitors(&self.model)),
+            Ok(glazewm::Request::Command(_)) => ran.unwrap_or(Ok(())).map(|()| glazewm::Data::None),
+            Err(ref error) => Err(error.clone()),
+        };
+        let reply = match result {
+            Ok(data) => glazewm::response(&message, Ok(data)),
+            Err(error) => glazewm::response(&message, Err(&error)),
+        };
+        if let Some(outbox) = &self.glazewm {
+            outbox.send(client, reply.into_bytes());
+        }
+    }
+
+    /// A command an IPC client sent, acting on the focused window.
+    fn client_command(&mut self, text: &str) -> Result<(), String> {
+        let command: Command = text.parse().map_err(|error| format!("{error}"))?;
+        self.read_cursor();
+        let result = crate::commands::run(self, &command, None);
+        // The screen is up to date by the time the reply is read.
+        self.apply();
+        result
     }
 
     #[cfg(debug_assertions)]
@@ -816,6 +863,7 @@ impl Core {
         }
         flush(&mut self.batch, filter, &mut self.placed);
         let refused = self.check_sizes();
+        self.publish_glazewm(&changes);
         if !self.clients.is_empty() {
             for change in changes {
                 if let Some((name, data)) =
@@ -826,6 +874,21 @@ impl Core {
             }
         }
         refused
+    }
+
+    fn publish_glazewm(&self, changes: &[ModelEvent]) {
+        let Some(outbox) = &self.glazewm else { return };
+        if self.glazewm_clients.is_empty() {
+            return;
+        }
+        for name in glazewm::events(changes) {
+            let message = glazewm::event(name).into_bytes();
+            for (id, events) in &self.glazewm_clients {
+                if events & name.bit() != 0 {
+                    outbox.send(*id, message.clone());
+                }
+            }
+        }
     }
 
     /// Records the windows of the last batch that stayed larger than asked.

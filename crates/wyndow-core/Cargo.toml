@@ -23,5 +23,9 @@ insta = "1"
 name = "layout"
 harness = false
 
+[[bench]]
+name = "glazewm"
+harness = false
+
 [lints.rust]
 unsafe_code = "forbid"
