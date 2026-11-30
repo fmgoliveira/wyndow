@@ -11,6 +11,9 @@ use crate::model::{Hwnd, Model, ModelEvent, MonitorId, StateKind, WindowState, W
 pub enum Request {
     Command(String),
     Query(Query),
+    /// `{"query": "debug_window"}`: the window `handle` names, else the one
+    /// under the cursor.
+    DebugWindow(Option<isize>),
     Subscribe(Vec<EventName>),
 }
 
@@ -23,6 +26,7 @@ pub enum Query {
     Focused,
     BindingModes,
     ConfigPath,
+    DebugWindow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -81,12 +85,18 @@ struct Wire {
     command: Option<String>,
     query: Option<Query>,
     subscribe: Option<Vec<EventName>>,
+    /// With `debug_window` only.
+    handle: Option<isize>,
 }
 
 pub fn parse_request(line: &str) -> Result<Request, String> {
     let wire: Wire = serde_json::from_str(line).map_err(|error| error.to_string())?;
+    if wire.handle.is_some() && wire.query != Some(Query::DebugWindow) {
+        return Err("`handle` goes with the `debug_window` query only".into());
+    }
     match (wire.command, wire.query, wire.subscribe) {
         (Some(command), None, None) => Ok(Request::Command(command)),
+        (None, Some(Query::DebugWindow), None) => Ok(Request::DebugWindow(wire.handle)),
         (None, Some(query), None) => Ok(Request::Query(query)),
         (None, None, Some(events)) => Ok(Request::Subscribe(events)),
         _ => Err("expected exactly one of `command`, `query` or `subscribe`".into()),

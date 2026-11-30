@@ -29,8 +29,9 @@ use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
 use crate::animator::{Animator, Done};
 use crate::effects::Effects;
+use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
-use crate::{previews, reload, trace};
+use crate::{inspect, previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
@@ -85,6 +86,8 @@ pub struct Core {
     /// The edge previews of the scrolling strips, and what they were last told.
     previews: Previews,
     shown_previews: Vec<Preview>,
+    /// What happened to each window as it settled.
+    history: History,
     /// Armed for the next window to settle.
     timer: Timer,
     armed: Option<u64>,
@@ -136,6 +139,7 @@ impl Core {
             timer,
             previews,
             shown_previews: Vec::new(),
+            history: History::default(),
             armed: None,
             epoch: Instant::now(),
             seen: HashSet::new(),
@@ -226,6 +230,7 @@ impl Core {
                 self.remove(id);
             } else {
                 self.motion.open(hwnd);
+                self.note(hwnd, What::Settled);
                 self.model.release(id, self.now());
             }
         }
@@ -346,9 +351,23 @@ impl Core {
         for (rule, command) in rules {
             self.run_rule(id, rule, command);
         }
+        let now = self.now();
+        self.history
+            .record(hwnd, now, What::Managed, (rect.w, rect.h));
         if at == Neighbourhood::Cursor && new_to_us {
-            self.model.begin_settle(id, self.now());
+            self.model.begin_settle(id, now);
+            if self.model.is_pending(id) {
+                self.history
+                    .record(hwnd, now, What::Settling, (rect.w, rect.h));
+            }
         }
+    }
+
+    /// Notes what happened to a window, at the size it has now.
+    fn note(&mut self, hwnd: Hwnd, what: What) {
+        let size = window::window_rect(hwnd).map_or((0, 0), |rect| (rect.w, rect.h));
+        let now = self.now();
+        self.history.record(hwnd, now, what, size);
     }
 
     fn run_rule(&mut self, window: WindowId, rule: usize, command: &Command) {
@@ -405,6 +424,7 @@ impl Core {
         self.effects.forget(hwnd);
         self.filter.unwatch(hwnd);
         self.placed_at.remove(&hwnd);
+        self.history.forget(hwnd);
         self.model.unmanage(id);
         self.removed_at = Some(Instant::now());
         if self.dragging == Some(hwnd) {
@@ -564,6 +584,7 @@ impl Core {
         };
         let now = self.now();
         if self.model.settle_stirred(id, now) {
+            self.note(hwnd, What::Resized);
             return;
         }
         // Its reports are our own moves.
@@ -617,10 +638,12 @@ impl Core {
         }
         match self.model.strayed(id, now) {
             Some(Enforce::PutBack) => {
+                self.note(hwnd, What::PutBack);
                 self.instant = !self.motion.is_running(hwnd);
                 self.model.reapply(id);
             }
             Some(Enforce::Accept) => {
+                self.note(hwnd, What::Accepted);
                 log::debug!("{:#x} will not stay in its tile", hwnd.0);
                 self.model.placed_larger(
                     hwnd,
@@ -826,6 +849,16 @@ impl Core {
             Err(message) => return proto::error(&message),
         };
         match request {
+            Request::DebugWindow(handle) => {
+                let hwnd = handle
+                    .map(Hwnd)
+                    .or_else(|| cursor::position().and_then(cursor::window_at));
+                let now = self.now();
+                match hwnd.and_then(|hwnd| inspect::report(&self.model, &self.history, hwnd, now)) {
+                    Some(report) => proto::data(report),
+                    None => proto::error("there is no such window"),
+                }
+            }
             Request::Command(text) => {
                 #[cfg(debug_assertions)]
                 if let Some(reply) = self.debug_command(&text) {
@@ -847,6 +880,8 @@ impl Core {
                 Query::ConfigPath => {
                     serde_json::json!({ "configPath": self.config_path.display().to_string() })
                 }
+                // Parsed into a request of its own.
+                Query::DebugWindow => serde_json::Value::Null,
             }),
             Request::Subscribe(events) => {
                 let entry = self.clients.entry(client).or_default();
@@ -1074,7 +1109,11 @@ impl Core {
                     hwnd.0,
                     (target.w, target.h)
                 );
-                refused |= self.model.placed_larger(hwnd, (target.w, target.h), actual);
+                if self.model.placed_larger(hwnd, (target.w, target.h), actual) {
+                    refused = true;
+                    let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    self.history.record(hwnd, now, What::TooLarge, actual);
+                }
             }
         }
         refused

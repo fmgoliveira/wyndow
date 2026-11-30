@@ -28,6 +28,36 @@ pub enum Verdict {
     Elevated,
 }
 
+/// In words, what decides [`manageable`]'s verdict: the first thing against.
+pub fn reason(facts: Facts) -> &'static str {
+    [
+        (!facts.visible, "it is not visible"),
+        (
+            facts.cloaked,
+            "it is cloaked, as on another virtual desktop",
+        ),
+        (facts.child, "it is a child window"),
+        (facts.tool_window, "it is a tool window (WS_EX_TOOLWINDOW)"),
+        (facts.no_activate, "it cannot be focused (WS_EX_NOACTIVATE)"),
+        (
+            !facts.caption && !facts.resizable,
+            "it has neither a title bar nor a resizable border",
+        ),
+        (
+            facts.owned && facts.owner_visible,
+            "it is a dialog of a visible window",
+        ),
+        (
+            facts.owned && !facts.caption,
+            "it is owned and has no title bar, as menus and popups are",
+        ),
+        (facts.elevated, "it is elevated and Wyndow is not (P3)"),
+    ]
+    .into_iter()
+    .find(|(against, _)| *against)
+    .map_or("nothing speaks against managing it", |(_, why)| why)
+}
+
 pub fn manageable(facts: Facts) -> Verdict {
     let candidate = facts.visible
         && !facts.cloaked
@@ -129,6 +159,16 @@ mod tests {
             ..orphan
         };
         assert_eq!(manageable(menu), Verdict::Leave);
+    }
+
+    #[test]
+    fn every_window_left_has_a_reason() {
+        assert_eq!(reason(NORMAL), "nothing speaks against managing it");
+        let tool = Facts {
+            tool_window: true,
+            ..NORMAL
+        };
+        assert!(reason(tool).contains("tool window"));
     }
 
     #[test]
