@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, LWA_ALPHA, RegisterClassW,
@@ -11,8 +12,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::{Result, w};
+use windows::core::{PCWSTR, Result, w};
 use wyndow_core::geom::Rect;
+
+use crate::window::{self, Hwnd};
 
 unsafe extern "system" fn procedure(
     hwnd: HWND,
@@ -22,6 +25,65 @@ unsafe extern "system" fn procedure(
 ) -> LRESULT {
     // SAFETY: forwards the arguments unchanged.
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+/// A small window of one colour, off every screen, that thumbnails are made of
+/// to draw a border's sides at any size (T35).
+pub struct Swatch(HWND);
+
+impl Swatch {
+    pub const SIZE: i32 = 8;
+
+    pub fn new((red, green, blue): (u8, u8, u8)) -> Option<Swatch> {
+        let color = u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16;
+        // A class of its own per colour: the brush paints the window.
+        let name: Vec<u16> = format!("wyndow.swatch.{color:06x}\0")
+            .encode_utf16()
+            .collect();
+        let class = PCWSTR(name.as_ptr());
+        // SAFETY: the name outlives both calls, which copy it; the brush is the
+        // class's for the life of the process.
+        let window = unsafe {
+            let instance = GetModuleHandleW(None).ok()?;
+            // Failure means the class exists already.
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: instance.into(),
+                hbrBackground: CreateSolidBrush(COLORREF(color)),
+                lpszClassName: class,
+                ..Default::default()
+            });
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                class,
+                w!(""),
+                WS_POPUP,
+                -32000,
+                -32000,
+                Swatch::SIZE,
+                Swatch::SIZE,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .ok()?;
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+            window
+        };
+        Some(Swatch(window))
+    }
+
+    pub fn window(&self) -> Hwnd {
+        window::wrap(self.0)
+    }
+}
+
+impl Drop for Swatch {
+    fn drop(&mut self) {
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
 }
 
 pub struct Overlay {

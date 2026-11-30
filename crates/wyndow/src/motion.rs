@@ -12,6 +12,7 @@ use wyndow_platform::restore::Guard;
 use wyndow_platform::{composition, window};
 
 use crate::animator::{Animator, Done, Rgb, Settings};
+use crate::borders;
 
 /// A window `close` was asked of that is still there after this long has
 /// declined, or is asking something: show it again.
@@ -185,7 +186,9 @@ impl Motions {
             .iter()
             .map(|job| {
                 self.generation += 1;
-                (*job, self.generation)
+                let mut job = *job;
+                job.border = borders::of(model, job.hwnd);
+                (job, self.generation)
             })
             .collect();
         if !animator.begin(numbered.clone(), areas(model), settings(model.config())) {

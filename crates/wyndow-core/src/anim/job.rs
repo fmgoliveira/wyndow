@@ -100,4 +100,7 @@ pub struct AnimJob {
     /// The work area the proxy must not be drawn outside of: a column that
     /// slides off its monitor does not show on the next one (D7).
     pub clip: Option<Rect>,
+    /// A thick border to draw around the proxy: its colour and width in
+    /// pixels (T35). Set by Core.
+    pub border: Option<((u8, u8, u8), i32)>,
 }
