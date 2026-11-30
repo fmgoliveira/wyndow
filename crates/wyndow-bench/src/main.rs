@@ -16,16 +16,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wyndow_platform::trace::{Kind, Record, Ring, ticks_per_second};
+use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
 const USAGE: &str =
-    "usage: wyndow-bench [idle|latency|open-close|startup|layout|all] [--idle-seconds <n>]";
+    "usage: wyndow-bench [idle|latency|open-close|settle|startup|layout|all] [--idle-seconds <n>]";
 
 const CONFIG: &str = r#"
 general:
   cursor_jump: { enabled: false }
 gaps: { inner_gap: 4px }
+# The shown-to-tiled budget is for no settle wait; `settle` overrides this.
+window_behavior: { settle: { ms: 0 } }
 workspaces: [{ name: "1" }, { name: "2" }]
 window_rules:
   - commands: [ignore]
@@ -87,6 +90,10 @@ fn exe_dir() -> Result<PathBuf, String> {
 impl Wm {
     /// Starts Wyndow and waits until the existing windows are laid out.
     fn start() -> Result<Wm, String> {
+        Wm::start_with(CONFIG)
+    }
+
+    fn start_with(yaml: &str) -> Result<Wm, String> {
         let exe = exe_dir()?.join("wyndow.exe");
         if !exe.is_file() {
             return Err(format!(
@@ -95,7 +102,7 @@ impl Wm {
             ));
         }
         let config = std::env::temp_dir().join("wyndow-bench-config.yaml");
-        fs::write(&config, CONFIG).map_err(|error| error.to_string())?;
+        fs::write(&config, yaml).map_err(|error| error.to_string())?;
         let ring = Ring::open().map_err(|error| error.to_string())?;
         let start = ring.count();
         let child = Command::new(&exe)
@@ -381,6 +388,37 @@ fn open_close() -> Result<Vec<Check>, String> {
     }])
 }
 
+/// A window that resizes itself right after showing must still end up in its
+/// tile, which for the only window is the whole work area (T16).
+fn settle() -> Result<Vec<Check>, String> {
+    let test = TestWindows::new()?;
+    let settling = CONFIG.replace("window_behavior: { settle: { ms: 0 } }", "");
+    let _wm = Wm::start_with(&settling)?;
+    let mut misses = 0;
+    for _ in 0..20 {
+        let hwnd = test.open(true)?;
+        std::thread::sleep(Duration::from_millis(600));
+        let frame = window::frame_bounds(hwnd).ok_or("a test window is gone")?;
+        let area = wyndow_platform::monitor::monitors()
+            .into_iter()
+            .map(|monitor| monitor.work_area)
+            .find(|area| area.contains(frame.visual.center()))
+            .ok_or("a test window is off screen")?;
+        if frame.visual != area || window::is_cloaked(hwnd) {
+            println!("  {:?} instead of {area:?}", frame.visual);
+            misses += 1;
+        }
+        test.close_all()?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(vec![Check {
+        name: "self-resizing windows left out of their tile, of 20",
+        value: f64::from(misses),
+        budget: 0.0,
+        unit: "",
+    }])
+}
+
 fn idle(seconds: u64) -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
     let mut wm = Wm::start()?;
@@ -535,7 +573,8 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .filter(|n| *n > 0)
                     .ok_or(USAGE)?;
             }
-            name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "all") => {
+            name
+            @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -543,7 +582,14 @@ fn run(arguments: &[String]) -> Result<bool, String> {
     }
     wyndow_platform::monitor::set_dpi_aware();
     let mut passed = true;
-    for name in ["layout", "startup", "latency", "open-close", "idle"] {
+    for name in [
+        "layout",
+        "startup",
+        "latency",
+        "open-close",
+        "settle",
+        "idle",
+    ] {
         if what != "all" && what != name {
             continue;
         }
@@ -553,6 +599,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "startup" => startup()?,
             "latency" => latency()?,
             "open-close" => open_close()?,
+            "settle" => settle()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks)?;

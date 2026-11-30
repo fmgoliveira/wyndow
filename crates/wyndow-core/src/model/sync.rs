@@ -66,8 +66,12 @@ impl Model {
         }
         if self.focus_requested {
             self.focus_requested = false;
-            let focused = self.focused_window().map(|id| self.windows[id].hwnd);
-            effects.push(Effect::Focus(focused));
+            let focused = self.focused_window();
+            // A hidden newcomer is focused when it is shown.
+            if !focused.is_some_and(|id| self.windows[id].pending) {
+                let focused = focused.map(|id| self.windows[id].hwnd);
+                effects.push(Effect::Focus(focused));
+            }
         }
         if self.jump_requested {
             self.jump_requested = false;
@@ -112,7 +116,7 @@ impl Model {
                 Placement::Rect(monitor.rect)
             }),
             WindowState::Minimized { .. } => Some(Placement::Minimized),
-            WindowState::Pending | WindowState::Ignored => None,
+            WindowState::Ignored => None,
         }
     }
 
@@ -142,6 +146,10 @@ impl Model {
                     }
                 });
                 let entry = &mut self.windows[window];
+                // Pending: it holds its tile, hidden and untouched.
+                if entry.pending {
+                    continue;
+                }
                 if let Some(target) = target {
                     // A minimized window stays as the system shows it.
                     if entry.applied != Some(target) {

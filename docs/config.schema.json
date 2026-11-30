@@ -558,6 +558,52 @@
       },
       "type": "object"
     },
+    "Settle": {
+      "description": "How long new windows are hidden while their size settles, in milliseconds.",
+      "properties": {
+        "enforce_ms": {
+          "default": null,
+          "description": "For this long after placing, a window that moves itself is put back.\nDefault 2000.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enforce_retries": {
+          "default": null,
+          "description": "How many times it is put back. Default 3.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_ms": {
+          "default": null,
+          "description": "Shown after this long however it behaves. Default 800.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ms": {
+          "default": null,
+          "description": "Settled once the size has not changed for this long. Default 150.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "SplitMode": {
       "enum": [
         "cursor",
@@ -615,6 +661,9 @@
       "properties": {
         "initial_state": {
           "$ref": "#/$defs/InitialState"
+        },
+        "settle": {
+          "$ref": "#/$defs/Settle"
         },
         "state_defaults": {
           "$ref": "#/$defs/StateDefaults"

@@ -10,6 +10,7 @@
 mod lifecycle;
 mod min_size;
 mod monitors;
+mod pending;
 mod sync;
 mod tree_ops;
 mod workspaces;
@@ -24,6 +25,7 @@ use crate::geom::{Point, Rect};
 use crate::layout::{Gaps, Position, Tree, WindowId};
 
 pub use lifecycle::{Neighbourhood, NewWindow};
+pub use pending::{Enforce, Tracker};
 pub use sync::{Effect, ModelEvent, Placement};
 pub use tree_ops::Presel;
 
@@ -58,8 +60,6 @@ pub enum WindowState {
     Minimized {
         prev: Restored,
     },
-    /// Shown but not yet settled (T16).
-    Pending,
     /// Matched an `ignore` rule: left alone.
     Ignored,
 }
@@ -74,6 +74,12 @@ pub enum StateKind {
     Other,
 }
 
+impl StateKind {
+    fn takes_focus(self) -> bool {
+        !matches!(self, StateKind::Minimized | StateKind::Other)
+    }
+}
+
 impl WindowState {
     pub fn kind(self) -> StateKind {
         match self {
@@ -81,7 +87,7 @@ impl WindowState {
             WindowState::Floating { .. } => StateKind::Floating,
             WindowState::Fullscreen { .. } => StateKind::Fullscreen,
             WindowState::Minimized { .. } => StateKind::Minimized,
-            WindowState::Pending | WindowState::Ignored => StateKind::Other,
+            WindowState::Ignored => StateKind::Other,
         }
     }
 
@@ -126,6 +132,10 @@ pub struct Window {
     pub min_size: (i32, i32),
     /// Counts up with each managed window: the highest is the newest.
     serial: u64,
+    /// A `settle` rule's values for this window.
+    pub settle: Option<crate::command::SettleArgs>,
+    /// Hidden, holding its place, until its size settles.
+    pending: bool,
     pub maximizable: bool,
     pub workspace: WorkspaceId,
     /// Indices of the window rules already run on it.
@@ -194,6 +204,7 @@ pub struct Model {
     focus_requested: bool,
     jump_requested: bool,
     serial: u64,
+    settling: Tracker,
 }
 
 impl Model {
@@ -216,6 +227,7 @@ impl Model {
             focus_requested: false,
             jump_requested: false,
             serial: 0,
+            settling: Tracker::default(),
         };
         for info in monitors {
             let id = model.monitors.insert(Monitor {

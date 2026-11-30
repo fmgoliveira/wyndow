@@ -97,6 +97,17 @@ ipc:
 perf:
   device_idle_release: 30s
   keep_device_warm: false
+
+window_behavior:
+  settle:                    # new windows (D11); milliseconds
+    ms: 150                  # shown once the size has not changed for this long; 0 skips the wait
+    max_ms: 800              # shown after this long however it behaves
+    enforce_ms: 2000         # for this long after, a window that moves itself is put back
+    enforce_retries: 3       # at most this many times, then its size is accepted
 ```
 
 Window-rule additions use the `commands` list: `settle ...`, `set-animation ...`, `move --scratchpad <n>`.
+
+A new window that will tile is hidden, holds its place in the layout, and is placed, shown and focused once settled. `settle --ms <n>` in a rule replaces `ms`, and its other arguments replace the matching global values. Windows already open when Wyndow starts, and windows shown again after being hidden, are not settled.
+
+Minimum sizes are learned, not configured: a window that stays larger than its tile keeps that size on that axis, and the split gives way. If two sides of a split cannot both have theirs, the newest of those windows floats. Shrinking a window with the mouse or `resize` forgets its minimum.

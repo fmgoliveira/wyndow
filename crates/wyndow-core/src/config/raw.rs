@@ -182,6 +182,22 @@ pub struct Transparency {
 pub struct WindowBehavior {
     pub initial_state: InitialState,
     pub state_defaults: StateDefaults,
+    pub settle: Settle,
+}
+
+/// How long new windows are hidden while their size settles, in milliseconds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Settle {
+    /// Settled once the size has not changed for this long. Default 150.
+    pub ms: Option<u32>,
+    /// Shown after this long however it behaves. Default 800.
+    pub max_ms: Option<u32>,
+    /// For this long after placing, a window that moves itself is put back.
+    /// Default 2000.
+    pub enforce_ms: Option<u32>,
+    /// How many times it is put back. Default 3.
+    pub enforce_retries: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]

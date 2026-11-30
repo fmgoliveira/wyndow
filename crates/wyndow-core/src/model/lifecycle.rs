@@ -78,6 +78,8 @@ impl Model {
             floating_rect: floating,
             min_size: (0, 0),
             serial,
+            settle: None,
+            pending: false,
             maximizable: new.maximizable,
             workspace,
             done_rules: Vec::new(),
@@ -126,6 +128,8 @@ impl Model {
             floating_rect: new.rect,
             min_size: (0, 0),
             serial: 0,
+            settle: None,
+            pending: false,
             maximizable: new.maximizable,
             workspace,
             done_rules: Vec::new(),
@@ -282,6 +286,7 @@ impl Model {
         if listed {
             self.hand_over_focus(window);
         }
+        self.settling.remove(window);
         self.untile(window);
         self.workspaces[workspace]
             .windows
@@ -304,6 +309,9 @@ impl Model {
             .windows
             .retain(|id| *id != window);
         self.windows[window].state = WindowState::Ignored;
+        self.windows[window].pending = false;
+        self.windows[window].cloaked = false;
+        self.settling.remove(window);
         self.events
             .push(ModelEvent::WindowUnmanaged(self.windows[window].hwnd));
         self.events.push(ModelEvent::LayoutChanged(workspace));

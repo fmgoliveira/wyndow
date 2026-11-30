@@ -25,6 +25,8 @@ pub enum Event {
     Resumed,
     SessionLocked,
     SessionUnlocked,
+    /// The timer Core armed has fired.
+    Timer,
     /// Logoff or shutdown: put every window back now.
     EndSession,
 }

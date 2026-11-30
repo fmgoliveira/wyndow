@@ -123,7 +123,7 @@ fn state(window: WindowState) -> Value {
             json!({ "type": "fullscreen", "maximized": maximized, "shownOnTop": on_top })
         }
         WindowState::Minimized { .. } => json!({ "type": "minimized" }),
-        WindowState::Pending => json!({ "type": "pending" }),
+
         WindowState::Ignored => json!({ "type": "ignored" }),
     }
 }

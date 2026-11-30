@@ -698,3 +698,84 @@ fn a_new_dpi_scales_the_gaps() {
     let rects = rects(&model, model.focused_workspace());
     assert_eq!(rects[1].1 - (rects[0].1 + rects[0].3), 6);
 }
+
+/// Opens a window that has to settle, as Core does.
+fn open_unsettled(model: &mut Model, hwnd: isize) -> (WindowId, Vec<Effect>) {
+    model.cursor = Point { x: 1900, y: 500 };
+    let id = model
+        .manage(new_window(hwnd), Neighbourhood::Cursor)
+        .unwrap();
+    model.begin_settle(id, 0);
+    let effects = model.commit();
+    (id, effects)
+}
+
+fn focuses(effects: &[Effect]) -> Vec<Option<Hwnd>> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Focus(hwnd) => Some(*hwnd),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_window_holds_its_place_hidden_until_settled() {
+    let mut model = model("", 1);
+    open(&mut model, 1);
+    let (new, effects) = open_unsettled(&mut model, 2);
+    assert!(model.is_pending(new));
+    // Hidden first, then the neighbour makes room; it is not placed or focused.
+    assert_eq!(effects[0], Effect::Cloak(Hwnd(2)));
+    assert_eq!(
+        places(&effects),
+        [(1, Placement::Rect(Rect::new(0, 0, 960, 1040)))]
+    );
+    assert!(focuses(&effects).is_empty());
+    model.redraw();
+    assert!(!model.commit().contains(&Effect::Uncloak(Hwnd(2))));
+
+    model.release(new, 150);
+    let effects = model.commit();
+    assert!(places(&effects).contains(&(2, Placement::Rect(Rect::new(960, 0, 960, 1040)))));
+    assert!(effects.contains(&Effect::Uncloak(Hwnd(2))));
+    assert_eq!(focuses(&effects), [Some(Hwnd(2))]);
+    assert_eq!(model.next_settle_deadline(), None);
+}
+
+#[test]
+fn floating_windows_are_not_hidden() {
+    let mut model = model("window_behavior: {initial_state: floating}", 1);
+    let (new, effects) = open_unsettled(&mut model, 1);
+    assert!(!model.is_pending(new));
+    assert!(!effects.contains(&Effect::Cloak(Hwnd(1))));
+}
+
+#[test]
+fn a_rule_can_skip_the_wait() {
+    let mut model = model("", 1);
+    let id = model.manage(new_window(1), Neighbourhood::Cursor).unwrap();
+    let command = "settle --ms 0".parse().unwrap();
+    crate::command::execute(&mut model, &command, Some(id)).unwrap();
+    model.begin_settle(id, 0);
+    assert!(!model.is_pending(id));
+    assert!(model.is_enforced(id, 100), "still enforced");
+}
+
+#[test]
+fn pausing_shows_the_unsettled() {
+    let mut model = model("", 1);
+    let (new, _) = open_unsettled(&mut model, 1);
+    model.toggle_pause();
+    assert!(model.commit().contains(&Effect::Uncloak(Hwnd(1))));
+    assert!(!model.is_pending(new));
+}
+
+#[test]
+fn a_pending_window_that_closes_is_forgotten() {
+    let mut model = model("", 1);
+    let (new, _) = open_unsettled(&mut model, 1);
+    model.unmanage(new);
+    assert_eq!(model.next_settle_deadline(), None);
+}

@@ -124,7 +124,12 @@ pub fn execute(
         Command::ToggleScratchpad(_) | Command::MoveToScratchpad(_) => {
             return Err("not implemented yet (T33)".into());
         }
-        Command::Settle(_) => return Err("not implemented yet (T16)".into()),
+        Command::Settle(args) => {
+            let window = subject
+                .filter(|id| model.windows.contains_key(*id))
+                .ok_or("`settle` works in window rules only")?;
+            model.windows[window].settle = Some(*args);
+        }
         Command::SetAnimation(_) => return Err("not implemented yet (T29)".into()),
     }
     Ok(None)
