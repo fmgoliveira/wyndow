@@ -70,9 +70,11 @@ pub enum Kind {
     Open,
     /// `close`. Begins: cloak. Ends: ask the window to close.
     Close,
-    /// Leaving with its workspace. Begins: cloak. Ends: stays cloaked.
+    /// Leaving with its workspace, or scrolling out of view. Begins: cloak.
+    /// Ends: stays cloaked.
     SwitchOut,
-    /// Arriving with its workspace. Ends: uncloak.
+    /// Arriving with its workspace, or scrolling into view, hidden already.
+    /// Ends: uncloak.
     SwitchIn,
 }
 
@@ -95,4 +97,7 @@ pub struct AnimJob {
     /// Move the real window each frame instead of a proxy (`set-animation
     /// direct`).
     pub direct: bool,
+    /// The work area the proxy must not be drawn outside of: a column that
+    /// slides off its monitor does not show on the next one (D7).
+    pub clip: Option<Rect>,
 }

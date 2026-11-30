@@ -7,14 +7,16 @@
 
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
-    DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWCP_ROUNDSMALL, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+    DWMWCP_ROUNDSMALL, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GWL_STYLE, LWA_ALPHA, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
     SetWindowLongPtrW, SetWindowPos, WS_CAPTION, WS_EX_LAYERED,
 };
+use windows::core::BOOL;
 
 use crate::window::{self, Hwnd};
 
@@ -38,6 +40,11 @@ fn set<T>(hwnd: Hwnd, name: DWMWINDOWATTRIBUTE, value: &T) {
     if let Err(error) = result {
         log::debug!("DwmSetWindowAttribute {:#x}: {error}", hwnd.0);
     }
+}
+
+/// No fade in or out for a window of our own.
+pub(crate) fn no_transitions(hwnd: Hwnd) {
+    set(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &BOOL(1));
 }
 
 /// `None` is the system's own border.

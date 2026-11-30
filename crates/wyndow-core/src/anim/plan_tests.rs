@@ -225,3 +225,44 @@ fn closing_shrinks_and_fades() {
     assert_eq!(job.kind, Kind::Close);
     assert_eq!((job.to.scale, job.to.opacity), (0.92, 0.0));
 }
+
+#[test]
+fn a_scroll_slides_columns_out_and_in_on_their_own_monitor() {
+    let yaml = "workspaces: [{name: '1', layout: scroll}]\ngaps: {inner_gap: 0px}";
+    let config = Arc::new(crate::config::load(yaml).unwrap().config);
+    let monitor = MonitorInfo {
+        device: "\\\\.\\DISPLAY1".into(),
+        rect: Rect::new(0, 0, 1920, 1080),
+        work_area: AREA,
+        dpi: 96,
+        primary: true,
+    };
+    let mut world = World::new(Model::new(config, vec![monitor]));
+    world.open(1);
+    world.open(2);
+    // The third column pushes the first out of view.
+    world.manage(3, "Class");
+    let before = shown(&world.model);
+    let jobs = world.step(&before, &[]);
+    let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
+    assert_eq!(job(1).kind, Kind::SwitchOut);
+    assert_eq!(job(1).to.rect, Rect::new(-960, 0, 960, 1040));
+    assert_eq!(job(1).clip, Some(AREA));
+    assert_eq!(job(2).kind, Kind::Move);
+    assert_eq!(job(2).to.rect, Rect::new(0, 0, 960, 1040));
+
+    // Scrolling back brings it in from outside.
+    let first = world.model.window_by_hwnd(Hwnd(1)).unwrap();
+    let before = shown(&world.model);
+    world.model.focus_window(first);
+    let jobs = world.step(&before, &[]);
+    let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
+    assert_eq!(job(1).kind, Kind::SwitchIn);
+    assert_eq!(job(1).from.rect, Rect::new(-960, 0, 960, 1040));
+    // The first and third columns cannot be seen together, so the first is
+    // centred (`on_overflow`), and both others are now cut or gone.
+    assert_eq!(job(1).to.rect, Rect::new(480, 0, 960, 1040));
+    assert_eq!(job(2).kind, Kind::SwitchOut);
+    assert_eq!(job(3).kind, Kind::SwitchOut);
+    assert_eq!(job(3).to.rect, Rect::new(2400, 0, 960, 1040));
+}

@@ -19,6 +19,8 @@ pub enum Event {
     TitleChanged(Hwnd),
     /// The cursor moved onto another window (`focus_follows_cursor`).
     CursorEntered(Hwnd),
+    /// The edge preview of this window was clicked (D8).
+    PreviewClicked(Hwnd),
     DisplayChanged,
     SettingChanged,
     Suspended,

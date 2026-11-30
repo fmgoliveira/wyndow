@@ -61,20 +61,23 @@ What does not animate:
 - Windows already open at startup, and everything after a monitor, resolution or work area change.
 - A window sent to a workspace that is not on screen.
 
+When a strip scrolls, its columns slide on the `scroll` curve, drawn only on their own monitor. A column leaving the view stays hidden at the end; one coming in is shown.
+
+
 A workspace later in the config comes in from the right (from below on a portrait monitor), an earlier one from the left. Proxies are top-most, so for the length of an animation they cover floating windows that do not move. A border fades only between two colours of Wyndow's own.
 
 Close through the app's own X cannot animate the closing window (it is gone before Wyndow hears of it); its neighbours still animate into the gap. Close through Wyndow's `close` command animates first, then posts `WM_CLOSE`. A window that stays open is shown again (D31).
 
 ## Overlays
 
-All overlays share one click-through, top-most, per-monitor composition window, created on demand and released with the animation devices.
+All overlays share one click-through, top-most, per-monitor composition window, created on demand and released with the animation devices. Scroll edge previews are the exception: they stay while a column is partly visible and take clicks, so each is a small window of its own on the Events thread, at the bottom of the z-order, showing a thumbnail that DWM keeps live at no cost to Wyndow.
 
 | Overlay | When | Look | Default |
 |---|---|---|---|
 | Presel indicator | After `presel --direction` | Target's half filled `overlay.presel_fill`, `overlay.presel_edge` accent edge | On |
 | Resize guide | In a binding mode named `resize` | `overlay.resize_guide` accent line on the split being moved, ratio in a pill | On |
 | Scratchpad backdrop | Scratchpad open | `color.backdrop` over the monitor | On |
-| Scroll edge previews | Scroll mode, partly visible columns | Cropped live thumbnail with `overlay.scroll_preview_scrim` | On |
+| Scroll edge previews | Scroll mode, partly visible columns | Cropped live thumbnail with `overlay.scroll_preview_scrim`; a click scrolls the column into view. Gone while that monitor animates | On (`overlays.scroll_previews: false` turns it off) |
 | Binding-mode pill | A binding mode is active | `color.surface` pill, top centre, mode name | On (`overlays.binding_mode_pill: false` turns it off) |
 | Toast | Config reload error (and success if enabled) | `color.surface`, `radius.overlay`, bottom-right, `overlay.toast_timeout` | Errors only |
 | Insert preview | Mouse drag of a tiled window | Like the presel indicator | Pending (P4) |
