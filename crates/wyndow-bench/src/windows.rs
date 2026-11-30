@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetStockObject, HBRUSH, LTGRAY_BRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -106,6 +107,8 @@ fn run(ready: Sender<u32>, opened: Sender<Hwnd>, moved: Sender<Hwnd>) {
             RegisterClassW(&WNDCLASSW {
                 lpfnWndProc: Some(procedure),
                 hInstance: instance.into(),
+                // Painted, so that pictures show them.
+                hbrBackground: HBRUSH(GetStockObject(LTGRAY_BRUSH).0),
                 lpszClassName: w!("wyndow-bench"),
                 ..Default::default()
             });

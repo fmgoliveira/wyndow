@@ -1,0 +1,482 @@
+//! Behaviour of milestone M5 on real windows: the scrolling strip and its edge
+//! previews, scratchpads, overlays, thick borders and `debug window`. Pictures
+//! of the primary monitor go to `target/bench/shots`.
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use wyndow_core::geom::{Point, Rect};
+use wyndow_platform::window::{self, Hwnd};
+
+use crate::screen::{Curtain, Picture, click, work_area};
+use crate::windows::TestWindows;
+use crate::{CONFIG, Check, Pipe, Wm, open_windows, system};
+
+const ACCENT: u32 = 0x008d_bcff;
+
+fn pause(milliseconds: u64) {
+    std::thread::sleep(Duration::from_millis(milliseconds));
+}
+
+fn within(milliseconds: u64, mut ready: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(milliseconds) {
+        if ready() {
+            return true;
+        }
+        pause(5);
+    }
+    ready()
+}
+
+#[derive(Default)]
+struct Failures(Vec<String>);
+
+impl Failures {
+    fn check(&mut self, what: &str, passed: bool) {
+        if !passed {
+            println!("  failed: {what}");
+            self.0.push(what.to_owned());
+        }
+    }
+}
+
+fn shot(name: &str) -> Result<Picture, String> {
+    let folder: PathBuf = crate::exe_dir()?
+        .parent()
+        .map(|target| target.join("bench").join("shots"))
+        .ok_or("no target folder")?;
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let picture = Picture::of(work_area()?)?;
+    picture.save(&folder.join(format!("{name}.bmp")))?;
+    Ok(picture)
+}
+
+/// Wyndow's own visible windows of a class.
+fn own(wm: &Wm, class: &str) -> Vec<(Hwnd, Rect)> {
+    window::enum_top_level()
+        .into_iter()
+        .filter(|hwnd| {
+            window::process_id(*hwnd) == wm.child.id()
+                && window::is_visible(*hwnd)
+                && window::class_name(*hwnd) == class
+        })
+        .filter_map(|hwnd| Some((hwnd, window::window_rect(hwnd)?)))
+        .collect()
+}
+
+fn visual(hwnd: Hwnd) -> Rect {
+    window::frame_bounds(hwnd).map_or_else(Rect::default, |frame| frame.visual)
+}
+
+fn inside(rect: Rect, area: Rect) -> bool {
+    rect.x >= area.x && rect.right() <= area.right()
+}
+
+fn opened(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<Vec<Hwnd>, String> {
+    let mut windows = Vec::with_capacity(count);
+    for _ in 0..count {
+        let before = wm.ring.count();
+        open_windows(test, wm, 1)?;
+        windows.extend(
+            wm.ring
+                .since(before)
+                .iter()
+                .rev()
+                .find(|record| record.kind == wyndow_platform::trace::Kind::Place as u64)
+                .map(|record| Hwnd(record.argument as isize)),
+        );
+        pause(300);
+    }
+    // Whatever was placed last for each open may be a neighbour: the test
+    // windows themselves are what matter.
+    let mut all: Vec<Hwnd> = window::enum_top_level()
+        .into_iter()
+        .filter(|hwnd| window::class_name(*hwnd) == "wyndow-bench" && window::is_visible(*hwnd))
+        .collect();
+    // Oldest first.
+    all.sort_by_key(|hwnd| window::title(*hwnd).rsplit(' ').next().map(str::to_owned));
+    Ok(all)
+}
+
+/// The harness's config with animations on and one scrolling workspace.
+fn scrolling() -> String {
+    CONFIG
+        .replace(
+            "animations: { enabled: false }",
+            "animations: { enabled: true }",
+        )
+        .replace(
+            "workspaces: [{ name: \"1\" }, { name: \"2\" }]",
+            "workspaces: [{ name: \"1\", layout: scroll, scroll: { column_width: 40% } }, \
+             { name: \"2\" }]",
+        )
+}
+
+fn scroll(failures: &mut Failures) -> Result<(), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start_with(&scrolling())?;
+    let area = work_area()?;
+    // The cursor at the right, so each new column goes to the right.
+    click(Point {
+        x: area.right() - 5,
+        y: area.y + area.h / 2,
+    })?;
+    let windows = opened(&test, &mut wm, 4)?;
+    pause(800);
+    shot("scroll-at-rest")?;
+    failures.check(
+        "no scrolled window leaves the monitor",
+        windows.iter().all(|hwnd| inside(visual(*hwnd), area)),
+    );
+    let hidden = windows
+        .iter()
+        .filter(|hwnd| window::is_cloaked(**hwnd))
+        .count();
+    println!("  4 columns of 40 %: {hidden} hidden");
+    failures.check("columns out of view are hidden", hidden >= 1);
+    let previews = own(&wm, "wyndow.preview");
+    println!(
+        "  previews: {:?}",
+        previews.iter().map(|p| p.1).collect::<Vec<_>>()
+    );
+    failures.check(
+        "a partly visible column has a preview on the monitor",
+        !previews.is_empty() && previews.iter().all(|(_, rect)| inside(*rect, area)),
+    );
+
+    if let Some(&(_, rect)) = previews.first() {
+        let before = window::foreground();
+        click(rect.center())?;
+        let scrolled = within(1500, || {
+            let now = window::foreground();
+            now != before && windows.contains(&now) && !window::is_cloaked(now)
+        });
+        pause(600);
+        shot("scroll-after-preview-click")?;
+        failures.check("a click on a preview scrolls to its column", scrolled);
+    }
+
+    // A slow scroll, to see it mid-way.
+    let slow = scrolling().replace(
+        "animations: { enabled: true }",
+        "animations: { enabled: true, events: { scroll: { curve: linear, duration: 2s } } }",
+    );
+    std::fs::write(std::env::temp_dir().join("wyndow-bench-config.yaml"), slow)
+        .map_err(|error| error.to_string())?;
+    pause(600);
+    for _ in 0..3 {
+        wm.command("focus --direction left")?;
+        pause(100);
+    }
+    pause(2500);
+    wm.command("scroll --direction right")?;
+    wm.command("scroll --direction right")?;
+    pause(900);
+    shot("scroll-mid-way")?;
+    pause(2000);
+    failures.check(
+        "the focused window is in view after scrolling",
+        within(1000, || {
+            let focused = window::foreground();
+            windows.contains(&focused) && !window::is_cloaked(focused)
+        }),
+    );
+
+    wm.command("toggle-layout tree")?;
+    pause(2800);
+    failures.check(
+        "back in the tree every window shows and no preview is left",
+        windows.iter().all(|hwnd| !window::is_cloaked(*hwnd))
+            && own(&wm, "wyndow.preview").is_empty(),
+    );
+    Ok(())
+}
+
+fn padded() -> String {
+    CONFIG.replace(
+        "animations: { enabled: false }",
+        "animations: { enabled: true }\nscratchpads: [{ name: term }]",
+    )
+}
+
+fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start_with(&padded())?;
+    let area = work_area()?;
+    let windows = opened(&test, &mut wm, 3)?;
+    let focused = window::foreground();
+    wm.command("move --scratchpad term")?;
+    pause(600);
+    failures.check(
+        "a window moved to a scratchpad is hidden",
+        window::is_cloaked(focused),
+    );
+
+    wm.command("toggle-scratchpad --name term")?;
+    pause(100);
+    shot("scratchpad-sliding-in")?;
+    pause(700);
+    shot("scratchpad-shown")?;
+    let shown = visual(focused);
+    println!("  scratchpad window at {shown:?} of {area:?}");
+    failures.check(
+        "the scratchpad shows centred at 70 %",
+        !window::is_cloaked(focused)
+            && (shown.w - area.w * 7 / 10).abs() <= 8
+            && (shown.center().x - area.center().x).abs() <= 8,
+    );
+    failures.check("it has a backdrop", own(&wm, "wyndow.preview").len() == 1);
+
+    wm.command("toggle-scratchpad --name term")?;
+    pause(800);
+    failures.check(
+        "toggled again it is hidden, backdrop gone",
+        window::is_cloaked(focused) && own(&wm, "wyndow.preview").is_empty(),
+    );
+
+    // Warm: the Animator and its devices are already there.
+    let mut pipe = Pipe::open()?;
+    let mut times = Vec::new();
+    for turn in 0..10 {
+        let took = pipe.round_trip(r#"{"command":"toggle-scratchpad --name term"}"#)?;
+        if turn % 2 == 0 {
+            times.push(took);
+        }
+        pause(400);
+    }
+    times.sort_by(f64::total_cmp);
+
+    // Focus elsewhere hides it.
+    wm.command("toggle-scratchpad --name term")?;
+    pause(600);
+    wm.command("focus --workspace 1")?;
+    pause(600);
+    failures.check(
+        "asking for the workspace behind hides it",
+        window::is_cloaked(focused),
+    );
+
+    wm.command("toggle-scratchpad --name term")?;
+    pause(600);
+    wm.child.kill().map_err(|error| error.to_string())?;
+    let _ = wm.child.wait();
+    let recovered = Command::new(&wm.exe)
+        .arg("recover")
+        .status()
+        .map_err(|error| error.to_string())?
+        .success();
+    pause(500);
+    failures.check(
+        "a kill with a scratchpad shown leaves every window visible",
+        recovered && windows.iter().all(|hwnd| !window::is_cloaked(*hwnd)),
+    );
+    Ok(times.get(times.len() / 2).copied().unwrap_or(f64::INFINITY))
+}
+
+fn debugged(wm: &Wm, hwnd: Hwnd) -> Result<Value, String> {
+    let out = Command::new(&wm.exe)
+        .args(["debug", "window", "--hwnd", &hwnd.0.to_string()])
+        .output()
+        .map_err(|error| error.to_string())?;
+    serde_json::from_slice(&out.stdout)
+        .map_err(|error| format!("debug window: {error}: {:?}", out.stderr))
+}
+
+fn debug(failures: &mut Failures) -> Result<(), String> {
+    let test = TestWindows::new()?;
+    let settling = CONFIG.replace("window_behavior: { settle: { ms: 0 } }", "");
+    let wm = Wm::start_with(&settling)?;
+    let hwnd = test.open(true)?;
+    pause(1500);
+    let report = debugged(&wm, hwnd)?;
+    let events: Vec<&str> = report["history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["event"].as_str())
+        .collect();
+    println!("  history: {events:?}");
+    failures.check(
+        "debug window shows a managed window's settle timeline",
+        report["verdict"] == "managed" && events.contains(&"settled"),
+    );
+    drop(wm);
+
+    // A second `ignore` rule, which matches the harness's windows.
+    let ignoring = CONFIG.replace(
+        "keybindings:",
+        "  - commands: [ignore]
+    match:
+      - window_process: { equals: wyndow-bench }
+keybindings:",
+    );
+    let wm = Wm::start_with(&ignoring)?;
+    pause(500);
+    let report = debugged(&wm, hwnd)?;
+    failures.check(
+        "debug window names the rule that ignored a window",
+        report["verdict"] == "ignored"
+            && report["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("window_rules[1]")),
+    );
+    Ok(())
+}
+
+fn overlays(failures: &mut Failures) -> Result<(), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let yaml = CONFIG.replace(
+        "keybindings:",
+        "binding_modes:\n  - name: resize\n    keybindings:\n      - commands: [\"wm-disable-binding-mode --name resize\"]\n        bindings: [\"ctrl+alt+shift+f8\"]\nkeybindings:",
+    );
+    let mut wm = Wm::start_with(&yaml)?;
+    let area = work_area()?;
+    let windows = opened(&test, &mut wm, 2)?;
+    pause(500);
+
+    wm.command("presel --direction down")?;
+    pause(300);
+    shot("presel")?;
+    failures.check(
+        "presel shows its indicator",
+        own(&wm, "wyndow.sign").len() == 1,
+    );
+    wm.command("presel --cancel")?;
+    pause(300);
+    failures.check(
+        "a cancelled presel takes it away",
+        own(&wm, "wyndow.sign").is_empty(),
+    );
+
+    wm.command("wm-enable-binding-mode --name resize")?;
+    pause(400);
+    shot("resize-mode")?;
+    let signs = own(&wm, "wyndow.sign");
+    println!(
+        "  resize mode: {:?}",
+        signs.iter().map(|s| s.1).collect::<Vec<_>>()
+    );
+    failures.check(
+        "the resize mode shows a pill, a guide and its ratio",
+        signs.len() >= 3,
+    );
+    wm.command("wm-disable-binding-mode --name resize")?;
+    pause(300);
+    failures.check(
+        "leaving the mode takes them away",
+        own(&wm, "wyndow.sign").is_empty(),
+    );
+
+    let path = std::env::temp_dir().join("wyndow-bench-config.yaml");
+    let write = |text: &str| std::fs::write(&path, text).map_err(|error| error.to_string());
+    write("gaps: { inner_gap: wide }")?;
+    let appeared = within(1000, || own(&wm, "wyndow.sign").len() == 1);
+    let shown_at = Instant::now();
+    pause(200);
+    shot("toast")?;
+    let toast = own(&wm, "wyndow.sign").first().map(|sign| sign.1);
+    println!("  toast at {toast:?}");
+    failures.check(
+        "a bad config save shows a toast at the bottom right",
+        appeared
+            && toast
+                .is_some_and(|rect| rect.right() <= area.right() && rect.x > area.x + area.w / 3),
+    );
+    let went = within(6000, || own(&wm, "wyndow.sign").is_empty());
+    let lasted = shown_at.elapsed().as_secs_f64();
+    println!("  the toast lasted {lasted:.1} s");
+    failures.check("it goes after 4 s", went && (3.0..5.5).contains(&lasted));
+
+    // Thick borders.
+    let thick = yaml.replace(
+        "gaps: { inner_gap: 4px }",
+        "gaps: { inner_gap: 4px }\ntheme: { border.width: 6px }",
+    );
+    write(&thick)?;
+    pause(1000);
+    let borders = own(&wm, "wyndow.sign");
+    let picture = shot("thick-borders")?;
+    println!(
+        "  {} border strips for {} windows",
+        borders.len(),
+        windows.len()
+    );
+    failures.check(
+        "four border strips for each window",
+        borders.len() == 4 * windows.len(),
+    );
+    let focused = window::foreground();
+    let rect = visual(focused);
+    let left = picture.at(Point {
+        x: rect.x + 2,
+        y: rect.y + rect.h / 2,
+    });
+    println!("  the focused window's left edge is {left:#08x}");
+    failures.check("the focused border has the accent colour", left == ACCENT);
+
+    // During an animation the sides follow the proxy.
+    let slow = thick.replace(
+        "animations: { enabled: false }",
+        "animations: { enabled: true, events: { window_resize: { curve: linear, duration: 3s }, window_move: { curve: linear, duration: 3s } } }",
+    );
+    write(&slow)?;
+    pause(800);
+    wm.command("resize --width +20% --height +20%")?;
+    pause(1500);
+    let during = shot("thick-borders-animating")?;
+    let accent = (area.x..area.right())
+        .step_by(1)
+        .filter(|x| {
+            during.at(Point {
+                x: *x,
+                y: area.y + area.h / 2,
+            }) == ACCENT
+        })
+        .count();
+    println!("  accent pixels across the middle while animating: {accent}");
+    failures.check("a moving window keeps accent sides", accent >= 6);
+    pause(2500);
+
+    write(&yaml)?;
+    pause(800);
+    failures.check(
+        "back to native every border window goes",
+        own(&wm, "wyndow.sign").is_empty(),
+    );
+    pause(1500);
+    if let Some(process) = system::process(wm.child.id()) {
+        println!(
+            "  private MB after overlays and borders: {:.2}",
+            process.private_working_set as f64 / (1024.0 * 1024.0)
+        );
+    }
+    Ok(())
+}
+
+pub fn run() -> Result<Vec<Check>, String> {
+    let mut failures = Failures::default();
+    scroll(&mut failures)?;
+    let toggle = scratchpad(&mut failures)?;
+    debug(&mut failures)?;
+    overlays(&mut failures)?;
+    Ok(vec![
+        Check {
+            name: "M5 behaviour checks failed",
+            value: failures.0.len() as f64,
+            budget: 0.0,
+            unit: "",
+        },
+        Check {
+            name: "scratchpad toggle command, warm, median",
+            value: toggle,
+            budget: 16.0,
+            unit: "ms",
+        },
+    ])
+}

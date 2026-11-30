@@ -7,6 +7,8 @@
 
 mod anim;
 mod daily;
+mod m5;
+mod screen;
 mod system;
 mod windows;
 
@@ -22,7 +24,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|startup|layout|all] [--idle-seconds <n>]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|startup|layout|all] [--idle-seconds <n>]";
 
 const CONFIG: &str = r#"
 general:
@@ -576,7 +578,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .ok_or(USAGE)?;
             }
             name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle"
-            | "daily" | "anim" | "all") => {
+            | "daily" | "anim" | "m5" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -592,6 +594,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
         "settle",
         "daily",
         "anim",
+        "m5",
         "idle",
     ] {
         if what != "all" && what != name {
@@ -606,6 +609,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "settle" => settle()?,
             "daily" => daily::run()?,
             "anim" => anim::run()?,
+            "m5" => m5::run()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks)?;
