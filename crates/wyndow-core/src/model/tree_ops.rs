@@ -125,6 +125,9 @@ impl Model {
     /// came from.
     pub(super) fn move_to_monitor(&mut self, window: WindowId, direction: Direction) -> bool {
         let origin = self.windows[window].workspace;
+        if self.is_scratchpad(origin) {
+            return false;
+        }
         let monitor = self.workspaces[origin].monitor;
         let Some(target) = self
             .monitor_in_direction(monitor, direction)

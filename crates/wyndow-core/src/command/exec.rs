@@ -32,9 +32,8 @@ fn float(model: &mut Model, window: WindowId, centered: Option<bool>) {
     let centered = centered.unwrap_or(by_default);
     if centered {
         let workspace = model.windows[window].workspace;
-        let monitor = model.workspaces[workspace].monitor;
         let size = model.windows[window].floating_rect;
-        let area = model.monitors[monitor].work_area;
+        let area = model.area(workspace);
         model.set_floating_rect(window, area.centered(size.w, size.h));
     }
     model.set_state(window, WindowState::Floating { centered, on_top });
@@ -130,8 +129,15 @@ pub fn execute(
             }
         }
 
-        Command::ToggleScratchpad(_) | Command::MoveToScratchpad(_) => {
-            return Err("not implemented yet (T33)".into());
+        Command::ToggleScratchpad(name) => {
+            if !model.toggle_scratchpad(name) {
+                return Err(format!("no scratchpad is called `{name}`"));
+            }
+        }
+        Command::MoveToScratchpad(name) => {
+            if !model.move_to_scratchpad(needed()?, name) {
+                return Err(format!("no scratchpad is called `{name}`"));
+            }
         }
         Command::Settle(args) => {
             let window = subject

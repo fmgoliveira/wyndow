@@ -113,12 +113,19 @@ impl Model {
                 }
             }
         }
+        // A scratchpad is laid out again where it is next shown.
+        self.hide_scratchpad();
         self.monitor_order.retain(|id| !removed.contains(id));
         let monitors = &self.monitors;
         self.monitor_order
             .sort_by_key(|id| (monitors[*id].rect.x, monitors[*id].rect.y));
 
         if let Some(primary) = self.primary_monitor() {
+            for ws in self.workspaces.values_mut() {
+                if ws.scratchpad && removed.contains(&ws.monitor) {
+                    ws.monitor = primary;
+                }
+            }
             for gone in removed {
                 let Some(monitor) = self.monitors.remove(gone) else {
                     continue;

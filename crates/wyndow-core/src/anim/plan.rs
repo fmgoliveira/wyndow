@@ -3,7 +3,7 @@
 use super::Motion;
 use super::job::{AnimJob, Kind, Pose};
 use crate::command::AnimationMode;
-use crate::config::raw::SwitchStyle;
+use crate::config::raw::{Edge, SwitchStyle};
 use crate::config::theme::EventAnim;
 use crate::geom::Rect;
 use crate::layout::strip::{self, Visibility};
@@ -23,6 +23,14 @@ pub struct Shown {
     pub order: usize,
     /// A scrolling workspace's viewport as it was.
     pub strip: Option<Viewed>,
+    /// The scratchpad that was shown over this monitor.
+    pub scratchpad: Option<WorkspaceId>,
+}
+
+fn scratchpad_on(model: &Model, monitor: MonitorId) -> Option<WorkspaceId> {
+    model
+        .shown_scratchpad()
+        .filter(|pad| model.workspaces[*pad].monitor == monitor)
 }
 
 /// Where a strip's windows were, in or out of view.
@@ -53,6 +61,7 @@ pub fn shown(model: &Model) -> Vec<Shown> {
                 workspace,
                 order: model.workspaces.get(workspace)?.order,
                 strip: viewed(model, workspace),
+                scratchpad: scratchpad_on(model, monitor),
             })
         })
         .collect()
@@ -218,6 +227,48 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         clip,
     };
 
+    // A scratchpad slides in from its edge and out the same way.
+    if model.is_scratchpad(workspace) {
+        let was = scene
+            .before
+            .iter()
+            .any(|entry| entry.scratchpad == Some(workspace));
+        let showing = shows && model.shown_scratchpad() == Some(workspace);
+        let hiding = hides && was;
+        if showing || hiding {
+            if mode == AnimationMode::Direct {
+                return None;
+            }
+            let name = if showing {
+                "scratchpad_in"
+            } else {
+                "scratchpad_out"
+            };
+            let (_, motion) = event(model, name)?;
+            let work = model.monitors[monitor].work_area;
+            let pad = model.scratchpad_config(workspace)?;
+            let away = |rect: Rect| outside(rect, pad.edge, model.area(workspace), work);
+            return if showing {
+                Some(build(
+                    Kind::SwitchIn,
+                    away(target),
+                    Pose::at(target),
+                    motion,
+                    Some(work),
+                ))
+            } else {
+                let from = (scene.visual)(hwnd)?;
+                Some(build(
+                    Kind::SwitchOut,
+                    Pose::at(from),
+                    away(from),
+                    motion,
+                    Some(work),
+                ))
+            };
+        }
+    }
+
     if let Some(left) = switched
         && ((hides && workspace == left.workspace) || (shows && Some(workspace) == now_shown))
     {
@@ -299,6 +350,23 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         motion,
         None,
     ))
+}
+
+/// Where a window of a scratchpad covering `pad` is when it is put away: past
+/// the edge it slides over, as far as the whole scratchpad needs to leave.
+fn outside(rect: Rect, edge: Edge, pad: Rect, work: Rect) -> Pose {
+    let mut pose = Pose::at(rect);
+    match edge {
+        Edge::Top => pose.rect.y -= pad.bottom() - work.y,
+        Edge::Bottom => pose.rect.y += work.bottom() - pad.y,
+        Edge::Left => pose.rect.x -= pad.right() - work.x,
+        Edge::Right => pose.rect.x += work.right() - pad.x,
+        Edge::Center => {
+            pose.scale = 0.92;
+            pose.opacity = 0.0;
+        }
+    }
+    pose
 }
 
 /// The job for the `close` command, if the window can be animated.

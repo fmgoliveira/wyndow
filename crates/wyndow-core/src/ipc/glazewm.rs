@@ -119,7 +119,9 @@ pub fn events(changes: &[ModelEvent]) -> impl Iterator<Item = EventName> + use<>
             ModelEvent::WorkspaceUpdated(_)
             | ModelEvent::WindowManaged(_)
             | ModelEvent::WindowUnmanaged(_) => EventName::WorkspaceUpdated.bit(),
-            ModelEvent::LayoutChanged(_) | ModelEvent::PausedChanged => 0,
+            ModelEvent::LayoutChanged(_)
+            | ModelEvent::PausedChanged
+            | ModelEvent::ScratchpadToggled(..) => 0,
         }
     });
     EVENTS
@@ -150,7 +152,7 @@ struct Window {}
 
 /// `data` of `query monitors`.
 pub fn monitors(model: &Model) -> Data<'_> {
-    let focused = model.focused_workspace();
+    let focused = model.underlying(model.focused_workspace());
     let monitors = model
         .monitor_order
         .iter()

@@ -927,3 +927,99 @@ fn a_minimized_window_returns_to_its_column() {
     model.commit();
     assert_eq!(rect_of(&model, b), Rect::new(0, 520, 960, 520));
 }
+
+const PADS: &str = "workspaces: [{name: '1'}, {name: '2'}]
+gaps: {inner_gap: 0px}
+scratchpads: [{name: term, size: [50%, 50%]}, {name: notes, hide_on_focus_loss: false}]";
+
+fn toggled(model: &mut Model, name: &str) -> Vec<Effect> {
+    assert!(model.toggle_scratchpad(name));
+    model.commit()
+}
+
+#[test]
+fn a_scratchpad_is_shown_over_the_workspace_and_hidden_again() {
+    let mut model = model(PADS, 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    // Toggling an empty one does nothing.
+    assert!(toggled(&mut model, "term").is_empty());
+    assert!(model.move_to_scratchpad(b, "term"));
+    model.commit();
+    assert!(model.is_cloaked(b) && !model.is_cloaked(a));
+    assert_eq!(model.focused_window(), Some(a));
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 1920, 1040));
+
+    let effects = toggled(&mut model, "term");
+    assert!(effects.contains(&Effect::Uncloak(Hwnd(2))));
+    assert!(effects.contains(&Effect::SetOnTop(Hwnd(2), true)));
+    assert_eq!(rect_of(&model, b), Rect::new(480, 260, 960, 520));
+    assert_eq!(model.focused_window(), Some(b));
+    assert!(!model.is_cloaked(a), "the workspace stays behind it");
+    // It is not one of the workspaces.
+    assert_eq!(names(&model), ["1"]);
+
+    let effects = toggled(&mut model, "term");
+    assert!(effects.contains(&Effect::Cloak(Hwnd(2))));
+    assert!(effects.contains(&Effect::SetOnTop(Hwnd(2), false)));
+    assert_eq!(model.focused_window(), Some(a));
+    assert!(!model.toggle_scratchpad("nothing"));
+}
+
+#[test]
+fn focus_leaving_hides_a_scratchpad_unless_told_not_to() {
+    let mut model = model(PADS, 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    let c = open(&mut model, 3);
+    model.move_to_scratchpad(b, "term");
+    model.move_to_scratchpad(c, "notes");
+    model.commit();
+
+    toggled(&mut model, "term");
+    model.focused(a);
+    model.commit();
+    assert_eq!(model.shown_scratchpad(), None);
+    assert!(model.is_cloaked(b));
+
+    toggled(&mut model, "notes");
+    model.focused(a);
+    model.commit();
+    assert!(model.shown_scratchpad().is_some());
+    // Another takes its place.
+    toggled(&mut model, "term");
+    assert!(model.is_cloaked(c) && !model.is_cloaked(b));
+}
+
+#[test]
+fn windows_join_a_focused_scratchpad_and_leave_it_by_a_move() {
+    let mut model = model(PADS, 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    model.move_to_scratchpad(b, "term");
+    model.commit();
+    toggled(&mut model, "term");
+    let c = open(&mut model, 3);
+    assert_eq!(model.windows[c].workspace, model.windows[b].workspace);
+    // At the edge it stays in: only `move --workspace` takes it out.
+    assert!(
+        !model.move_direction(c, Direction::Right)
+            || model.is_scratchpad(model.windows[c].workspace)
+    );
+
+    model.move_to_workspace(c, &WorkspaceTarget::Name("1".into()));
+    model.commit();
+    assert_eq!(model.windows[c].workspace, model.windows[a].workspace);
+    // The focus stays in the scratchpad, which still shows.
+    assert_eq!(model.focused_window(), Some(b));
+
+    // Asking for the workspace behind goes back to it.
+    to(&mut model, "1");
+    assert_eq!(model.shown_scratchpad(), None);
+    assert!(matches!(model.focused_window(), Some(id) if id == a || id == c));
+
+    toggled(&mut model, "term");
+    model.unmanage(b);
+    model.commit();
+    assert_eq!(model.shown_scratchpad(), None);
+}

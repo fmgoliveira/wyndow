@@ -1,7 +1,10 @@
+//! The windows of Wyndow's own that stay on screen at rest, composed by DWM so
+//! that nothing runs while they are there.
+//!
 //! The edge previews of a scrolling strip (D8): over the part of a monitor that
 //! a partly visible column would take, a small window showing that part of the
-//! hidden real window as a live thumbnail, under a scrim. DWM composes it, so
-//! nothing runs while it is on screen.
+//! hidden real window as a live thumbnail, under a scrim. And the dim layer
+//! behind a shown scratchpad (T33).
 //!
 //! The windows belong to the Events thread, which pumps their messages. Core
 //! says which should exist and waits until they do.
@@ -10,6 +13,7 @@
 
 use std::cell::RefCell;
 use std::io;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use windows::Win32::Foundation::{
@@ -21,9 +25,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_BOTTOM, MA_NOACTIVATE,
-    RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowPos, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_BOTTOM, HWND_TOPMOST,
+    LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SetLayeredWindowAttributes, SetWindowPos, WINDOW_EX_STYLE, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 use wyndow_core::geom::Rect;
@@ -69,10 +75,27 @@ impl Drop for Handle {
     }
 }
 
+#[derive(Clone, Default)]
+struct Wanted {
+    previews: Vec<Preview>,
+    backdrop: Option<Backdrop>,
+}
+
 struct Shared {
-    wanted: Mutex<Vec<Preview>>,
+    wanted: Mutex<Wanted>,
+    /// The backdrop's window, 0 for none.
+    backdrop: AtomicIsize,
     changed: Handle,
     applied: Handle,
+}
+
+/// The dim layer over a monitor, click-through and top-most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Backdrop {
+    pub area: Rect,
+    pub color: (u8, u8, u8),
+    /// Its opacity when made; [`set_opacity`] changes it later.
+    pub alpha: u8,
 }
 
 /// Core's end; a clone is registered on the Events thread.
@@ -102,6 +125,7 @@ type Clicked = Box<dyn Fn(Hwnd)>;
 #[derive(Default)]
 struct Stage {
     shown: Vec<Shown>,
+    backdrop: Option<(Backdrop, Shown)>,
     clicked: Option<Clicked>,
 }
 
@@ -112,7 +136,8 @@ thread_local! {
 impl Previews {
     pub fn new() -> io::Result<Previews> {
         Ok(Previews(Arc::new(Shared {
-            wanted: Mutex::new(Vec::new()),
+            wanted: Mutex::new(Wanted::default()),
+            backdrop: AtomicIsize::new(0),
             changed: Handle::event()?,
             applied: Handle::event()?,
         })))
@@ -120,7 +145,18 @@ impl Previews {
 
     /// Makes the previews on screen exactly these, and waits until they are.
     pub fn set(&self, wanted: Vec<Preview>) {
-        *self.0.wanted.lock().unwrap_or_else(PoisonError::into_inner) = wanted;
+        self.change(|all| all.previews = wanted);
+    }
+
+    /// Shows, replaces or removes the backdrop. Returns its window.
+    pub fn backdrop(&self, wanted: Option<Backdrop>) -> Option<Hwnd> {
+        self.change(|all| all.backdrop = wanted);
+        let window = self.0.backdrop.load(Ordering::Acquire);
+        (window != 0).then_some(Hwnd(window))
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Wanted)) {
+        change(&mut self.0.wanted.lock().unwrap_or_else(PoisonError::into_inner));
         // SAFETY: both handles are open as long as `self`.
         unsafe {
             if SetEvent(self.0.changed.0).is_ok() {
@@ -142,12 +178,73 @@ impl Previews {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();
-                apply(&wanted);
+                apply(&wanted.previews);
+                let window = apply_backdrop(wanted.backdrop);
+                shared.backdrop.store(window, Ordering::Release);
                 // SAFETY: the handle lives as long as `shared`.
                 let _ = unsafe { SetEvent(shared.applied.0) };
                 Keep::Yes
             }),
         );
+    }
+}
+
+/// The backdrop's window afterwards, 0 for none.
+fn apply_backdrop(wanted: Option<Backdrop>) -> isize {
+    let had = STAGE.with_borrow_mut(|stage| stage.backdrop.take());
+    let kept = match (had, wanted) {
+        // Unchanged: its opacity is the Animator's to fade.
+        (Some((was, shown)), Some(wanted)) if was.area == wanted.area => Some((wanted, shown)),
+        (_, Some(wanted)) => create_backdrop(wanted).map(|shown| (wanted, shown)),
+        (_, None) => None,
+    };
+    let window = kept
+        .as_ref()
+        .map_or(0, |(_, shown)| shown.window.0 as isize);
+    STAGE.with_borrow_mut(|stage| stage.backdrop = kept);
+    window
+}
+
+fn create_backdrop(backdrop: Backdrop) -> Option<Shown> {
+    let Backdrop { area, color, alpha } = backdrop;
+    let preview = Preview {
+        source: Hwnd(0),
+        area,
+        crop: Rect::default(),
+        scrim: [color.0, color.1, color.2, u8::MAX],
+    };
+    let window = new_window(area, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST)?;
+    let shown = Shown {
+        window,
+        preview,
+        thumbnail: None,
+    };
+    PAINT.with_borrow_mut(|paint| {
+        paint.push((window.0 as isize, preview.source, preview.scrim));
+    });
+    set_opacity(window::wrap(window), alpha);
+    // SAFETY: our own window. The scratchpad's windows are raised over it.
+    unsafe {
+        let _ = SetWindowPos(
+            window,
+            Some(HWND_TOPMOST),
+            area.x,
+            area.y,
+            area.w,
+            area.h,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+    Some(shown)
+}
+
+/// Sets the opacity of a layered window of ours, from any of our threads.
+pub fn set_opacity(window: Hwnd, alpha: u8) {
+    // SAFETY: only an attribute of the window changes.
+    if let Err(error) =
+        unsafe { SetLayeredWindowAttributes(window::raw(window), COLORREF(0), alpha, LWA_ALPHA) }
+    {
+        log::debug!("backdrop opacity: {error}");
     }
 }
 
@@ -180,7 +277,7 @@ fn apply(wanted: &[Preview]) {
     drop(had);
 }
 
-fn create(preview: Preview) -> Option<Shown> {
+fn new_window(area: Rect, extra: WINDOW_EX_STYLE) -> Option<HWND> {
     let class = w!("wyndow.preview");
     // SAFETY: the class procedure and strings are static.
     let window = unsafe {
@@ -193,28 +290,34 @@ fn create(preview: Preview) -> Option<Shown> {
             ..Default::default()
         });
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | extra,
             class,
             w!(""),
             WS_POPUP,
-            preview.area.x,
-            preview.area.y,
-            preview.area.w,
-            preview.area.h,
+            area.x,
+            area.y,
+            area.w,
+            area.h,
             None,
             None,
             Some(instance.into()),
             None,
         )
     };
-    let window = match window {
-        Ok(window) => window,
-        Err(error) => {
-            log::warn!("no scroll preview: {error}");
-            return None;
+    match window {
+        Ok(window) => {
+            dwm::no_transitions(window::wrap(window));
+            Some(window)
         }
-    };
-    dwm::no_transitions(window::wrap(window));
+        Err(error) => {
+            log::warn!("no window of our own: {error}");
+            None
+        }
+    }
+}
+
+fn create(preview: Preview) -> Option<Shown> {
+    let window = new_window(preview.area, WINDOW_EX_STYLE(0))?;
     let thumbnail = Thumbnail::register_into(window, preview.source);
     let entry = Shown {
         window,

@@ -11,13 +11,18 @@ impl Model {
     pub fn workspace_by_name(&self, name: &str) -> Option<WorkspaceId> {
         self.workspaces
             .iter()
-            .find(|(_, ws)| *ws.name == *name)
+            .find(|(_, ws)| !ws.scratchpad && *ws.name == *name)
             .map(|(id, _)| id)
     }
 
-    /// Active workspaces in config order.
+    /// Active workspaces in config order, scratchpads not among them.
     pub fn sorted_workspaces(&self) -> Vec<WorkspaceId> {
-        let mut all: Vec<WorkspaceId> = self.workspaces.keys().collect();
+        let mut all: Vec<WorkspaceId> = self
+            .workspaces
+            .iter()
+            .filter(|(_, ws)| !ws.scratchpad)
+            .map(|(id, _)| id)
+            .collect();
         all.sort_by_key(|id| self.workspaces[*id].order);
         all
     }
@@ -37,6 +42,7 @@ impl Model {
             windows: Vec::new(),
             order: index,
             keep_alive: config.keep_alive,
+            scratchpad: false,
         });
         self.monitors[monitor].workspaces.push(id);
         self.events.push(ModelEvent::WorkspaceActivated(id));
@@ -113,6 +119,7 @@ impl Model {
             windows: Vec::new(),
             order: usize::MAX,
             keep_alive: false,
+            scratchpad: false,
         });
         self.monitors[monitor].workspaces.push(id);
         self.events.push(ModelEvent::WorkspaceActivated(id));
@@ -199,7 +206,12 @@ impl Model {
 
     /// Displays and focuses a workspace.
     pub(super) fn switch_to(&mut self, target: WorkspaceId) {
-        let origin = self.focused_workspace;
+        if self.is_scratchpad(target) {
+            self.show_scratchpad(target);
+            return;
+        }
+        // From a scratchpad, what counts is the workspace behind it.
+        let origin = self.underlying(self.focused_workspace);
         self.display(target);
         self.focused_workspace = target;
         if origin != target {
@@ -214,8 +226,17 @@ impl Model {
     }
 
     pub fn focus_workspace(&mut self, target: &WorkspaceTarget) {
-        let origin = self.focused_workspace;
-        let Some(target) = self.resolve_target(origin, target, true) else {
+        let origin = self.underlying(self.focused_workspace);
+        let behind = origin != self.focused_workspace;
+        // Asked for the workspace behind a scratchpad: go back to it.
+        let named = matches!(target, WorkspaceTarget::Name(name)
+            if *self.workspaces[origin].name == **name);
+        let target = if behind && named {
+            Some(origin)
+        } else {
+            self.resolve_target(origin, target, true)
+        };
+        let Some(target) = target else {
             return;
         };
         self.switch_to(target);
@@ -230,6 +251,7 @@ impl Model {
             .iter()
             .filter(|(id, ws)| {
                 !ws.keep_alive
+                    && !ws.scratchpad
                     && ws.windows.is_empty()
                     && !self.is_displayed(*id)
                     && *id != self.focused_workspace
@@ -251,7 +273,16 @@ impl Model {
     /// `move --workspace`: the focus stays where it was.
     pub fn move_to_workspace(&mut self, window: WindowId, target: &WorkspaceTarget) {
         let origin = self.windows[window].workspace;
-        let Some(target) = self.resolve_target(origin, target, false) else {
+        // Out of a scratchpad, targets are relative to the workspace behind it.
+        let from = self.underlying(origin);
+        let named = matches!(target, WorkspaceTarget::Name(name)
+            if *self.workspaces[from].name == **name);
+        let target = if origin != from && named {
+            Some(from)
+        } else {
+            self.resolve_target(from, target, false)
+        };
+        let Some(target) = target else {
             return;
         };
         if target == origin {
@@ -293,7 +324,7 @@ impl Model {
 
     /// `move-workspace --direction`.
     pub fn move_workspace(&mut self, direction: Direction) {
-        let workspace = self.focused_workspace;
+        let workspace = self.underlying(self.focused_workspace);
         let origin = self.workspaces[workspace].monitor;
         let Some(target) = self.monitor_in_direction(origin, direction) else {
             return;

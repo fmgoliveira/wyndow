@@ -41,6 +41,8 @@ pub enum ModelEvent {
     WindowUnmanaged(Hwnd),
     LayoutChanged(WorkspaceId),
     PausedChanged,
+    /// A scratchpad was shown (true) or hidden.
+    ScratchpadToggled(Arc<str>, bool),
 }
 
 impl Model {
@@ -57,6 +59,7 @@ impl Model {
     /// them: place, then show, then hide, so a switch never flashes the desktop.
     pub fn commit(&mut self) -> Vec<Effect> {
         self.expire_presel();
+        self.expire_scratchpad();
         if !self.paused {
             self.apply_min_sizes();
         }
@@ -142,11 +145,13 @@ impl Model {
             let rects = displayed.then(|| self.tiled_rects(id));
             for index in 0..self.workspaces[id].windows.len() {
                 let window = self.workspaces[id].windows[index];
-                let wants_top = matches!(
-                    self.windows[window].state,
-                    WindowState::Floating { on_top: true, .. }
-                        | WindowState::Fullscreen { on_top: true, .. }
-                );
+                // A scratchpad shown is above everything, its backdrop too.
+                let wants_top = self.shown_scratchpad() == Some(id)
+                    || matches!(
+                        self.windows[window].state,
+                        WindowState::Floating { on_top: true, .. }
+                            | WindowState::Fullscreen { on_top: true, .. }
+                    );
                 let mut offscreen = false;
                 let target = rects.as_ref().and_then(|rects| {
                     if self.windows[window].state == WindowState::Tiling {

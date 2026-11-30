@@ -44,9 +44,13 @@ impl Model {
         self.expire_presel();
         let workspace = match at {
             Neighbourhood::Startup => self.displayed(own_monitor)?,
-            // A presel wins over the cursor.
+            // A presel wins over the cursor, and so does a focused scratchpad.
             Neighbourhood::Cursor => self
                 .presel_workspace()
+                .or_else(|| {
+                    self.shown_scratchpad()
+                        .filter(|shown| *shown == self.focused_workspace)
+                })
                 .or_else(|| {
                     self.monitor_at(self.cursor)
                         .and_then(|monitor| self.displayed(monitor))
@@ -56,7 +60,7 @@ impl Model {
         let monitor = self.workspaces[workspace].monitor;
         let state = self.initial_state(&new, own_monitor);
 
-        let area = self.gaps(monitor).inside(self.monitors[monitor].work_area);
+        let area = self.gaps(monitor).inside(self.area(workspace));
         let mut floating = new.rect;
         if monitor != own_monitor || self.config.floating.centered {
             floating = area.centered(floating.w, floating.h);
@@ -410,7 +414,7 @@ impl Model {
             self.switch_to(workspace);
         } else if self.focused_workspace != workspace {
             let from = self.focused_workspace;
-            self.recent_workspace = self.workspaces.get(from).map(|ws| ws.name.clone());
+            self.remember(from);
             self.focused_workspace = workspace;
         }
         self.raise(window);
@@ -430,7 +434,7 @@ impl Model {
         if !self.is_displayed(workspace) {
             self.switch_to(workspace);
         } else if from != workspace {
-            self.recent_workspace = self.workspaces.get(from).map(|ws| ws.name.clone());
+            self.remember(from);
             self.focused_workspace = workspace;
             self.note_focus_move(from, workspace);
         }
@@ -445,7 +449,7 @@ impl Model {
     /// Focus a workspace's monitor when it has no window to take focus.
     fn focus_empty(&mut self, workspace: WorkspaceId) {
         let from = self.focused_workspace;
-        self.recent_workspace = self.workspaces.get(from).map(|ws| ws.name.clone());
+        self.remember(from);
         self.focused_workspace = workspace;
         self.note_focus_move(from, workspace);
         self.focus_requested = true;
@@ -558,7 +562,7 @@ impl Model {
         const SNAP: i32 = 15;
         let workspace = self.windows[window].workspace;
         let monitor = self.workspaces[workspace].monitor;
-        let area = self.monitors[monitor].work_area;
+        let area = self.area(workspace);
         let rect = self.windows[window].floating_rect;
         let snap = |rect: Rect, area: Rect, edge: Direction| match edge {
             Direction::Up => Rect::new(rect.x, area.y, rect.w, rect.h),
@@ -573,6 +577,9 @@ impl Model {
             Direction::Right => rect.right() == area.right(),
         };
         if on_edge {
+            if self.is_scratchpad(workspace) {
+                return false;
+            }
             let Some(next) = self.monitor_in_direction(monitor, direction) else {
                 return false;
             };
@@ -637,7 +644,7 @@ impl Model {
     pub fn resize(&mut self, window: WindowId, width: Option<Delta>, height: Option<Delta>) {
         let workspace = self.windows[window].workspace;
         let monitor = self.workspaces[workspace].monitor;
-        let area = self.monitors[monitor].work_area;
+        let area = self.area(workspace);
         let gaps = self.gaps(monitor);
         let pixels = |delta: Delta, whole: i32| {
             let amount = delta.amount.to_px(whole, 1.0);
@@ -687,7 +694,7 @@ impl Model {
                 // A drag keeps the size: it snaps back (re-insert is P4).
                 if (old.w, old.h) != (rect.w, rect.h) {
                     let monitor = self.workspaces[workspace].monitor;
-                    let area = self.monitors[monitor].work_area;
+                    let area = self.area(workspace);
                     let gaps = self.gaps(monitor);
                     let tiling = &mut self.workspaces[workspace].tiling;
                     for (edge, from, to) in [
@@ -713,6 +720,7 @@ impl Model {
                     .and_then(|monitor| self.displayed(monitor));
                 if let Some(target) = target
                     && target != workspace
+                    && !self.is_scratchpad(workspace)
                 {
                     self.move_window_to(window, target, None);
                     self.focused(window);
@@ -774,8 +782,8 @@ impl Model {
         if self.monitors[from].dpi != self.monitors[to].dpi {
             self.windows[window].min_size = (0, 0);
         }
-        if from != to {
-            let area = self.monitors[to].work_area;
+        if from != to || self.is_scratchpad(origin) || self.is_scratchpad(target) {
+            let area = self.area(target);
             let size = self.windows[window].floating_rect;
             self.windows[window].floating_rect = area.centered(size.w, size.h);
         }

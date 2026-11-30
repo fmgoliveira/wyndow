@@ -17,7 +17,7 @@ use wyndow_platform::composition::{self, Waker};
 use wyndow_platform::hooks::Filter;
 use wyndow_platform::overlay::Overlay;
 use wyndow_platform::thumbnail::Thumbnail;
-use wyndow_platform::{dwm, place, window};
+use wyndow_platform::{dwm, place, preview, window};
 
 /// `set-animation direct` moves a real window at most this often.
 const DIRECT_FRAME: f64 = 1.0 / 60.0;
@@ -58,6 +58,15 @@ enum Request {
         settings: Settings,
     },
     CancelFade(Hwnd),
+    /// Fades the opacity of a window of ours, and reports when it is there.
+    Dim {
+        window: Hwnd,
+        from: u8,
+        to: u8,
+        motion: Motion,
+        generation: u64,
+        settings: Settings,
+    },
     Quit,
 }
 
@@ -211,6 +220,28 @@ impl Animator {
         self.call(Request::CancelFade(hwnd), false);
     }
 
+    /// False if it could not be faded: set it at once.
+    pub fn dim(
+        &mut self,
+        window: Hwnd,
+        (from, to): (u8, u8),
+        motion: Motion,
+        generation: u64,
+        settings: Settings,
+    ) -> bool {
+        self.call(
+            Request::Dim {
+                window,
+                from,
+                to,
+                motion,
+                generation,
+                settings,
+            },
+            true,
+        )
+    }
+
     pub fn quit(&mut self) {
         self.call(Request::Quit, false);
         if let Some(link) = self.link.take() {
@@ -243,6 +274,13 @@ impl Track {
 struct Fade {
     hwnd: Hwnd,
     timeline: Timeline<3>,
+}
+
+struct Dim {
+    window: Hwnd,
+    /// The opacity, as the first value.
+    timeline: Timeline<1>,
+    generation: u64,
 }
 
 fn color([r, g, b]: [f64; 3]) -> Rgb {
@@ -278,6 +316,7 @@ struct Stage {
     overlays: Vec<Overlay>,
     tracks: Vec<Track>,
     fades: Vec<Fade>,
+    dims: Vec<Dim>,
 }
 
 impl Stage {
@@ -368,7 +407,7 @@ impl Stage {
     }
 
     fn running(&self) -> bool {
-        !self.fades.is_empty() || self.tracks.iter().any(Track::running)
+        !self.fades.is_empty() || !self.dims.is_empty() || self.tracks.iter().any(Track::running)
     }
 
     fn step(&mut self, now: f64, period: f64, report: &Report, filter: &Filter) {
@@ -397,6 +436,16 @@ impl Stage {
                 });
             }
         }
+        self.dims.retain_mut(|dim| {
+            let [value] = dim.timeline.sample(now, period);
+            preview::set_opacity(dim.window, value.round().clamp(0.0, 255.0) as u8);
+            // Kept until Core hears: a full queue asks again next frame.
+            !(dim.timeline.done()
+                && report(Done {
+                    hwnd: dim.window,
+                    generation: dim.generation,
+                }))
+        });
         self.fades.retain_mut(|fade| {
             let value = fade.timeline.sample(now, period);
             dwm::border(fade.hwnd, Some(color(value)));
@@ -515,6 +564,38 @@ fn run(
                     }
                 }
                 Request::CancelFade(hwnd) => stage.fades.retain(|fade| fade.hwnd != hwnd),
+                Request::Dim {
+                    window,
+                    from,
+                    to,
+                    motion,
+                    generation,
+                    settings: new,
+                } => {
+                    settings = new;
+                    if !stage.running() {
+                        period = composition::frame_period();
+                    }
+                    // From where it is, if it is already fading.
+                    let from = stage
+                        .dims
+                        .iter()
+                        .position(|dim| dim.window == window)
+                        .map_or(f64::from(from), |at| {
+                            stage.dims.swap_remove(at).timeline.value()[0]
+                        });
+                    stage.dims.push(Dim {
+                        window,
+                        timeline: Timeline::new(
+                            motion,
+                            [from],
+                            [f64::from(to)],
+                            f64::from(settings.rest_px),
+                            now,
+                        ),
+                        generation,
+                    });
+                }
                 Request::Quit => {
                     drop(stage);
                     let _ = answers.try_send(());
