@@ -73,16 +73,16 @@ pub fn run() -> Result<Vec<Check>, String> {
         let (Ok(a), Ok(b)) = (visual(first), visual(large)) else {
             return false;
         };
-        b.x >= a.right() && b.w >= wide
+        // The minimum is of the whole window, invisible borders included. It
+        // is first placed where it overflows; the split then moves.
+        b.x >= a.right()
+            && b.right() <= area.right()
+            && window::window_rect(large).is_some_and(|r| r.w >= wide)
     });
     println!("  {:?} and {:?}", visual(first)?, visual(large)?);
     check(
-        "presel right, and a minimum size moves the split",
+        "presel right, and a minimum size moves the split without overlap",
         beside.is_some(),
-    );
-    check(
-        "no overlap",
-        visual(first)?.overlap(visual(large)?) == 0 && visual(large)?.right() <= area.right(),
     );
 
     wm.command("rotate")?;
