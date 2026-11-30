@@ -170,6 +170,23 @@ fn switching(checks: &mut Vec<Check>) -> Result<(), String> {
         pause(20);
     }
     pause(1500);
+    // Input goes to the incoming workspace at once, while it is still sliding.
+    wm.command("focus --workspace 2")?;
+    let during = window::foreground();
+    pause(800);
+    wm.command("focus --workspace 1")?;
+    let back = window::foreground();
+    pause(800);
+    println!("  foreground mid-slide {during:?}, {back:?}");
+    checks.push(check(
+        "the focus not on the incoming workspace during a slide",
+        failed(
+            second.contains(&during) && first.contains(&back),
+            "wrong foreground window",
+        ),
+        0.0,
+        "",
+    ));
     // The last switch went to workspace 1.
     let half_shown = cloaked(&first) + (second.len() - cloaked(&second));
     checks.push(check(
@@ -195,23 +212,7 @@ fn opening_and_closing(checks: &mut Vec<Check>) -> Result<(), String> {
         "",
     ));
 
-    let stubborn = test.open_stubborn()?;
-    pause(1000);
-
-    // The stubborn window is the focused one.
-    wm.command("close")?;
-    pause(1200);
-    checks.push(check(
-        "a window that refused to close left hidden",
-        failed(
-            window::exists(stubborn) && !window::is_cloaked(stubborn),
-            "gone or cloaked",
-        ),
-        0.0,
-        "",
-    ));
-    wm.command("focus --direction left")?;
-    wm.command("focus --direction up")?;
+    // Alone, so it is the focused one.
     wm.command("close")?;
     let started = Instant::now();
     while window::exists(hwnd) && started.elapsed() < Duration::from_secs(2) {
@@ -220,6 +221,20 @@ fn opening_and_closing(checks: &mut Vec<Check>) -> Result<(), String> {
     checks.push(check(
         "`close` did not close",
         failed(!window::exists(hwnd), "the window is still there"),
+        0.0,
+        "",
+    ));
+
+    let stubborn = test.open_stubborn()?;
+    pause(1000);
+    wm.command("close")?;
+    pause(1200);
+    checks.push(check(
+        "a window that refused to close left hidden",
+        failed(
+            window::exists(stubborn) && !window::is_cloaked(stubborn),
+            "gone or cloaked",
+        ),
         0.0,
         "",
     ));
