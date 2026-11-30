@@ -1,5 +1,7 @@
 # Config
 
+Every key with its default and an example: [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md).
+
 Path: D13. Format: YAML. The JSON Schema is generated from the Rust types (`cargo run -p wyndow -- schema > docs/config.schema.json`) and must be regenerated in any PR that changes a config type.
 
 The file is read again about 100 ms after it is saved (also by editors that save by renaming), and on `wm-reload-config`; `config_reload_commands` run after each successful reload. `ipc` changes need a restart.

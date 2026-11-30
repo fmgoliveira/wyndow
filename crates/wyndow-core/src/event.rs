@@ -2,6 +2,15 @@
 
 use crate::model::Hwnd;
 
+/// What the tray menu asks of Core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    ReloadConfig,
+    OpenConfig,
+    TogglePause,
+    Exit,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     Shown(Hwnd),
@@ -31,6 +40,8 @@ pub enum Event {
     ConfigChanged,
     /// The timer Core armed has fired.
     Timer,
+    /// Picked from the tray icon's menu.
+    Tray(TrayAction),
     /// Logoff or shutdown: put every window back now.
     EndSession,
 }

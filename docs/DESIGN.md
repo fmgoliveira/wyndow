@@ -68,6 +68,10 @@ A workspace later in the config comes in from the right (from below on a portrai
 
 Close through the app's own X cannot animate the closing window (it is gone before Wyndow hears of it); its neighbours still animate into the gap. Close through Wyndow's `close` command animates first, then posts `WM_CLOSE`. A window that stays open is shown again (D31).
 
+## Tray
+
+One fixed icon, the app's, dimmed while paused. A click or right click opens: Reload config, Open config file, Pause or Resume, Start with Windows, Exit.
+
 ## Overlays
 
 Each overlay is a small window of its own on the Events thread, so an overlay on screen costs no GPU device, thread or frame, and none at all when gone. Drawn ones (indicator, guide, pill, toast) are click-through, top-most layered windows holding one bitmap, sized to what they show: a monitor-sized one would cost 33 MB on a 4K screen. Direct2D and DirectWrite are loaded to draw a pill or toast and released at once. Scroll edge previews take clicks, sit at the bottom of the z-order and show a thumbnail that DWM keeps live.
