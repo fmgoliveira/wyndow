@@ -90,7 +90,7 @@ wyndow schema                    # print the config's JSON Schema
 ## Known limitations
 
 - **Windows running as administrator are not managed.** Wyndow runs without elevation and Windows does not let it move them. They are left alone and logged once. Whether to offer an elevated start is not decided.
-- **One performance budget is not met:** the time from a window appearing to it being tiled has a 99th percentile of about 6 ms on the CI runner, over the 5 ms budget, so the *Perf budgets* workflow is currently red.
+- **One performance budget is not met reliably:** the 99th percentile of the time from a window appearing to it being tiled has measured 4.5 to 8.5 ms against a budget of 5 ms, so the *Perf budgets* workflow sometimes fails.
 - **Limited hardware testing.** Wyndow is developed and measured mainly on one laptop. Unusual multi-monitor and mixed-scaling setups are the likeliest place for bugs.
 - **The GlazeWM IPC is a subset.** Only what Nutch uses is served; other GlazeWM clients, such as full-featured bars, may not work.
 - **Config differences from GlazeWM:** windows are always hidden by cloaking (`hide_method: hide` is treated as `cloak`), and a `regex` that is not a valid regular expression never matches. Regexes are ASCII-only for classes such as `\w`.
