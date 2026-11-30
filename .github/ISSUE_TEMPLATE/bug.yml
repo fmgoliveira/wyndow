@@ -1,0 +1,29 @@
+name: Bug
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include the steps to get there.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Wyndow and Windows versions
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Monitors and scaling
+      placeholder: "2560x1440 at 100%, 2880x1800 at 200%"
+  - type: textarea
+    attributes:
+      label: Output of `wyndow debug window | Out-String` over the window involved
+      description: Remove any title you would rather not share.
+      render: json
+  - type: textarea
+    attributes:
+      label: Log and the relevant part of your config
+      description: 'The log is %LOCALAPPDATA%\wyndow\wyndow.log'
+      render: text

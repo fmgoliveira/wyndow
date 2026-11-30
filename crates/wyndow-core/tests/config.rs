@@ -1,4 +1,4 @@
-//! The owner's GlazeWM config and the example config load (D12).
+//! The GlazeWM reference config and the example config load (D12).
 
 use serde_json::Value;
 use wyndow_core::config::{self, schema};
@@ -11,20 +11,21 @@ const SCHEMA: &str = include_str!("../../../docs/config.schema.json");
 fn both_files_load() {
     for (name, text) in [("reference", REFERENCE), ("example", EXAMPLE)] {
         let loaded = config::load(text).unwrap_or_else(|error| panic!("{name}:\n{error}"));
-        // D24: only the two expressions that are not regexes warn.
+        // D24: only the reference's two expressions that are not regexes warn.
+        let expected: &[&str] = if name == "reference" {
+            &[
+                "window_rules[0].match[3].window_title.regex: `* Remote Desktop Connection`",
+                "window_rules[0].match[6].window_title.regex: `*Properties`",
+            ]
+        } else {
+            &[]
+        };
         let warned: Vec<&str> = loaded
             .warnings
             .iter()
             .map(|warning| warning.split(" is not a valid regex").next().unwrap())
             .collect();
-        assert_eq!(
-            warned,
-            [
-                "window_rules[0].match[3].window_title.regex: `* Remote Desktop Connection`",
-                "window_rules[0].match[6].window_title.regex: `*Properties`",
-            ],
-            "{name}"
-        );
+        assert_eq!(warned, expected, "{name}");
         assert_eq!(loaded.config.workspaces.len(), 9, "{name}");
         assert_eq!(loaded.config.window_rules.len(), 2, "{name}");
         assert_eq!(loaded.config.binding_modes.len(), 1, "{name}");
