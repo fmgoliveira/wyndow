@@ -70,7 +70,7 @@ Close through the app's own X cannot animate the closing window (it is gone befo
 
 ## Tray
 
-One fixed icon, the app's, dimmed while paused. A click or right click opens: Reload config, Open config file, Pause or Resume, Start with Windows, Exit.
+One fixed icon, the app's, dimmed while paused. Both are drawn by `crates/wyndow/assets/icon.py` and built into the executable. A click or right click opens: Reload config, Open config file, Pause or Resume, Start with Windows, Exit.
 
 ## Overlays
 
