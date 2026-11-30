@@ -287,9 +287,14 @@ impl Core {
             new.title
         );
         let rect = frame.window;
+        let preselected = self.model.presel().is_some();
         let Some(id) = self.model.manage(new, at) else {
             return;
         };
+        if preselected {
+            let used = self.model.presel().is_none();
+            log::debug!("presel open when {:#x} arrived; used: {used}", hwnd.0);
+        }
         if !self.guard.manage(hwnd, rect) {
             log::warn!("the restore record is full");
         }
@@ -767,7 +772,11 @@ impl Core {
 
     /// True if a window turned out larger than asked.
     fn apply_once(&mut self) -> bool {
+        let preselected = self.model.presel().is_some();
         let effects = self.model.commit();
+        if preselected && self.model.presel().is_none() {
+            log::debug!("presel dropped: the focus moved to another window");
+        }
         let mut changes = Vec::new();
         self.placed.clear();
         let filter = &self.filter;
@@ -832,6 +841,11 @@ impl Core {
             };
             if now.w > outer.w || now.h > outer.h {
                 let actual = (target.w + now.w - outer.w, target.h + now.h - outer.h);
+                log::debug!(
+                    "{:#x} stays {actual:?} when asked for {:?}",
+                    hwnd.0,
+                    (target.w, target.h)
+                );
                 refused |= self.model.placed_larger(hwnd, (target.w, target.h), actual);
             }
         }
