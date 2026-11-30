@@ -11,7 +11,10 @@ use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, SetConsoleCtrlHandler,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
+    THREAD_PRIORITY_ABOVE_NORMAL,
+};
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
 use windows::core::{BOOL, w};
 
@@ -67,6 +70,18 @@ pub fn on_interrupt(action: impl Fn() + Send + Sync + 'static) {
 pub fn current_thread_id() -> u32 {
     // SAFETY: no arguments.
     unsafe { GetCurrentThreadId() }
+}
+
+/// For the threads that stand between an event and the windows moving. A new
+/// window's own start-up keeps every core busy just when its event arrives, and
+/// at normal priority Wyndow waits a whole time slice for one. They block when
+/// idle, so this costs no CPU.
+pub fn raise_thread_priority() {
+    // SAFETY: the pseudo handle of this thread.
+    let result = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+    if let Err(error) = result {
+        log::warn!("thread priority: {error}");
+    }
 }
 
 /// Ends the message loop of a thread.

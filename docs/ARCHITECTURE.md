@@ -26,6 +26,8 @@ Allowed without asking: `windows` (Win32, DWM, DComp, Composition features as ne
 | Core | `crossbeam_channel::Receiver::recv` | Owns all state, runs rules and layout, issues `SetWindowPos` batches (`BeginDeferWindowPos`), sends animation jobs to Animator and events to IPC subscribers | Always |
 | Animator | The composition clock (`DCompositionWaitForCompositorClock`) while something moves, then an event or its overlays' messages (`MsgWaitForMultipleObjectsEx`) | Steps animations, owns the GPU/composition devices and the per-monitor overlay windows; releases them `perf.device_idle_release` after the last job. Runs at `THREAD_PRIORITY_HIGHEST` (P2) | From the first animation until `perf.device_idle_release` after the last |
 
+Input, Events and Core run at `THREAD_PRIORITY_ABOVE_NORMAL`: a new window's own start-up loads the processor exactly when its event arrives.
+
 Message types (`wyndow-core`): `Event` (from Events), `Cmd` (from Input, IPC, CLI), `AnimJob` / `AnimDone` (Core ⇄ Animator), `IpcOut` (Core → Events thread for clients). All are small and `Send`; hot-path ones are `Copy`.
 
 ## Data flow
