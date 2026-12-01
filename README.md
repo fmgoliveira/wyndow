@@ -1,50 +1,96 @@
-# Wyndow
+<p align="center">
+  <img src="docs/design/icon.png" alt="Wyndow icon" width="128" height="128">
+</p>
 
-A tiling window manager for Windows 11, written in Rust. It reads your GlazeWM config, places new windows where the cursor is, and animates what it does, while trying to use as little memory and CPU as possible.
+<h1 align="center">Wyndow</h1>
 
-Wyndow started as a replacement for GlazeWM on its author's own PC. It is young: read [Known limitations](#known-limitations) before relying on it.
+<p align="center">
+  A fast, animated tiling window manager for Windows 11, written in Rust.<br>
+  It reads your GlazeWM config and places new windows where the cursor is.
+</p>
+
+<p align="center">
+  <a href="https://github.com/fmgoliveira/wyndow/releases">Download</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="docs/CONFIG_REFERENCE.md">Configuration</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#known-limitations">Known limitations</a>
+</p>
+
+Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to use as little memory and CPU as possible. It is young: read [Known limitations](#known-limitations) before relying on it.
 
 ## Features
 
-- **No layout modes.** A new window splits the tile under the cursor, Hyprland dwindle style. Drag a tiled window by its title bar to re-insert it somewhere else.
+### Tiling
+
+- **No layout modes.** A new window splits the tile under the cursor, Hyprland dwindle style.
+- **Drag to rearrange.** Drag a tiled window by its title bar to re-insert it somewhere else.
 - **Scrolling workspaces.** Any workspace can switch to a strip of columns, and each monitor scrolls on its own.
-- **Animations** for opening, closing, moving, resizing, workspace switches, scrolling and focus, each with its own curve or spring. Windows are animated through live DWM thumbnails.
-- **GlazeWM compatible.** A GlazeWM 3 `config.yaml` loads as it is: workspaces, keybindings, binding modes, window rules and effects.
 - **Scratchpads**, floating and ignore rules, presel, equalize and rotate.
+
+### Animations
+
+- Opening, closing, moving, resizing, workspace switches, scrolling and focus are animated, each with its own curve or spring.
+- Windows are animated through live DWM thumbnails.
+
+### Configuration and scripting
+
+- **GlazeWM compatible.** A GlazeWM 3 `config.yaml` loads as it is: workspaces, keybindings, binding modes, window rules and effects.
 - **Live reload.** Save the config and it applies. A file with a mistake keeps the old config and tells you.
-- **Scriptable** through a command line client and a [named pipe](docs/IPC.md).
-- **Small.** One process, no async runtime, no polling. The [budgets](docs/ARCHITECTURE.md#budgets) for memory, CPU and latency are checked in CI.
+- **Scriptable** through a [command line client](#command-line) and a [named pipe](docs/IPC.md).
+- **Bar support.** There is **no built-in bar**. Wyndow serves a [subset of GlazeWM's WebSocket IPC](docs/IPC.md#glazewm-compatible-websocket), enough for [Nutch](https://github.com/fmgoliveira/nutch).
 
-There is **no built-in bar**. For bars, Wyndow serves a [subset of GlazeWM's WebSocket IPC](docs/IPC.md#glazewm-compatible-websocket), enough for [Nutch](https://github.com/fmgoliveira/nutch).
+### Performance
 
-## Requirements
+- One process, no async runtime, no polling.
+- The [budgets](docs/ARCHITECTURE.md#budgets) for memory, CPU and latency are checked in CI.
+
+## Getting started
+
+### Requirements
 
 - Windows 11 23H2 or later, x64.
 - GlazeWM and komorebi must not be running: they manage the same windows, and GlazeWM uses the same port (6123).
 
-## Install
+### 1. Install
 
 Download the installer from the [releases page](https://github.com/fmgoliveira/wyndow/releases), or [build from source](#build-from-source).
 
-The installer installs for your user only, needs no administrator rights, adds a Start menu entry and, unless you untick it, puts `wyndow` on your `PATH`. The installer is not signed, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**. Each release lists the installer's SHA-256 if you want to check the download.
+The installer:
 
-## First run
+- installs for your user only and needs no administrator rights;
+- adds a Start menu entry;
+- puts `wyndow` on your `PATH`, unless you untick it;
+- puts the example config in `%LOCALAPPDATA%\Programs\Wyndow\config.example.yaml`.
+
+> [!NOTE]
+> The installer is not signed, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**. Each release lists the installer's SHA-256 if you want to check the download.
+
+### 2. Set up a config
 
 Wyndow reads `%USERPROFILE%\.config\wyndow\config.yaml`.
 
-- **Coming from GlazeWM:** quit GlazeWM and start Wyndow. On the first start it copies `%USERPROFILE%\.glzr\glazewm\config.yaml` to its own path. GlazeWM's file is never written to.
-- **Starting fresh:** there are **no built-in keybindings**, so put a config in place first. This fetches the [example config](docs/examples/config.yaml):
+**Coming from GlazeWM:** quit GlazeWM and start Wyndow. On the first start it copies `%USERPROFILE%\.glzr\glazewm\config.yaml` to its own path. GlazeWM's file is never written to.
 
-  ```powershell
-  New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\wyndow" | Out-Null
-  Invoke-WebRequest https://raw.githubusercontent.com/fmgoliveira/wyndow/main/docs/examples/config.yaml -OutFile "$env:USERPROFILE\.config\wyndow\config.yaml"
-  ```
+**Starting fresh:** there are **no built-in keybindings**, so put a config in place first. This fetches the [example config](docs/examples/config.yaml):
 
-The installer also puts the example config in `%LOCALAPPDATA%\Programs\Wyndow\config.example.yaml`.
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\wyndow" | Out-Null
+Invoke-WebRequest https://raw.githubusercontent.com/fmgoliveira/wyndow/main/docs/examples/config.yaml -OutFile "$env:USERPROFILE\.config\wyndow\config.yaml"
+```
 
-Then run `wyndow`. It has no window of its own, only a tray icon whose menu reloads the config, opens it, pauses Wyndow, sets **Start with Windows** (off by default) and exits.
+### 3. Run
 
-With the example config:
+Run `wyndow`. It has no window of its own, only a tray icon whose menu:
+
+- reloads or opens the config;
+- pauses Wyndow;
+- sets **Start with Windows** (off by default);
+- exits.
+
+## Keybindings
+
+These come from the [example config](docs/examples/config.yaml). Change them as you like.
 
 | Keys | Action |
 |---|---|
@@ -52,8 +98,10 @@ With the example config:
 | `Win` + `Shift` + arrows | Move the focus |
 | `Win` + `1`…`9` | Show a workspace |
 | `Win` + `Shift` + `1`…`9` | Send the window to a workspace |
-| `Win` + `Shift` + `Space`, `Win` + `T` | Float, tile |
-| `Win` + `F`, `Win` + `M` | Fullscreen, minimize |
+| `Win` + `Shift` + `Space` | Float the window |
+| `Win` + `T` | Tile the window |
+| `Win` + `F` | Fullscreen |
+| `Win` + `M` | Minimize |
 | `Win` + `Ctrl` + `R` | Resize mode (arrows or `HJKL`, `Esc` to leave) |
 | `Win` + `Shift` + `Q` | Close the window |
 | `Win` + `Shift` + `P` | Pause |
@@ -81,11 +129,14 @@ wyndow schema                    # print the config's JSON Schema
 
 ## Troubleshooting
 
-- **The log** is `%LOCALAPPDATA%\wyndow\wyndow.log`. Start with `--verbose` for more.
-- **A window is not tiled, or tiles badly:** put the cursor over it and run `wyndow debug window | Out-String`. The reply names the rule or reason.
-- **Windows are missing after Wyndow was killed:** run `wyndow recover`. Starting Wyndow again does the same.
-- **A launcher bound to the Windows key misbehaves** (for example `Win`+arrow opens it): start it after Wyndow, for example from `general.startup_commands`, so that its keyboard hook comes first.
-- **Bars do not connect:** port 6123 is taken, usually by GlazeWM. Quit it and restart Wyndow.
+The log is `%LOCALAPPDATA%\wyndow\wyndow.log`. Start with `--verbose` for more.
+
+| Problem | What to do |
+|---|---|
+| A window is not tiled, or tiles badly | Put the cursor over it and run `wyndow debug window \| Out-String`. The reply names the rule or reason. |
+| Windows are missing after Wyndow was killed | Run `wyndow recover`. Starting Wyndow again does the same. |
+| A launcher bound to the Windows key misbehaves (for example `Win` + arrow opens it) | Start it after Wyndow, for example from `general.startup_commands`, so that Wyndow's keyboard hook comes first. |
+| Bars do not connect | Port 6123 is taken, usually by GlazeWM. Quit it and restart Wyndow. |
 
 ## Known limitations
 
@@ -117,16 +168,15 @@ The program is `target\release\wyndow.exe`, a single file you can copy anywhere.
 
 ## Uninstall
 
-Installed with the installer: uninstall **Wyndow** from Settings, Apps. It exits Wyndow and removes the program, its `PATH` entry and its Start with Windows setting.
-
-Built from source: turn off **Start with Windows** in the tray menu, choose **Exit**, then delete `wyndow.exe`.
+- **Installed with the installer:** uninstall **Wyndow** from Settings, Apps. It exits Wyndow and removes the program, its `PATH` entry and its Start with Windows setting.
+- **Built from source:** turn off **Start with Windows** in the tray menu, choose **Exit**, then delete `wyndow.exe`.
 
 Either way the config stays in `%USERPROFILE%\.config\wyndow` and the log in `%LOCALAPPDATA%\wyndow`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and, for vulnerabilities, [SECURITY.md](SECURITY.md). The design is written down: [decisions](docs/DECISIONS.md), [architecture](docs/ARCHITECTURE.md), [visual design](docs/DESIGN.md). Changes per version are in the [changelog](CHANGELOG.md).
 
 ## License
 
 [MIT](LICENSE).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and, for vulnerabilities, [SECURITY.md](SECURITY.md). The design is written down: [decisions](docs/DECISIONS.md), [architecture](docs/ARCHITECTURE.md), [visual design](docs/DESIGN.md).
