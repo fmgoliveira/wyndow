@@ -3,6 +3,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::config::raw::WorkspaceLayout;
+use crate::geom::Direction;
 use crate::layout::WindowId;
 use crate::model::{Hwnd, Model, ModelEvent, MonitorId, StateKind, WindowState, WorkspaceId};
 
@@ -43,10 +45,11 @@ pub enum EventName {
     ConfigReloaded,
     PausedChanged,
     ScratchpadToggled,
+    PreselChanged,
 }
 
 impl EventName {
-    pub const ALL: [EventName; 11] = [
+    pub const ALL: [EventName; 12] = [
         EventName::FocusChanged,
         EventName::WorkspaceActivated,
         EventName::WorkspaceDeactivated,
@@ -58,6 +61,7 @@ impl EventName {
         EventName::ConfigReloaded,
         EventName::PausedChanged,
         EventName::ScratchpadToggled,
+        EventName::PreselChanged,
     ];
 
     pub fn name(self) -> &'static str {
@@ -73,6 +77,7 @@ impl EventName {
             EventName::ConfigReloaded => "config_reloaded",
             EventName::PausedChanged => "paused_changed",
             EventName::ScratchpadToggled => "scratchpad_toggled",
+            EventName::PreselChanged => "presel_changed",
         }
     }
 
@@ -181,9 +186,37 @@ pub fn window(model: &Model, id: WindowId) -> Value {
     })
 }
 
+/// The presel and the window it is on, or `null`.
+fn presel(model: &Model) -> Value {
+    let Some((presel, target)) = model
+        .presel()
+        .and_then(|presel| Some((presel, model.windows.get(presel.target)?)))
+    else {
+        return Value::Null;
+    };
+    let direction = match presel.side {
+        Direction::Left => "left",
+        Direction::Right => "right",
+        Direction::Up => "up",
+        Direction::Down => "down",
+    };
+    json!({ "handle": target.hwnd.0, "direction": direction })
+}
+
 pub fn workspace(model: &Model, id: WorkspaceId) -> Value {
     let workspace = &model.workspaces[id];
     let rect = model.monitors[workspace.monitor].work_area;
+    let layout = match workspace.tiling.kind() {
+        WorkspaceLayout::Tree => "tree",
+        WorkspaceLayout::Scroll => "scroll",
+    };
+    // Only the presel on one of this workspace's windows.
+    let own_presel = model.presel().is_some_and(|presel| {
+        model
+            .windows
+            .get(presel.target)
+            .is_some_and(|window| window.workspace == id)
+    });
     json!({
         "type": "workspace",
         "name": &*workspace.name,
@@ -191,6 +224,8 @@ pub fn workspace(model: &Model, id: WorkspaceId) -> Value {
         "monitor": &*model.monitors[workspace.monitor].device,
         "isDisplayed": model.is_displayed(id),
         "hasFocus": model.focused_workspace() == id,
+        "layout": layout,
+        "presel": if own_presel { presel(model) } else { Value::Null },
         "children": workspace
             .windows
             .iter()
@@ -310,6 +345,7 @@ pub fn model_event(model: &Model, change: &ModelEvent) -> Option<(EventName, Val
             EventName::PausedChanged,
             json!({ "isPaused": model.paused }),
         ),
+        ModelEvent::PreselChanged => (EventName::PreselChanged, json!({ "presel": presel(model) })),
         ModelEvent::ScratchpadToggled(name, shown) => (
             EventName::ScratchpadToggled,
             json!({ "scratchpadName": &**name, "isShown": shown }),
@@ -350,6 +386,82 @@ mod tests {
         }
     }
 
+    /// The presel and layout events, and what a workspace says of both.
+    #[test]
+    fn presel_and_layout_are_reported() {
+        use std::sync::Arc;
+
+        use crate::command::LayoutKind;
+        use crate::geom::Rect;
+        use crate::model::{Effect, MonitorInfo, Neighbourhood, NewWindow};
+
+        fn reported(model: &mut Model) -> Vec<(EventName, Value)> {
+            let effects = model.commit();
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    Effect::Event(change) => model_event(model, change),
+                    _ => None,
+                })
+                .collect()
+        }
+        fn of(events: &[(EventName, Value)], name: EventName) -> Vec<&Value> {
+            let named = events.iter().filter(|(event, _)| *event == name);
+            named.map(|(_, data)| data).collect()
+        }
+
+        let config = crate::config::load("workspaces: [{name: '1'}]").unwrap();
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let mut model = Model::new(
+            Arc::new(config.config),
+            vec![MonitorInfo {
+                device: r"\\.\DISPLAY1".into(),
+                rect: screen,
+                work_area: screen,
+                dpi: 96,
+                primary: true,
+            }],
+        );
+        let window = NewWindow {
+            hwnd: Hwnd(7),
+            process: "app".into(),
+            class: "Class".into(),
+            title: "title".into(),
+            rect: Rect::new(100, 100, 800, 600),
+            resizable: true,
+            maximizable: true,
+            minimized: false,
+            maximized: false,
+        };
+        model.manage(window, Neighbourhood::Cursor).unwrap();
+        let opened = reported(&mut model);
+        assert!(of(&opened, EventName::PreselChanged).is_empty());
+
+        assert!(model.toggle_tiling_direction());
+        let armed = json!({ "handle": 7, "direction": "down" });
+        let events = reported(&mut model);
+        assert_eq!(
+            of(&events, EventName::PreselChanged),
+            [&json!({ "presel": armed })]
+        );
+        let id = model.focused_workspace();
+        assert_eq!(workspace(&model, id)["presel"], armed);
+        assert_eq!(workspace(&model, id)["layout"], "tree");
+        // Said once, not on every commit.
+        assert!(of(&reported(&mut model), EventName::PreselChanged).is_empty());
+
+        // The strip takes the presel away and says which layout it is.
+        model.toggle_layout(LayoutKind::Scroll);
+        let events = reported(&mut model);
+        assert_eq!(
+            of(&events, EventName::PreselChanged),
+            [&json!({ "presel": null })]
+        );
+        let changed = of(&events, EventName::LayoutChanged);
+        assert_eq!(changed.last().unwrap()["workspace"]["layout"], "scroll");
+        assert_eq!(changed.last().unwrap()["workspace"]["presel"], Value::Null);
+    }
+
     #[test]
     fn event_names_round_trip() {
         for event in EventName::ALL {
@@ -358,6 +470,6 @@ mod tests {
             assert_eq!(parsed, event);
         }
         let bits = EventName::ALL.iter().fold(0, |all, e| all | e.bit());
-        assert_eq!(bits.count_ones(), 11);
+        assert_eq!(bits.count_ones(), 12);
     }
 }

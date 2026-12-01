@@ -41,6 +41,8 @@ pub enum ModelEvent {
     WindowUnmanaged(Hwnd),
     LayoutChanged(WorkspaceId),
     PausedChanged,
+    /// A presel was armed, changed or taken away.
+    PreselChanged,
     /// A scratchpad was shown (true) or hidden.
     ScratchpadToggled(Arc<str>, bool),
 }
@@ -85,6 +87,10 @@ impl Model {
                 self.cursor = point;
                 effects.push(Effect::CursorTo(point));
             }
+        }
+        if self.presel != self.reported_presel {
+            self.reported_presel = self.presel;
+            self.events.push(ModelEvent::PreselChanged);
         }
         let mut events: Vec<_> = std::mem::take(&mut self.events);
         events.dedup();

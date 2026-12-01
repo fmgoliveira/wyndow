@@ -213,6 +213,8 @@ pub struct Model {
     recent_workspace: Option<Arc<str>>,
     pub paused: bool,
     presel: Option<Presel>,
+    /// The presel as subscribers last heard of it.
+    reported_presel: Option<Presel>,
     /// The cursor as of the event being handled.
     pub cursor: Point,
     events: Vec<ModelEvent>,
@@ -239,6 +241,7 @@ impl Model {
             recent_workspace: None,
             paused: false,
             presel: None,
+            reported_presel: None,
             cursor: Point::default(),
             events: Vec::new(),
             actions: Vec::new(),

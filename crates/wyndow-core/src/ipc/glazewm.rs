@@ -121,6 +121,7 @@ pub fn events(changes: &[ModelEvent]) -> impl Iterator<Item = EventName> + use<>
             | ModelEvent::WindowUnmanaged(_) => EventName::WorkspaceUpdated.bit(),
             ModelEvent::LayoutChanged(_)
             | ModelEvent::PausedChanged
+            | ModelEvent::PreselChanged
             | ModelEvent::ScratchpadToggled(..) => 0,
         }
     });

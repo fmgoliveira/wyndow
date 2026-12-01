@@ -100,6 +100,7 @@ Window = {
 Workspace = {
   "type": "workspace", "name": "1", "displayName": null,
   "monitor": "\\\\.\\DISPLAY1", "isDisplayed": true, "hasFocus": true,
+  "layout": "tree", "presel": null,
   "children": [Window], "x": 0, "y": 0, "width": 1920, "height": 1040
 }
 
@@ -111,6 +112,14 @@ Monitor = {
 ```
 
 `children` of a workspace is in focus order, most recently focused first.
+
+`layout` is `tree` or `scroll`. `presel` is where the next window will go, when `presel --direction` or `toggle-tiling-direction` asked for that on one of the workspace's windows, and `null` otherwise:
+
+```json
+Presel = {"handle": 197204, "direction": "down"}
+```
+
+`handle` is the window the next one goes beside, and `direction` is the side: `left`, `right`, `up` or `down`. `toggle-tiling-direction` asks for `right` or `down`.
 
 ## Events
 
@@ -127,8 +136,9 @@ Monitor = {
 | `config_reloaded` | `{"ok": true, "warnings": ["…"]}`, or `{"ok": false, "errors": ["key.path: …"]}` when the file was rejected |
 | `paused_changed` | `{"isPaused": true}` |
 | `scratchpad_toggled` | `{"scratchpadName": "term", "isShown": true}` |
+| `presel_changed` | `{"presel": Presel \| null}` |
 
-
+`toggle-layout` sends `layout_changed`, which is also sent when tiles move or resize: compare `workspace.layout` to see a switch. `presel_changed` is sent when a presel is armed, changed, cancelled, used, or dropped because the focus moved or the layout changed.
 
 ## GlazeWM-compatible WebSocket
 
