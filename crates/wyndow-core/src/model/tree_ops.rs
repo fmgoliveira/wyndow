@@ -30,6 +30,21 @@ impl Model {
         true
     }
 
+    /// The `presel --direction` command: [`Self::preselect`], except that with
+    /// `layout.presel_repeat_cancels` asking again for the side already chosen
+    /// on the focused window takes the presel back.
+    pub fn presel_command(&mut self, side: Direction) -> bool {
+        let repeated = self.config.layout.presel_repeat_cancels
+            && self
+                .focused_window()
+                .is_some_and(|target| self.presel == Some(Presel { target, side }));
+        if repeated {
+            self.cancel_presel();
+            return true;
+        }
+        self.preselect(side)
+    }
+
     /// The part of the screen the next window would take, for the presel
     /// indicator (T32).
     pub fn presel_rect(&self) -> Option<Rect> {

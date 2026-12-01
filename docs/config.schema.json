@@ -359,6 +359,11 @@
             "null"
           ]
         },
+        "presel_repeat_cancels": {
+          "default": true,
+          "description": "`presel --direction` towards the side already chosen cancels it.",
+          "type": "boolean"
+        },
         "split": {
           "$ref": "#/$defs/SplitMode"
         }

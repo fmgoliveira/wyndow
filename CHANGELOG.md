@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Borderless fullscreen windows, such as games, are managed instead of ignored.
+- `presel --direction` towards the side already chosen cancels the presel; `layout.presel_repeat_cancels: false` turns this off.
 
 ## 0.1.0 (2026-11-30)
 

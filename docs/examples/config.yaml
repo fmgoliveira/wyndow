@@ -243,6 +243,7 @@ keybindings:
 layout:
   split: dwindle
   default_split_ratio: 0.5
+  presel_repeat_cancels: true
 
 animations:
   enabled: true

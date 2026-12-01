@@ -69,6 +69,7 @@ theme: {}                    # token overrides as flat keys, e.g. color.accent: 
 layout:
   split: dwindle             # dwindle | proportional | longest (D6)
   default_split_ratio: 0.5   # 0.1..0.9
+  presel_repeat_cancels: true # the same presel direction again cancels it
 
 workspaces:
   - name: "1"
@@ -112,7 +113,7 @@ window_behavior:
 
 Animations (`docs/DESIGN.md#motion`): `animations.enabled` defaults to Windows' "Animation effects" setting, followed while running. An event with a bezier curve and a duration of 0 does not animate, and `border.fade_ms: 0` sets border colours at once. `set-animation none` places that window instantly; `direct` moves the real window instead of a proxy, at most 60 times a second, for move and resize only (D32). The default is `proxy`.
 
-`equalize` gives every tiled window of the focused workspace the same share. `toggle-tiling-direction` is a presel across the focused window's split (right or below; a lone window counts as split side by side) and, used again, cancels it.
+`equalize` gives every tiled window of the focused workspace the same share. `toggle-tiling-direction` is a presel across the focused window's split (right or below; a lone window counts as split side by side) and, used again, cancels it. With `layout.presel_repeat_cancels` (the default), `presel --direction <dir>` towards the side already chosen on the focused window cancels the presel too, as `presel --cancel` does; another side replaces it. When off, repeating it keeps the presel.
 
 Scrolling workspaces (`layout: scroll`, or `toggle-layout`): a new window is a column of its own, left or right of the column under the cursor by the half the cursor is in, else right of the focused one. A window whose column is not wholly on screen is hidden. `focus --direction` goes up and down within a column and left and right between columns. `move --direction up`/`down` swaps within the column; `left`/`right` moves a stacked window out into a column of its own, and a window alone in its column into the next one. From the edge, both go on to the next monitor. `resize --width` changes the column's width and `--height` the window's share of the column. `scroll --direction left`/`right` moves the view and the focus by a column, and `scroll --to-focused` brings the view back to the focused one. `equalize` evens the heights in the focused column; `presel`, `toggle-tiling-direction` and `rotate` do nothing.
 

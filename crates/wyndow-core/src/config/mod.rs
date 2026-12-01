@@ -120,6 +120,7 @@ impl Settle {
 pub struct Layout {
     pub split: raw::SplitMode,
     pub default_split_ratio: f32,
+    pub presel_repeat_cancels: bool,
 }
 
 #[derive(Debug)]
@@ -550,6 +551,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         layout: Layout {
             split: raw.layout.split,
             default_split_ratio: default_split_ratio as f32,
+            presel_repeat_cancels: raw.layout.presel_repeat_cancels,
         },
         animations_enabled: raw.animations.enabled,
         scratchpads,
