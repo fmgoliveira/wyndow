@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- IPC: workspaces report their `layout` and `presel`, and a `presel_changed` event says when a presel is armed or taken away.
 - Borderless fullscreen windows, such as games, are managed instead of ignored.
 - `presel --direction` towards the side already chosen cancels the presel; `layout.presel_repeat_cancels: false` turns this off.
 
