@@ -1,5 +1,6 @@
 """Draws the app icon, as normal and dimmed (for the paused tray), into
-`wyndow.ico` and `wyndow-paused.ico` beside this file. Standard library only:
+`wyndow.ico` and `wyndow-paused.ico` beside this file, and the README's
+`docs/design/icon.png`. Standard library only:
 
     python crates/wyndow/assets/icon.py
 """
@@ -92,3 +93,4 @@ def ico(paused):
 folder = pathlib.Path(__file__).parent
 (folder / "wyndow.ico").write_bytes(ico(False))
 (folder / "wyndow-paused.ico").write_bytes(ico(True))
+(folder.parents[2] / "docs/design/icon.png").write_bytes(png(256, pixels(256, False)))
