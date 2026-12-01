@@ -8,6 +8,9 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -20,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWNOACTIVATE,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendNotifyMessageW, SetWindowPos,
     ShowWindow, ShowWindowAsync, WM_CLOSE, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PWSTR};
 use wyndow_core::geom::Rect;
@@ -292,6 +295,23 @@ pub fn desktop() -> Hwnd {
     wrap(unsafe { GetShellWindow() })
 }
 
+/// The whole rect of the monitor most of the window is on.
+fn monitor_rect(hwnd: Hwnd) -> Option<Rect> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain query; the out pointer is a local with its size set.
+    unsafe {
+        let monitor = MonitorFromWindow(raw(hwnd), MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).as_bool()
+    }
+    .then(|| {
+        let r = info.rcMonitor;
+        Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
+    })
+}
+
 /// What the manageability predicate needs.
 pub fn facts(hwnd: Hwnd) -> Facts {
     let styles = styles(hwnd);
@@ -304,10 +324,16 @@ pub fn facts(hwnd: Hwnd) -> Facts {
         no_activate: styles.no_activate(),
         caption: styles.caption(),
         resizable: styles.resizable(),
+        fills_monitor: false,
         owned: owner.is_some(),
         owner_visible: owner.is_some_and(is_visible),
         elevated: false,
     };
+    if !facts.caption && !facts.resizable {
+        facts.fills_monitor = styles.ex_style & WS_EX_TRANSPARENT.0 == 0
+            && !matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW")
+            && window_rect(hwnd).is_some_and(|rect| Some(rect) == monitor_rect(hwnd));
+    }
     // Opening the process is the dear part: skip it for windows left anyway.
     if facts.visible && !facts.cloaked && !facts.tool_window {
         facts.elevated = is_elevated_above_us(process_id(hwnd));

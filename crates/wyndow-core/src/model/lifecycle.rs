@@ -42,7 +42,10 @@ impl Model {
         }
         let own_monitor = self.monitor_for_rect(new.rect)?;
         self.expire_presel();
+        // A borderless fullscreen window stays on the monitor it fills.
+        let fills = !new.resizable && new.rect == self.monitors[own_monitor].rect;
         let workspace = match at {
+            _ if fills => self.displayed(own_monitor)?,
             Neighbourhood::Startup => self.displayed(own_monitor)?,
             // A presel wins over the cursor, and so does a focused scratchpad.
             Neighbourhood::Cursor => self
@@ -162,7 +165,8 @@ impl Model {
                     && rect.right() > area.right()
                     && rect.bottom() > area.bottom()
             };
-            if !new.maximized && covers {
+            let fills = !new.resizable && new.rect == self.monitors[monitor].rect;
+            if !new.maximized && (covers || fills) {
                 self.default_state(StateKind::Fullscreen)
             } else if !new.resizable {
                 self.default_state(StateKind::Floating)
@@ -536,6 +540,7 @@ impl Model {
         match self.windows[window].state.kind() {
             StateKind::Tiling => {}
             StateKind::Floating => return self.nudge(window, direction),
+            StateKind::Fullscreen => return self.send_fullscreen(window, direction),
             _ => return false,
         }
         let workspace = self.windows[window].workspace;
@@ -550,6 +555,32 @@ impl Model {
             return self.move_to_monitor(window, direction);
         }
         self.events.push(ModelEvent::LayoutChanged(workspace));
+        true
+    }
+
+    /// `move --direction` on a fullscreen window, as GlazeWM does: on to the
+    /// next monitor. A maximized one stays.
+    fn send_fullscreen(&mut self, window: WindowId, direction: Direction) -> bool {
+        let entry = &self.windows[window];
+        let maximized = matches!(
+            entry.state,
+            WindowState::Fullscreen {
+                maximized: true,
+                ..
+            }
+        ) && entry.maximizable;
+        let origin = entry.workspace;
+        if maximized || self.is_scratchpad(origin) {
+            return false;
+        }
+        let Some(target) = self
+            .monitor_in_direction(self.workspaces[origin].monitor, direction)
+            .and_then(|monitor| self.displayed(monitor))
+        else {
+            return false;
+        };
+        self.move_window_to(window, target, None);
+        self.focus_window(window);
         true
     }
 

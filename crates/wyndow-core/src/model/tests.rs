@@ -1111,3 +1111,39 @@ fn a_rule_sends_a_settling_newcomer_to_a_scratchpad() {
     assert!(!model.is_cloaked(b));
     assert_eq!(rect_of(&model, b), Rect::new(480, 260, 960, 520));
 }
+
+#[test]
+fn borderless_fullscreen_stays_on_its_monitor_and_moves_whole() {
+    let mut model = model(
+        "window_behavior: {state_defaults: {fullscreen: {maximized: false}}}",
+        2,
+    );
+    let first = model.monitor_order[0];
+    let second = model.monitor_order[1];
+    // The cursor is on the other monitor than the one the game fills.
+    model.cursor = model.monitors[second].rect.center();
+    let mut game = new_window(1);
+    game.resizable = false;
+    game.maximizable = false;
+    game.rect = model.monitors[first].rect;
+    let id = model.manage(game, Neighbourhood::Cursor).unwrap();
+    assert_eq!(model.windows[id].state.kind(), StateKind::Fullscreen);
+    let on = |model: &Model| model.workspaces[model.windows[id].workspace].monitor;
+    assert_eq!(on(&model), first);
+    model.commit();
+
+    model.resize(
+        id,
+        Some(Delta {
+            negative: false,
+            amount: Length::Percent(10.0),
+        }),
+        None,
+    );
+    assert!(places(&model.commit()).is_empty());
+
+    assert!(model.move_direction(id, Direction::Right));
+    assert_eq!(on(&model), second);
+    let there = model.monitors[second].rect;
+    assert!(places(&model.commit()).contains(&(1, Placement::Rect(there))));
+}

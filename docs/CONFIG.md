@@ -124,6 +124,8 @@ Scratchpads: `move --scratchpad <n>`, as a command or in a rule, puts a window i
 
 Dragging a tiled window by its title bar re-inserts it: where it would land is shown, splitting the tile under the cursor (as the others stand once it has left) on the half the cursor is in, and letting go puts it there, on any monitor. Let go over a workspace with no windows, it moves there; anywhere else it goes back. A floating window just moves.
 
+Borderless fullscreen windows, such as games, are managed as fullscreen (D41): focus, `close` and moving to a workspace work, `move --direction` takes them to the next monitor, and `resize` does nothing.
+
 Window effects: `corner_style` applies per focus state, as in GlazeWM (a `theme:` `corner.style` covers both). Windows borders have no transparency, so a focused floating window's `color.floating` is mixed over `color.inactive`.
 
 `layout.split` decides where a new window goes in the tile under the cursor. `dwindle`: a wide tile splits side by side and a tall one stacked, and the new window takes the half the cursor is in. `proportional`: the edge nearest the cursor, relative to the tile's size, picks side and axis. `longest`: split along the longer side, new window right or bottom.
