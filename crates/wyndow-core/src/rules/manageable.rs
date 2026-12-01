@@ -14,6 +14,9 @@ pub struct Facts {
     pub no_activate: bool,
     pub caption: bool,
     pub resizable: bool,
+    /// Exactly the size of a monitor and not click-through, and not the
+    /// desktop: a game or player in borderless fullscreen.
+    pub fills_monitor: bool,
     pub owned: bool,
     pub owner_visible: bool,
     /// Higher integrity than ours: it cannot be moved (P3).
@@ -40,8 +43,8 @@ pub fn reason(facts: Facts) -> &'static str {
         (facts.tool_window, "it is a tool window (WS_EX_TOOLWINDOW)"),
         (facts.no_activate, "it cannot be focused (WS_EX_NOACTIVATE)"),
         (
-            !facts.caption && !facts.resizable,
-            "it has neither a title bar nor a resizable border",
+            !facts.caption && !facts.resizable && !facts.fills_monitor,
+            "it has neither a title bar nor a resizable border, and does not fill a monitor",
         ),
         (
             facts.owned && facts.owner_visible,
@@ -64,7 +67,7 @@ pub fn manageable(facts: Facts) -> Verdict {
         && !facts.child
         && !facts.tool_window
         && !facts.no_activate
-        && (facts.caption || facts.resizable)
+        && (facts.caption || facts.resizable || facts.fills_monitor)
         // An owned window is a dialog of its owner, unless the owner is hidden.
         && !(facts.owned && facts.owner_visible)
         // Owned windows without a title bar are menus and popups.
@@ -88,6 +91,7 @@ mod tests {
         no_activate: false,
         caption: true,
         resizable: true,
+        fills_monitor: false,
         owned: false,
         owner_visible: false,
         elevated: false,
@@ -106,6 +110,22 @@ mod tests {
             ..NORMAL
         };
         assert_eq!(manageable(borderless), Verdict::Manage);
+    }
+
+    #[test]
+    fn borderless_fullscreen_is_managed() {
+        let game = Facts {
+            caption: false,
+            resizable: false,
+            fills_monitor: true,
+            ..NORMAL
+        };
+        assert_eq!(manageable(game), Verdict::Manage);
+        let overlay = Facts {
+            tool_window: true,
+            ..game
+        };
+        assert_eq!(manageable(overlay), Verdict::Leave);
     }
 
     #[test]
