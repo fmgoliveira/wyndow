@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-01)
 
 - IPC: workspaces report their `layout` and `presel`, and a `presel_changed` event says when a presel is armed or taken away.
 - Borderless fullscreen windows, such as games, are managed instead of ignored.

@@ -803,7 +803,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "spike-anim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "spike-hooks",
  "windows",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "spike-hooks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows",
 ]
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "wyndow"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "wyndow-bench"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "slotmap",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "wyndow-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bitflags",
  "criterion",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "wyndow-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crossbeam-channel",
  "log",
