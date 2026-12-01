@@ -110,7 +110,7 @@ pub fn execute(
         // A strip has no splits to preselect or turn.
         Command::Presel(_) | Command::ToggleTilingDirection if model.is_scrolling() => {}
         Command::Presel(side) => {
-            if !model.preselect(*side) {
+            if !model.presel_command(*side) {
                 return Err("no tiled window is focused".into());
             }
         }

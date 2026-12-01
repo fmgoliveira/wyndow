@@ -283,9 +283,10 @@ Used in `keybindings`, `window_rules`, the `*_commands` lists, and from the comm
 |---|---|---|
 | `split` | `dwindle` | Where a new window goes in the tile under the cursor. `dwindle`: a wide tile splits side by side and a tall one stacked, on the cursor's half. `proportional`: on the edge nearest the cursor. `longest`: along the longer side, right or below |
 | `default_split_ratio` | `0.5` | The left or top half's share, `0.1` to `0.9` |
+| `presel_repeat_cancels` | `true` | `presel --direction` towards the side already chosen cancels the presel |
 
 ```yaml
-layout: { split: dwindle, default_split_ratio: 0.5 }
+layout: { split: dwindle, default_split_ratio: 0.5, presel_repeat_cancels: true }
 ```
 
 Dragging a tiled window by its title bar moves it in the layout: a preview shows where it would land. There is nothing to configure.

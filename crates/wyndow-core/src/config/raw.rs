@@ -329,11 +329,23 @@ pub struct Keybinding {
     pub bindings: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Layout {
     pub split: SplitMode,
     pub default_split_ratio: Option<f64>,
+    /// `presel --direction` towards the side already chosen cancels it.
+    pub presel_repeat_cancels: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            split: SplitMode::default(),
+            default_split_ratio: None,
+            presel_repeat_cancels: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]

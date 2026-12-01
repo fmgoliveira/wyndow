@@ -524,6 +524,31 @@ fn presel_expires_when_focus_moves() {
 }
 
 #[test]
+fn repeating_a_presel_cancels_it() {
+    let mut model = model("", 1);
+    assert!(!model.presel_command(Direction::Left), "no window");
+    open(&mut model, 1);
+    assert!(model.presel_command(Direction::Left));
+    // Another side replaces the presel.
+    assert!(model.presel_command(Direction::Down));
+    assert_eq!(model.presel().map(|p| p.side), Some(Direction::Down));
+    assert!(model.presel_command(Direction::Down));
+    assert_eq!(model.presel(), None);
+    // And once more chooses it again.
+    assert!(model.presel_command(Direction::Down));
+    assert_eq!(model.presel().map(|p| p.side), Some(Direction::Down));
+}
+
+#[test]
+fn repeating_a_presel_keeps_it_when_turned_off() {
+    let mut model = model("layout: {presel_repeat_cancels: false}", 1);
+    open(&mut model, 1);
+    assert!(model.presel_command(Direction::Left));
+    assert!(model.presel_command(Direction::Left));
+    assert_eq!(model.presel().map(|p| p.side), Some(Direction::Left));
+}
+
+#[test]
 fn presel_can_be_cancelled_and_needs_a_tile() {
     let mut model = model("", 1);
     assert!(!model.preselect(Direction::Left), "no window");
