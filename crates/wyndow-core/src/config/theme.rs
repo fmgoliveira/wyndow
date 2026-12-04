@@ -77,6 +77,9 @@ pub struct Theme {
     pub preview_row: Length,
     pub preview_gap: Length,
     pub preview_edge: Length,
+    /// Between the previewed windows.
+    pub preview_spacing: Length,
+    pub preview_corners: raw::CornerStyle,
     pub text_family: String,
     pub text_size: Length,
     pub spring_rest_px: f32,
@@ -526,6 +529,13 @@ pub(super) fn build(
         preview_row: read.length("overlay.preview_row"),
         preview_gap: read.length("overlay.preview_gap"),
         preview_edge: read.length("overlay.preview_edge"),
+        preview_spacing: read.length("overlay.preview_spacing"),
+        preview_corners: read.read(
+            "overlay.preview_corners",
+            "square, rounded or small_rounded",
+            raw::CornerStyle::Rounded,
+            |value| serde_json::from_value(value.clone()).ok(),
+        ),
         text_family: read.read("text.family", "a font name", String::new(), as_text),
         text_size: read.length("text.size"),
         spring_rest_px: read.read("spring.rest_px", "a number", 0.5, |value| {

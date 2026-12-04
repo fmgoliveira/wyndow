@@ -448,6 +448,8 @@ pub struct WorkspacePreview {
     pub key: PreviewKey,
     /// How long the key is held before the preview shows.
     pub delay_ms: u32,
+    /// What is behind shows through the backdrop, blurred.
+    pub blur: bool,
 }
 
 impl Default for WorkspacePreview {
@@ -456,6 +458,7 @@ impl Default for WorkspacePreview {
             enabled: true,
             key: PreviewKey::Lwin,
             delay_ms: 300,
+            blur: true,
         }
     }
 }

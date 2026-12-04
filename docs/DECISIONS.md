@@ -49,6 +49,7 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D43 | Lone window in a strip | Decided | A window alone on a scrolling workspace takes the whole width. Configurable: `workspaces[].scroll.expand_lone_window`. |
 | D44 | Wheel bindings | Decided | `wheel_up`, `wheel_down`, `wheel_left`, `wheel_right` are key names in ordinary `keybindings`. The mouse is hooked only while their modifiers are held. |
 | D45 | Workspace preview | Decided | A full-screen overview of the monitor's workspaces stacked top to bottom, live; a scrolling workspace's windows side by side exactly as they are in it. Shown after `lwin` is held alone for 300 ms (configurable), on the monitor under the cursor; another key first cancels it; release closes it. |
+| D46 | Preview look | Decided | Modern: rounded corners and a blurred background. |
 | P1 | License | Decided | MIT. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |

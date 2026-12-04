@@ -859,6 +859,11 @@
     "WorkspacePreview": {
       "description": "The workspaces of a monitor, shown while a modifier is held alone.",
       "properties": {
+        "blur": {
+          "default": true,
+          "description": "What is behind shows through the backdrop, blurred.",
+          "type": "boolean"
+        },
         "delay_ms": {
           "default": 300,
           "description": "How long the key is held before the preview shows.",

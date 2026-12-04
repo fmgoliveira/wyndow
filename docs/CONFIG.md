@@ -99,6 +99,7 @@ overlays:
     enabled: true
     key: lwin                # lwin | rwin | lalt | ralt | lctrl | rctrl | lshift | rshift
     delay_ms: 300            # how long the key is held alone
+    blur: true               # what is behind shows through the backdrop, blurred
 
 ipc:
   pipe: true                 # \\.\pipe\wyndow             (T13)

@@ -7,7 +7,7 @@
 
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DWMWA_TRANSITIONS_FORCEDISABLED,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DWMWCP_ROUND,
     DWMWCP_ROUNDSMALL, DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
 };
@@ -45,6 +45,11 @@ fn set<T>(hwnd: Hwnd, name: DWMWINDOWATTRIBUTE, value: &T) {
 /// No fade in or out for a window of our own.
 pub(crate) fn no_transitions(hwnd: Hwnd) {
     set(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &BOOL(1));
+}
+
+/// No border at all, for a window of our own.
+pub(crate) fn no_border(hwnd: Hwnd) {
+    set(hwnd, DWMWA_BORDER_COLOR, &COLORREF(DWMWA_COLOR_NONE));
 }
 
 /// `None` is the system's own border.

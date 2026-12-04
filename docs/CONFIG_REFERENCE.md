@@ -459,5 +459,6 @@ keybindings:
 | `enabled` | `true` | Show the workspaces of the monitor under the cursor while a modifier is held |
 | `key` | `lwin` | `lwin`, `rwin`, `lalt`, `ralt`, `lctrl`, `rctrl`, `lshift`, `rshift` |
 | `delay_ms` | `300` | How long the key is held alone before the preview shows |
+| `blur` | `true` | What is behind shows through the backdrop, blurred. Windows draws it plain when its transparency effects are off |
 
-Its look is set by `theme:` tokens `overlay.preview_backdrop` (`#101114`), `overlay.preview_row` (`28%`), `overlay.preview_gap` (`24px`), `overlay.preview_edge` (`3px`) and `color.accent`, `color.surface`.
+Its look is set by `theme:` tokens `overlay.preview_backdrop` (`#101114@55%`), `overlay.preview_spacing` (`8px`), `overlay.preview_corners` (`rounded`), `overlay.preview_row` (`28%`), `overlay.preview_gap` (`24px`), `overlay.preview_edge` (`3px`) and `color.accent`, `color.surface`.

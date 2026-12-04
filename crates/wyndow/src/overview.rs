@@ -1,10 +1,12 @@
 //! What the workspace preview shows (T40): the active workspaces of one
 //! monitor, top to bottom, the displayed one framed.
 
+use wyndow_core::config::raw::CornerStyle;
 use wyndow_core::config::value::Color;
-use wyndow_core::geom::Rect;
+use wyndow_core::geom::{Length, Rect};
 use wyndow_core::model::{Model, MonitorId, Placement, WindowState, WorkspaceId};
 use wyndow_core::preview::arrange;
+use wyndow_platform::dwm::Corner;
 use wyndow_platform::overview::Overview;
 
 fn rgb(Color { r, g, b, .. }: Color) -> (u8, u8, u8) {
@@ -47,32 +49,45 @@ pub fn wanted(model: &Model, monitor: MonitorId) -> Option<Overview> {
         .filter(|id| model.workspaces[*id].monitor == monitor)
         .collect();
     let rows: Vec<_> = workspaces.iter().map(|&id| windows(model, id)).collect();
-    let theme = &model.config().theme;
+    let config = model.config();
+    let theme = &config.theme;
     let scale = model.monitors[monitor].dpi as f32 / 96.0;
-    let gap = theme.preview_gap.to_px(area.h, scale);
-    let edge = theme.preview_edge.to_px(area.h, scale).max(1);
+    let pixels = |length: Length| length.to_px(area.h, scale);
+    let edge = pixels(theme.preview_edge).max(0);
+    // Between windows, and around them inside their card.
+    let spacing = pixels(theme.preview_spacing).max(0);
     let height = theme.preview_row.to_px(1000, 1.0) as f32 / 1000.0;
-    let arranged = arrange(area, &rows, height, gap);
-    let mut fills = vec![(Rect::new(0, 0, area.w, area.h), rgb(theme.preview_backdrop))];
+    let arranged = arrange(area, &rows, height, pixels(theme.preview_gap));
+    let grown =
+        |rect: Rect, by: i32| Rect::new(rect.x - by, rect.y - by, rect.w + 2 * by, rect.h + 2 * by);
+    let mut cards = Vec::new();
     for (&screen, &id) in arranged.screens.iter().zip(&workspaces) {
-        if id == shown {
-            let frame = Rect::new(
-                screen.x - edge,
-                screen.y - edge,
-                screen.w + 2 * edge,
-                screen.h + 2 * edge,
-            );
-            fills.push((frame, rgb(theme.color.accent)));
+        let card = grown(screen, spacing / 2);
+        // A ring in the accent colour behind the displayed one.
+        if id == shown && edge > 0 {
+            cards.push((grown(card, edge), rgb(theme.color.accent)));
         }
-        fills.push((screen, rgb(theme.color.surface)));
+        cards.push((card, rgb(theme.color.surface)));
     }
+    let tint = theme.preview_backdrop;
     Some(Overview {
         area,
-        fills,
+        tint: (rgb(tint), tint.a),
+        blur: config.overlays.workspace_preview.blur,
+        corner: match theme.preview_corners {
+            CornerStyle::Square => Corner::Square,
+            CornerStyle::Rounded => Corner::Rounded,
+            CornerStyle::SmallRounded => Corner::SmallRounded,
+        },
+        cards,
         thumbnails: arranged
             .tiles
             .iter()
-            .map(|tile| (tile.window, tile.rect, tile.part))
+            .map(|tile| {
+                // Never inset to nothing.
+                let by = (spacing / 2).min(tile.rect.w.min(tile.rect.h) / 4);
+                (tile.window, grown(tile.rect, -by), tile.part)
+            })
             .collect(),
     })
 }

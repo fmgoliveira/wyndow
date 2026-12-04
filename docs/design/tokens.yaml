@@ -45,10 +45,12 @@ overlay:
   pill_height: 28px
   toast_timeout: 4s
   scroll_preview_scrim: "#000000@30%"
-  preview_backdrop: "#101114"  # opaque
+  preview_backdrop: "#101114@55%"  # tint over the blur; its colour alone with blur off
   preview_row: 28%             # of the work area's height; shrinks when many
   preview_gap: 24px
-  preview_edge: 3px            # frame of the displayed workspace, color.accent
+  preview_edge: 3px            # ring around the displayed workspace, color.accent
+  preview_spacing: 8px         # between previewed windows
+  preview_corners: rounded     # square | rounded | small_rounded (Windows' own radius)
 
 text:
   family: "Segoe UI Variable"
