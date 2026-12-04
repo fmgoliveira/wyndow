@@ -170,6 +170,7 @@ pub struct Workspace {
     /// The width of a new column, as a share of the work area.
     pub column_width: f32,
     pub center_focused: raw::CenterFocused,
+    pub expand_lone_window: bool,
     /// Most recently focused first; ignored windows are not listed.
     pub windows: Vec<WindowId>,
     /// Position in `workspaces:` of the config.

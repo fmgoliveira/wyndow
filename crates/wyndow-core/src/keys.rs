@@ -76,8 +76,22 @@ impl Chord {
     }
 }
 
+/// The wheel directions as keys, on codes Windows leaves unassigned.
+pub const WHEEL_UP: u8 = 0x88;
+pub const WHEEL_DOWN: u8 = 0x89;
+pub const WHEEL_LEFT: u8 = 0x8A;
+pub const WHEEL_RIGHT: u8 = 0x8B;
+
+pub fn is_wheel(key: u8) -> bool {
+    (WHEEL_UP..=WHEEL_RIGHT).contains(&key)
+}
+
 /// `(name, virtual key)` of the named keys.
 const KEYS: &[(&str, u8)] = &[
+    ("wheel_up", WHEEL_UP),
+    ("wheel_down", WHEEL_DOWN),
+    ("wheel_left", WHEEL_LEFT),
+    ("wheel_right", WHEEL_RIGHT),
     ("space", 0x20),
     ("tab", 0x09),
     ("enter", 0x0D),
@@ -190,6 +204,11 @@ pub fn parse_chord(text: &str) -> Result<Chord, String> {
         }
     }
     chord.key = key.ok_or_else(|| format!("`{text}` has no key besides modifiers"))?;
+    // The mouse hook only runs while a modifier is held.
+    let bare = chord.sides().iter().all(|(side, ..)| *side == Side::None);
+    if is_wheel(chord.key) && bare {
+        return Err(format!("`{text}` needs a modifier"));
+    }
     Ok(chord)
 }
 
@@ -215,6 +234,13 @@ mod tests {
         for bad in ["f25", "f0", "f01", "", "lwin", "a+b", "super+a", "d10"] {
             assert!(parse_chord(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn wheel_chords_need_a_modifier() {
+        let chord = parse_chord("lwin+shift+wheel_down").unwrap();
+        assert_eq!(chord.key, WHEEL_DOWN);
+        assert!(parse_chord("wheel_up").is_err());
     }
 
     #[test]

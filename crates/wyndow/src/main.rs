@@ -14,6 +14,7 @@ mod inspect;
 mod logger;
 mod motion;
 mod overlays;
+mod overview;
 mod previews;
 mod reload;
 mod trace;
@@ -30,7 +31,7 @@ use wyndow_core::bindings::active_table;
 use wyndow_core::config::{self, Config};
 use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
-use wyndow_platform::input::Input;
+use wyndow_platform::input::{Fired, Input};
 use wyndow_platform::preview::Previews;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::tray::Tray;
@@ -371,10 +372,15 @@ fn run(options: Options) -> ExitCode {
     let bound = messages.clone();
     let input = Input::spawn(
         active_table(&config, &[], false),
-        Box::new(move |commands| {
-            trace::record(trace::Kind::Hotkey, 0);
+        Box::new(move |fired| {
             // The hook must not block: a full queue drops the key press.
-            let _ = bound.try_send(Message::Bound(commands.clone()));
+            let _ = match fired {
+                Fired::Commands(commands) => {
+                    trace::record(trace::Kind::Hotkey, 0);
+                    bound.try_send(Message::Bound(commands.clone()))
+                }
+                Fired::Preview(shown) => bound.try_send(Message::Preview(shown)),
+            };
         }),
     );
     match input {

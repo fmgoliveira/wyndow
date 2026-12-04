@@ -92,6 +92,8 @@ pub struct Strip {
     revision: u32,
     /// The focused window and revision the viewport was last brought to.
     revealed: Option<(WindowId, u32)>,
+    /// A window alone keeps its column's width instead of taking it all.
+    keep_lone_width: bool,
 }
 
 impl Strip {
@@ -101,6 +103,23 @@ impl Strip {
 
     pub fn is_empty(&self) -> bool {
         self.columns.is_empty()
+    }
+
+    /// `scroll.expand_lone_window`.
+    pub fn set_expand_lone(&mut self, expand: bool) {
+        if self.keep_lone_width == expand {
+            self.keep_lone_width = !expand;
+            self.changed();
+        }
+    }
+
+    /// One window on the whole strip.
+    fn alone(&self) -> bool {
+        self.columns.len() == 1 && self.columns[0].tiles.len() == 1
+    }
+
+    fn expanded(&self) -> bool {
+        !self.keep_lone_width && self.alone()
     }
 
     pub fn offset(&self) -> i32 {
@@ -230,8 +249,7 @@ impl Strip {
 
     /// The area windows are laid out in: no gaps for one window alone.
     fn inside(&self, work_area: Rect, gaps: &Gaps) -> Rect {
-        let alone = self.columns.len() == 1 && self.columns[0].tiles.len() == 1;
-        if gaps.smart && alone {
+        if gaps.smart && self.alone() {
             work_area
         } else {
             gaps.inside(work_area)
@@ -239,6 +257,9 @@ impl Strip {
     }
 
     fn width_px(&self, column: &Column, inside: Rect, inner: i32) -> i32 {
+        if self.expanded() {
+            return inside.w.max(1);
+        }
         // Two columns of 50 % and their gap fill the area exactly.
         let share = ((inside.w + inner) as f32 * column.width).round() as i32 - inner;
         let min = column
@@ -422,6 +443,10 @@ impl Strip {
         let Some((index, _)) = self.find(window) else {
             return;
         };
+        // Filling the area: there is no width to change.
+        if self.expanded() {
+            return;
+        }
         let inside = self.inside(work_area, gaps);
         let whole = (inside.w + gaps.inner).max(1) as f32;
         let now = self.width_px(&self.columns[index], inside, gaps.inner);

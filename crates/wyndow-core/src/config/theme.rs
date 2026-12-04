@@ -28,6 +28,7 @@ pub const EVENTS: [&str; 9] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EventAnim {
     pub style: Option<raw::SwitchStyle>,
+    pub axis: Option<raw::SwitchAxis>,
     pub curve: Curve,
     /// `None` for springs, which run until they rest.
     pub duration: Option<Duration>,
@@ -71,6 +72,11 @@ pub struct Theme {
     pub pill_height: Length,
     pub toast_timeout: Duration,
     pub scroll_preview_scrim: Color,
+    pub preview_backdrop: Color,
+    /// The most of the work area's height a workspace takes in the preview.
+    pub preview_row: Length,
+    pub preview_gap: Length,
+    pub preview_edge: Length,
     pub text_family: String,
     pub text_size: Length,
     pub spring_rest_px: f32,
@@ -443,6 +449,7 @@ pub(super) fn build(
         if let Some(user) = config.animations.events.get(name) {
             // A user curve replaces the default duration too: a spring has none.
             spec.style = user.style.or(spec.style);
+            spec.axis = user.axis.or(spec.axis);
             spec.curve = user.curve.clone().or(spec.curve);
             spec.duration = user.duration.clone().or(spec.duration);
             spec.from = user.from.or(spec.from);
@@ -472,6 +479,7 @@ pub(super) fn build(
         };
         events.push(EventAnim {
             style: spec.style,
+            axis: spec.axis,
             curve,
             duration,
             from: keyframe(spec.from),
@@ -514,6 +522,10 @@ pub(super) fn build(
         pill_height: read.length("overlay.pill_height"),
         toast_timeout: read.duration("overlay.toast_timeout"),
         scroll_preview_scrim: read.color("overlay.scroll_preview_scrim"),
+        preview_backdrop: read.color("overlay.preview_backdrop"),
+        preview_row: read.length("overlay.preview_row"),
+        preview_gap: read.length("overlay.preview_gap"),
+        preview_edge: read.length("overlay.preview_edge"),
         text_family: read.read("text.family", "a font name", String::new(), as_text),
         text_size: read.length("text.size"),
         spring_rest_px: read.read("spring.rest_px", "a number", 0.5, |value| {

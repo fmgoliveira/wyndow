@@ -10,4 +10,5 @@ pub mod ipc;
 pub mod keys;
 pub mod layout;
 pub mod model;
+pub mod preview;
 pub mod rules;

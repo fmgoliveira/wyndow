@@ -12,9 +12,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WAIT_FAILED, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
@@ -25,15 +25,17 @@ use windows::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HHOOK,
-    HWND_MESSAGE, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-    RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, HHOOK, HWND_MESSAGE,
+    KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, RegisterClassW,
+    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUIT,
+    WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
 };
 use windows::core::w;
-use wyndow_core::bindings::Table;
+use wyndow_core::bindings::{Hold, Table};
 use wyndow_core::config::Commands;
-use wyndow_core::keys::Held;
+use wyndow_core::keys::{self, Held};
 
 /// Marks input Wyndow injects itself, which the hook ignores.
 pub(crate) const OWN_INPUT: usize = 0x5759_4E44;
@@ -87,8 +89,19 @@ impl Seen {
     }
 }
 
-/// Called from inside the hook: it must not block or allocate.
-pub type Sink = Box<dyn Fn(&Commands) + Send>;
+/// What the Input thread saw.
+pub enum Fired<'a> {
+    /// A binding's commands.
+    Commands(&'a Commands),
+    /// Show or close the workspace preview.
+    Preview(bool),
+}
+
+/// Called from inside the hooks: it must not block or allocate.
+pub type Sink = Box<dyn Fn(Fired<'_>) + Send>;
+
+/// One step of a wheel, as `WHEEL_DELTA`.
+const NOTCH: i32 = 120;
 
 struct State {
     table: Table,
@@ -98,6 +111,71 @@ struct State {
     reinstalled: Instant,
     /// One bit per virtual key whose press we swallowed.
     swallowed: [u64; 4],
+    /// Installed only while the modifiers of a wheel binding are held.
+    mouse: Option<HHOOK>,
+    /// Wheel travel short of a step, vertical and horizontal.
+    travel: [i32; 2],
+    hold: Hold,
+}
+
+impl State {
+    fn watch_mouse(&mut self, wanted: bool) {
+        match (self.mouse, wanted) {
+            (None, true) => {
+                self.travel = [0; 2];
+                match install_mouse_hook() {
+                    Ok(hook) => self.mouse = Some(hook),
+                    Err(error) => log::error!("cannot install the mouse hook: {error}"),
+                }
+            }
+            (Some(hook), false) => {
+                // SAFETY: our own hook.
+                let _ = unsafe { UnhookWindowsHookEx(hook) };
+                self.mouse = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Follows the modifiers: the wheel watch and the preview's hold. The
+    /// asynchronous key state does not yet include the key being handled.
+    fn track(&mut self, key: u8, down: bool) {
+        let bit = modifier(key);
+        let mut now = held();
+        if let Some(bit) = bit {
+            now.set(bit, down);
+        }
+        if bit.is_some() {
+            let wanted = self.table.wants_wheel(now);
+            self.watch_mouse(wanted);
+        }
+        match self.table.preview() {
+            Some((preview, delay)) if preview == key => {
+                if down {
+                    let alone = bit.is_some_and(|bit| now == bit);
+                    self.hold.pressed(alone, delay, Instant::now());
+                } else if self.hold.released() {
+                    (self.sink)(Fired::Preview(false));
+                }
+            }
+            _ if down => self.hold.interrupted(),
+            _ => {}
+        }
+    }
+}
+
+fn modifier(key: u8) -> Option<Held> {
+    Some(match key {
+        0xA0 => Held::LSHIFT,
+        0xA1 => Held::RSHIFT,
+        0xA2 => Held::LCTRL,
+        0xA3 => Held::RCTRL,
+        0xA4 => Held::LALT,
+        0xA5 => Held::RALT,
+        0x5B => Held::LWIN,
+        0x5C => Held::RWIN,
+        _ => return None,
+    })
 }
 
 thread_local! {
@@ -159,6 +237,7 @@ fn on_key(key: u8, down: bool) -> bool {
         let Some(state) = state.as_mut() else {
             return false;
         };
+        state.track(key, down);
         if !down {
             let ours = state.swallowed[word] & bit != 0;
             state.swallowed[word] &= !bit;
@@ -169,7 +248,7 @@ fn on_key(key: u8, down: bool) -> bool {
             state.seen.hooked(key);
             return false;
         };
-        (state.sink)(commands);
+        (state.sink)(Fired::Commands(commands));
         state.swallowed[word] |= bit;
         if chord.uses_win() {
             mask_windows_key();
@@ -192,6 +271,71 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     }
     // SAFETY: forwarding the arguments we were given.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// A wheel movement. Returns whether to swallow it.
+fn on_wheel(horizontal: bool, delta: i32) -> bool {
+    STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return false;
+        };
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        let key = match (horizontal, delta > 0) {
+            (false, true) => keys::WHEEL_UP,
+            (false, false) => keys::WHEEL_DOWN,
+            (true, true) => keys::WHEEL_RIGHT,
+            (true, false) => keys::WHEEL_LEFT,
+        };
+        let held = held();
+        let Some((chord, commands)) = state.table.find(key, held) else {
+            // A key-up that never reached us left the watch on.
+            if !state.table.wants_wheel(held) {
+                state.watch_mouse(false);
+            }
+            return false;
+        };
+        state.hold.interrupted();
+        // Touchpads send fractions of a step; turning back starts over.
+        let travel = &mut state.travel[usize::from(horizontal)];
+        if travel.signum() != delta.signum() {
+            *travel = 0;
+        }
+        *travel += delta;
+        let steps = (*travel / NOTCH).unsigned_abs();
+        *travel %= NOTCH;
+        for _ in 0..steps {
+            (state.sink)(Fired::Commands(commands));
+        }
+        if chord.uses_win() {
+            mask_windows_key();
+        }
+        true
+    })
+}
+
+unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = wparam.0 as u32;
+    if code >= 0 && (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+        // SAFETY: for `WH_MOUSE_LL` the lparam points at this struct.
+        let input = unsafe { *(lparam.0 as *const MSLLHOOKSTRUCT) };
+        // The high word, signed.
+        let delta = i32::from((input.mouseData >> 16) as u16 as i16);
+        if input.dwExtraInfo != OWN_INPUT && on_wheel(message == WM_MOUSEHWHEEL, delta) {
+            return LRESULT(1);
+        }
+    }
+    // SAFETY: forwarding the arguments we were given.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+fn install_mouse_hook() -> windows::core::Result<HHOOK> {
+    // SAFETY: a static callback in this module.
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), Some(instance.into()), 0)
+    }
 }
 
 fn install_hook() -> windows::core::Result<HHOOK> {
@@ -331,6 +475,9 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             seen: Seen([0; 256]),
             reinstalled: now,
             swallowed: [0; 4],
+            mouse: None,
+            travel: [0; 2],
+            hold: Hold::default(),
         });
     });
     if let Err(error) = listen_raw_input() {
@@ -339,31 +486,61 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
     // SAFETY: no arguments.
     let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
 
-    // SAFETY: standard message loop over a local MSG; `GetMessageW` blocks.
-    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-        if message.hwnd.0.is_null() && message.message == REFRESH {
-            for update in messages.try_iter() {
-                STATE.with(|state| {
-                    if let Some(state) = state.borrow_mut().as_mut() {
-                        match update {
-                            Message::Table(table) => state.table = table,
-                            Message::Unhook => {
-                                // SAFETY: our own hook.
-                                let _ = unsafe { UnhookWindowsHookEx(state.hook) };
-                                log::warn!("keyboard hook removed on request");
+    'outer: loop {
+        // Asleep until a message, or until a held modifier is due.
+        let due = STATE.with_borrow(|state| state.as_ref().and_then(|s| s.hold.deadline()));
+        let timeout = due.map_or(INFINITE, |due| {
+            let left = due.saturating_duration_since(Instant::now());
+            // Rounded up, so that the wait does not end just short of it.
+            u32::try_from(left.as_millis() + 1).unwrap_or(INFINITE)
+        });
+        // SAFETY: no handles; messages and hook calls end the wait.
+        let woke =
+            unsafe { MsgWaitForMultipleObjectsEx(None, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        if woke == WAIT_FAILED {
+            log::error!("input thread: {}", io::Error::last_os_error());
+            break;
+        }
+        // SAFETY: standard message pump over a local MSG.
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if message.message == WM_QUIT {
+                break 'outer;
+            }
+            if message.hwnd.0.is_null() && message.message == REFRESH {
+                for update in messages.try_iter() {
+                    STATE.with(|state| {
+                        if let Some(state) = state.borrow_mut().as_mut() {
+                            match update {
+                                Message::Table(table) => state.table = table,
+                                Message::Unhook => {
+                                    // SAFETY: our own hook.
+                                    let _ = unsafe { UnhookWindowsHookEx(state.hook) };
+                                    log::warn!("keyboard hook removed on request");
+                                }
                             }
                         }
-                    }
-                });
+                    });
+                }
+                continue;
             }
-            continue;
+            // SAFETY: dispatching the message just received.
+            unsafe { DispatchMessageW(&message) };
         }
-        // SAFETY: dispatching the message just received.
-        unsafe { DispatchMessageW(&message) };
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state.as_mut()
+                && state.hold.fire(Instant::now())
+            {
+                // Or the Windows key's release would open Start.
+                mask_windows_key();
+                (state.sink)(Fired::Preview(true));
+            }
+        });
     }
 
     STATE.with(|state| {
         if let Some(state) = state.borrow_mut().take() {
+            let mut state = state;
+            state.watch_mouse(false);
             // SAFETY: our own hook.
             let _ = unsafe { UnhookWindowsHookEx(state.hook) };
         }

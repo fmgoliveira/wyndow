@@ -268,3 +268,13 @@ ipc:
 #     bindings: ["<your key>"]
 #   - commands: ["toggle-scratchpad --name term"]
 #     bindings: ["<your key>"]
+
+# Mouse wheel bindings (append to `keybindings:` above). A wheel key needs a modifier.
+#   - commands: ["focus --prev-workspace"]
+#     bindings: ["lwin+wheel_up"]
+#   - commands: ["focus --next-workspace"]
+#     bindings: ["lwin+wheel_down"]
+#   - commands: ["scroll --direction left"]
+#     bindings: ["lwin+shift+wheel_up"]
+#   - commands: ["scroll --direction right"]
+#     bindings: ["lwin+shift+wheel_down"]

@@ -71,6 +71,7 @@ pub struct WorkspaceConfig {
     pub layout: raw::WorkspaceLayout,
     pub column_width: f32,
     pub center_focused: raw::CenterFocused,
+    pub expand_lone_window: bool,
 }
 
 #[derive(Debug)]
@@ -440,6 +441,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
                 layout: workspace.layout,
                 column_width,
                 center_focused: workspace.scroll.center_focused,
+                expand_lone_window: workspace.scroll.expand_lone_window.unwrap_or(true),
             }
         })
         .collect::<Vec<_>>();
