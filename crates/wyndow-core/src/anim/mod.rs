@@ -6,5 +6,5 @@ pub mod plan;
 pub mod spring;
 pub mod timeline;
 
-pub use job::{AnimJob, Kind, Pose};
+pub use job::{AnimJob, Depth, Kind, Pose};
 pub use timeline::{Motion, Timeline};

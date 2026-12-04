@@ -59,47 +59,46 @@ unsafe extern "system" fn bar_procedure(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
+/// A small solid-colour layered window of this thread, opaque and not shown.
+fn bar((red, green, blue): (u8, u8, u8)) -> Option<HWND> {
+    let color = u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16;
+    let class = w!("wyndow.bar");
+    // SAFETY: the class procedure and strings are static.
+    unsafe {
+        let instance = GetModuleHandleW(None).ok()?;
+        // Failure means the class exists already.
+        RegisterClassW(&WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(bar_procedure),
+            hInstance: instance.into(),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        let window = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class,
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )
+        .ok()?;
+        SetWindowLongPtrW(window, GWLP_USERDATA, color as isize);
+        dwm::no_transitions(window::wrap(window));
+        let _ = SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA);
+        Some(window)
+    }
+}
+
 impl Bars {
-    pub fn new((red, green, blue): (u8, u8, u8)) -> Option<Bars> {
-        let color = u32::from(red) | u32::from(green) << 8 | u32::from(blue) << 16;
-        let class = w!("wyndow.bar");
-        let make = || {
-            // SAFETY: the class procedure and strings are static.
-            unsafe {
-                let instance = GetModuleHandleW(None).ok()?;
-                // Failure means the class exists already.
-                RegisterClassW(&WNDCLASSW {
-                    style: CS_HREDRAW | CS_VREDRAW,
-                    lpfnWndProc: Some(bar_procedure),
-                    hInstance: instance.into(),
-                    lpszClassName: class,
-                    ..Default::default()
-                });
-                let window = CreateWindowExW(
-                    WS_EX_LAYERED
-                        | WS_EX_TRANSPARENT
-                        | WS_EX_TOPMOST
-                        | WS_EX_TOOLWINDOW
-                        | WS_EX_NOACTIVATE,
-                    class,
-                    w!(""),
-                    WS_POPUP,
-                    0,
-                    0,
-                    0,
-                    0,
-                    None,
-                    None,
-                    Some(instance.into()),
-                    None,
-                )
-                .ok()?;
-                SetWindowLongPtrW(window, GWLP_USERDATA, color as isize);
-                dwm::no_transitions(window::wrap(window));
-                let _ = SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA);
-                Some(window)
-            }
-        };
+    pub fn new(color: (u8, u8, u8)) -> Option<Bars> {
+        let make = || bar(color);
         Some(Bars([make()?, make()?, make()?, make()?]))
     }
 
@@ -129,20 +128,7 @@ impl Bars {
 
     /// Puts them back above the overlay.
     pub fn raise(&self) {
-        for window in self.0 {
-            // SAFETY: only the z-order of our own window changes.
-            let _ = unsafe {
-                SetWindowPos(
-                    window,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                )
-            };
-        }
+        self.0.into_iter().for_each(top);
     }
 }
 
@@ -153,6 +139,66 @@ impl Drop for Bars {
             let _ = unsafe { DestroyWindow(window) };
         }
     }
+}
+
+/// A black layer over a monitor, click-through and top-most, that darkens the
+/// proxies under it.
+pub struct Shade(HWND);
+
+impl Shade {
+    /// Transparent until [`Shade::show`].
+    pub fn new(area: Rect) -> Option<Shade> {
+        // One of a thick border's sides, in black and the size of the monitor.
+        let window = bar((0, 0, 0))?;
+        let shade = Shade(window);
+        shade.show(0);
+        // SAFETY: our own window.
+        unsafe {
+            let _ = SetWindowPos(
+                window,
+                Some(HWND_TOPMOST),
+                area.x,
+                area.y,
+                area.w,
+                area.h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            let _ = UpdateWindow(window);
+        }
+        Some(shade)
+    }
+
+    pub fn show(&self, alpha: u8) {
+        // SAFETY: only an attribute of our own window changes.
+        let _ = unsafe { SetLayeredWindowAttributes(self.0, COLORREF(0), alpha, LWA_ALPHA) };
+    }
+
+    pub fn raise(&self) {
+        top(self.0);
+    }
+}
+
+impl Drop for Shade {
+    fn drop(&mut self) {
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+/// Puts a window of ours above the other top-most ones.
+fn top(window: HWND) {
+    // SAFETY: only the z-order of our own window changes.
+    let _ = unsafe {
+        SetWindowPos(
+            window,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+    };
 }
 
 pub struct Overlay {
@@ -207,18 +253,7 @@ impl Overlay {
 
     /// Puts it above windows made top-most since.
     pub fn raise(&self) {
-        // SAFETY: only the z-order of our own window changes.
-        let _ = unsafe {
-            SetWindowPos(
-                self.window,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-            )
-        };
+        top(self.window);
     }
 }
 

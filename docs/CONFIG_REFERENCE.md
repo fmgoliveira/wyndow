@@ -350,8 +350,9 @@ Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspac
 |---|---|
 | `curve` | A name (`curve.standard`, `curve.emphasized`, `curve.decelerate`, `curve.accelerate`, `curve.linear`, `spring.snappy`, `spring.bouncy`, or without the prefix), four cubic bezier numbers, or `{stiffness, damping}` for a spring |
 | `duration` | `fast` (120 ms), `base` (180 ms), `slow` (260 ms) or a duration. Springs have none. `0` turns the event off |
-| `style` | `workspace_switch` only: `slide`, `fade`, `none` |
-| `axis` | `workspace_switch` slide only: `vertical` (default; a later workspace comes in from below) or `horizontal` (from the right). Each monitor slides within its own area |
+| `style` | `workspace_switch` only: `depth` (default; the earlier workspace sinks back, shrunk and darkened, behind the later one, which slides along `axis`), `slide`, `fade`, `none` |
+| `shade` | `workspace_switch` `depth` only: how dark the workspace behind gets, 0 to 1. Default 0.6. `to.scale` (default 0.85) is how far it shrinks |
+| `axis` | `workspace_switch` `depth` and `slide`: `vertical` (default; a later workspace comes in from below) or `horizontal` (from the right). Each monitor slides within its own area |
 | `from`, `to` | `window_open` and `window_close`: `{scale, opacity}` |
 
 | Event | Default |
@@ -359,7 +360,7 @@ Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspac
 | `window_open` | from scale 0.92, opacity 0; `decelerate`, `fast` |
 | `window_close` | to scale 0.92, opacity 0; `accelerate`, `fast` |
 | `window_move`, `window_resize`, `scroll` | `spring.snappy` |
-| `workspace_switch` | `slide`, `emphasized`, `base` |
+| `workspace_switch` | `depth`, `emphasized`, `slow` |
 | `scratchpad_in`, `scratchpad_out` | `decelerate` and `accelerate`, `base` |
 | `focus_border` | `linear`, `border.fade_ms` |
 

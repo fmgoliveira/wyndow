@@ -15,7 +15,7 @@ use wyndow_core::geom::Rect;
 use wyndow_core::model::Hwnd;
 use wyndow_platform::composition::{self, Waker};
 use wyndow_platform::hooks::Filter;
-use wyndow_platform::overlay::{Bars, Overlay};
+use wyndow_platform::overlay::{Bars, Overlay, Shade};
 use wyndow_platform::thumbnail::Thumbnail;
 use wyndow_platform::{dwm, place, preview, window};
 
@@ -260,6 +260,8 @@ struct Track {
     /// A thick border's colour and width, and its sides while moving.
     border: Option<((u8, u8, u8), i32)>,
     bars: Option<Bars>,
+    /// Its proxies are under the shade.
+    behind: bool,
     /// Not started yet.
     held: bool,
     /// A new target, taken up at the next `Go`.
@@ -277,6 +279,25 @@ impl Track {
 struct Fade {
     hwnd: Hwnd,
     timeline: Timeline<3>,
+}
+
+/// The darkening between the two workspaces of a `depth` switch.
+struct Shading {
+    /// One per monitor switching.
+    windows: Vec<Shade>,
+    /// How far the switch is, 0 to [`WHOLE`].
+    timeline: Timeline<1>,
+    strength: f32,
+    held: bool,
+}
+
+/// The switch's progress in units a spring's rest threshold suits.
+const WHOLE: f64 = 1000.0;
+
+/// Dark for most of the way, and gone at both ends.
+fn shading(progress: f64, strength: f32) -> u8 {
+    let from_middle = (2.0 * progress.clamp(0.0, 1.0) - 1.0).powi(4);
+    ((1.0 - from_middle) * f64::from(strength) * 255.0).round() as u8
 }
 
 struct Dim {
@@ -317,6 +338,9 @@ fn crop(source: Rect, whole: Rect, part: Rect) -> Rect {
 #[derive(Default)]
 struct Stage {
     overlays: Vec<Overlay>,
+    /// Under `overlays`, for what a `depth` switch puts behind.
+    back: Vec<Overlay>,
+    shading: Option<Shading>,
     tracks: Vec<Track>,
     fades: Vec<Fade>,
     dims: Vec<Dim>,
@@ -324,14 +348,22 @@ struct Stage {
 
 impl Stage {
     /// True if an overlay was just created.
-    fn cover(&mut self, areas: &[Rect]) -> bool {
+    fn cover(&mut self, areas: &[Rect], depth: bool) -> bool {
         let matches = self.overlays.len() == areas.len()
             && self
                 .overlays
                 .iter()
                 .zip(areas)
                 .all(|(overlay, area)| overlay.area() == *area);
-        if matches {
+        let layered = !depth || self.back.len() == areas.len();
+        if matches && layered {
+            // Bottom first: the back layer, the shade, the front.
+            for overlay in &self.back {
+                overlay.raise();
+            }
+            for shade in self.shading.iter().flat_map(|shading| &shading.windows) {
+                shade.raise();
+            }
             for overlay in &self.overlays {
                 overlay.raise();
             }
@@ -342,17 +374,60 @@ impl Stage {
             track.proxies.clear();
             track.bars = None;
         }
+        // The new front overlays go over the back ones and the shade.
+        let depth = depth || !self.back.is_empty();
+        self.shading = None;
         self.overlays.clear();
-        for area in areas {
-            match Overlay::new(*area) {
-                Ok(overlay) => self.overlays.push(overlay),
-                Err(error) => log::warn!("no overlay: {error}"),
-            }
+        self.back.clear();
+        let make = |area: &Rect| {
+            Overlay::new(*area)
+                .inspect_err(|error| log::warn!("no overlay: {error}"))
+                .ok()
+        };
+        if depth {
+            self.back.extend(areas.iter().filter_map(make));
         }
+        self.overlays.extend(areas.iter().filter_map(make));
         true
     }
 
+    /// Puts a shade over each monitor that has a `depth` switch among `jobs`,
+    /// between the back overlay and the front one.
+    fn shade(&mut self, jobs: &[(AnimJob, u64)], rest: f64, now: f64) {
+        let mut windows = Vec::new();
+        let mut found = None;
+        for overlay in &self.overlays {
+            let area = overlay.area();
+            let of = jobs.iter().find_map(|(job, _)| {
+                let depth = job.depth.filter(|_| job.clip == Some(area))?;
+                Some((depth, job.motion))
+            });
+            let Some((depth, motion)) = of else { continue };
+            if depth.shade > 0.0 {
+                windows.extend(Shade::new(area));
+                found = Some((depth.shade, motion));
+            }
+        }
+        let Some((strength, motion)) = found else {
+            return;
+        };
+        for window in &windows {
+            window.raise();
+        }
+        for overlay in &self.overlays {
+            overlay.raise();
+        }
+        self.shading = Some(Shading {
+            windows,
+            timeline: Timeline::new(motion, [0.0], [WHOLE], rest, now),
+            strength,
+            held: true,
+        });
+    }
+
     fn begin(&mut self, job: AnimJob, generation: u64, rest: f64, now: f64) {
+        let behind =
+            job.depth.is_some_and(|depth| depth.behind) && self.back.len() == self.overlays.len();
         let index = match self.tracks.iter().position(|track| track.hwnd == job.hwnd) {
             Some(index) => {
                 let track = &mut self.tracks[index];
@@ -376,6 +451,7 @@ impl Stage {
                     proxies: Vec::new(),
                     border: job.border,
                     bars: None,
+                    behind,
                     held: true,
                     next: None,
                     reported: false,
@@ -385,23 +461,31 @@ impl Stage {
             }
         };
         let track = &mut self.tracks[index];
+        // The other layer: its proxies are made anew.
+        if track.behind != behind {
+            track.behind = behind;
+            track.proxies.clear();
+        }
+        // A thick border would be drawn over the front workspace.
+        let border = job.border.filter(|_| !behind);
         if track.direct {
             track.proxies.clear();
             track.bars = None;
             return;
         }
-        if track.border != job.border {
-            track.border = job.border;
+        if track.border != border {
+            track.border = border;
             track.bars = None;
         }
         let from = Pose::from_values(track.timeline.value()).visible();
         let to = job.to.visible();
         // Proxies made before the job was clipped to one monitor.
         if let Some(clip) = job.clip {
-            let overlays = &self.overlays;
+            let overlays = if behind { &self.back } else { &self.overlays };
             track.proxies.retain(|(at, _)| overlays[*at].area() == clip);
         }
-        for (at, overlay) in self.overlays.iter().enumerate() {
+        let layer = if behind { &self.back } else { &self.overlays };
+        for (at, overlay) in layer.iter().enumerate() {
             let area = overlay.area();
             if job.clip.is_some_and(|clip| clip != area) {
                 continue;
@@ -426,7 +510,10 @@ impl Stage {
     }
 
     fn running(&self) -> bool {
-        !self.fades.is_empty() || !self.dims.is_empty() || self.tracks.iter().any(Track::running)
+        !self.fades.is_empty()
+            || !self.dims.is_empty()
+            || self.shading.as_ref().is_some_and(|shading| !shading.held)
+            || self.tracks.iter().any(Track::running)
     }
 
     fn step(&mut self, now: f64, period: f64, report: &Report, filter: &Filter) {
@@ -453,6 +540,16 @@ impl Stage {
                     hwnd: track.hwnd,
                     generation: track.generation,
                 });
+            }
+        }
+        if let Some(dark) = self.shading.as_mut().filter(|shading| !shading.held) {
+            let [value] = dark.timeline.sample(now, period);
+            let alpha = shading(value / WHOLE, dark.strength);
+            for window in &dark.windows {
+                window.show(alpha);
+            }
+            if dark.timeline.done() {
+                self.shading = None;
             }
         }
         self.dims.retain_mut(|dim| {
@@ -556,7 +653,11 @@ fn run(
                     if !stage.running() {
                         period = composition::frame_period();
                     }
-                    let created = stage.cover(&areas);
+                    let depth = jobs.iter().any(|(job, _)| job.depth.is_some());
+                    let created = stage.cover(&areas, depth);
+                    if depth {
+                        stage.shade(&jobs, f64::from(settings.rest_px), now);
+                    }
                     for (job, generation) in jobs {
                         stage.begin(job, generation, f64::from(settings.rest_px), now);
                     }
@@ -566,6 +667,11 @@ fn run(
                     }
                 }
                 Request::Go => {
+                    if let Some(shading) = &mut stage.shading
+                        && std::mem::take(&mut shading.held)
+                    {
+                        shading.timeline.restart(now);
+                    }
                     for track in &mut stage.tracks {
                         if std::mem::take(&mut track.held) {
                             track.timeline.restart(now);
@@ -680,6 +786,13 @@ mod tests {
         assert_eq!(part, Rect::new(1720, 0, 200, 300));
         assert_eq!(crop(source, whole, part), Rect::new(8, 0, 400, 600));
         assert_eq!(intersection(Rect::new(1920, 0, 10, 10), area), None);
+    }
+
+    #[test]
+    fn the_shade_is_gone_at_both_ends() {
+        assert_eq!(shading(0.0, 0.6), 0);
+        assert_eq!(shading(0.5, 0.6), 153);
+        assert_eq!(shading(1.0, 0.6), 0);
     }
 
     #[test]

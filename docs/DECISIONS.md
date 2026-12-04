@@ -50,6 +50,7 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D44 | Wheel bindings | Decided | `wheel_up`, `wheel_down`, `wheel_left`, `wheel_right` are key names in ordinary `keybindings`. The mouse is hooked only while their modifiers are held. |
 | D45 | Workspace preview | Decided | A full-screen overview of the monitor's workspaces stacked top to bottom, live; a scrolling workspace's windows side by side exactly as they are in it. Shown after `lwin` is held alone for 300 ms (configurable), on the monitor under the cursor; another key first cancels it; release closes it. |
 | D46 | Preview look | Decided | Modern: rounded corners and a blurred background. |
+| D47 | Workspace switch look | Decided | Not a flat move: the workspace earlier in the order goes behind the other, shrunk and shadowed. Default `style: depth`; `to.scale` and `shade` configure it; `slide`, `fade` and `none` stay. |
 | P1 | License | Decided | MIT. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |

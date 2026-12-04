@@ -162,6 +162,15 @@
             }
           ]
         },
+        "shade": {
+          "default": null,
+          "description": "`workspace_switch` with `depth` only: how dark the one behind gets,\n0 to 1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "style": {
           "anyOf": [
             {
@@ -683,12 +692,21 @@
       "type": "string"
     },
     "SwitchStyle": {
-      "enum": [
-        "slide",
-        "fade",
-        "none"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "slide",
+            "fade",
+            "none"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "depth",
+          "description": "The earlier workspace sinks back, shrunk and darkened, behind the\nlater one.",
+          "type": "string"
+        }
+      ]
     },
     "Toasts": {
       "enum": [

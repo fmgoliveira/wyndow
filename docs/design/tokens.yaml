@@ -78,7 +78,7 @@ events:
   window_close:     { to:   { scale: 0.92, opacity: 0 }, curve: accelerate, duration: fast }
   window_move:      { curve: spring.snappy }
   window_resize:    { curve: spring.snappy }
-  workspace_switch: { style: slide, axis: vertical, curve: emphasized, duration: base }   # style: slide | fade | none; axis: vertical | horizontal
+  workspace_switch: { style: depth, axis: vertical, to: { scale: 0.85 }, shade: 0.6, curve: emphasized, duration: slow }   # style: depth | slide | fade | none; axis: vertical | horizontal; to and shade: depth only
   scroll:           { curve: spring.snappy }
   scratchpad_in:    { curve: decelerate, duration: base }
   scratchpad_out:   { curve: accelerate, duration: base }

@@ -29,6 +29,8 @@ pub const EVENTS: [&str; 9] = [
 pub struct EventAnim {
     pub style: Option<raw::SwitchStyle>,
     pub axis: Option<raw::SwitchAxis>,
+    /// 0..=1, `workspace_switch` with `depth`.
+    pub shade: f32,
     pub curve: Curve,
     /// `None` for springs, which run until they rest.
     pub duration: Option<Duration>,
@@ -453,6 +455,7 @@ pub(super) fn build(
             // A user curve replaces the default duration too: a spring has none.
             spec.style = user.style.or(spec.style);
             spec.axis = user.axis.or(spec.axis);
+            spec.shade = user.shade.or(spec.shade);
             spec.curve = user.curve.clone().or(spec.curve);
             spec.duration = user.duration.clone().or(spec.duration);
             spec.from = user.from.or(spec.from);
@@ -483,6 +486,7 @@ pub(super) fn build(
         events.push(EventAnim {
             style: spec.style,
             axis: spec.axis,
+            shade: spec.shade.unwrap_or(0.0).clamp(0.0, 1.0) as f32,
             curve,
             duration,
             from: keyframe(spec.from),

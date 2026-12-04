@@ -128,7 +128,8 @@ fn a_settled_newcomer_grows_in() {
 
 #[test]
 fn switching_slides_the_way_the_config_orders_the_workspaces() {
-    let mut world = World::new(model(""));
+    let slide = "animations: {events: {workspace_switch: {style: slide}}}";
+    let mut world = World::new(model(slide));
     world.open(1);
     world.switch("2");
     world.open(2);
@@ -150,7 +151,7 @@ fn switching_slides_the_way_the_config_orders_the_workspaces() {
 
 #[test]
 fn the_axis_can_be_horizontal_and_fade_stays_put() {
-    let horizontal = "animations: {events: {workspace_switch: {axis: horizontal}}}";
+    let horizontal = "animations: {events: {workspace_switch: {style: slide, axis: horizontal}}}";
     let mut world = World::new(model_on(horizontal, 1080, 1920));
     world.open(1);
     let jobs = world.switch("2");
@@ -168,6 +169,32 @@ fn the_axis_can_be_horizontal_and_fade_stays_put() {
     let mut world = World::new(model(none));
     world.open(1);
     assert!(world.switch("2").is_empty());
+}
+
+#[test]
+fn depth_keeps_the_earlier_workspace_behind() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.switch("2");
+    world.open(2);
+
+    // Back: the later one slides down and off, in front.
+    let jobs = world.switch("1");
+    let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
+    assert!(!job(2).depth.unwrap().behind);
+    assert_eq!(job(2).to.rect.y, 1080);
+    assert!(job(1).depth.unwrap().behind);
+    assert!(job(1).from.rect.w < job(1).to.rect.w);
+    assert_eq!(job(1).to.rect, AREA);
+
+    // Forward: the earlier one sinks, the later one covers it.
+    let jobs = world.switch("2");
+    let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
+    assert!(job(1).depth.unwrap().behind);
+    assert_eq!(job(1).from.rect, AREA);
+    assert!(job(1).to.rect.w < AREA.w);
+    assert!(!job(2).depth.unwrap().behind);
+    assert_eq!(job(2).from.rect.y, 1080);
 }
 
 #[test]
@@ -299,7 +326,7 @@ fn a_scratchpad_slides_in_from_its_edge_and_back() {
 fn a_switch_beside_another_monitor_stays_on_its_own() {
     let config = Arc::new(
         crate::config::load("workspaces: [{name: '1', bind_to_monitor: 1}, {name: '2', bind_to_monitor: 1}, {name: '3'}]
-animations: {events: {workspace_switch: {axis: horizontal}}}")
+animations: {events: {workspace_switch: {style: slide, axis: horizontal}}}")
             .unwrap()
             .config,
     );

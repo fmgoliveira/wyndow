@@ -47,7 +47,7 @@ A curve is a cubic bezier `[x1, y1, x2, y2]` or a spring `{stiffness, damping}` 
 | `window_open` | scale 0.92 → 1, opacity 0 → 1 | `curve.decelerate` | `fast` |
 | `window_close` | scale 1 → 0.92, opacity 1 → 0 | `curve.accelerate` | `fast` |
 | `window_move`, `window_resize` | rect | `spring.snappy` | until rest |
-| `workspace_switch` | slide along `axis`, vertical by default (or fade/none) | `curve.emphasized` | `base` |
+| `workspace_switch` | depth: the earlier workspace shrinks to 0.85 and darkens behind the later one, which slides along `axis` (or slide/fade/none) | `curve.emphasized` | `slow` |
 | `scroll` | strip offset | `spring.snappy` | until rest |
 | `scratchpad_in` / `_out` | slide from `scratchpad.edge`, backdrop fade | decelerate / accelerate | `base` |
 | `focus_border` | border colour | `curve.linear` | `border.fade_ms` |

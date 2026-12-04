@@ -85,6 +85,15 @@ impl Kind {
     }
 }
 
+/// Where a proxy sits in a `depth` workspace switch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Depth {
+    /// Under the other workspace and the shade.
+    pub behind: bool,
+    /// How dark the shade between the two gets, 0..=1.
+    pub shade: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnimJob {
     /// Also the job's id: a second job for the same window retargets the first,
@@ -103,4 +112,5 @@ pub struct AnimJob {
     /// A thick border to draw around the proxy: its colour and width in
     /// pixels (T35). Set by Core.
     pub border: Option<((u8, u8, u8), i32)>,
+    pub depth: Option<Depth>,
 }

@@ -1,7 +1,7 @@
 //! Which of a commit's effects animate, and how (`docs/DESIGN.md#motion`).
 
 use super::Motion;
-use super::job::{AnimJob, Kind, Pose};
+use super::job::{AnimJob, Depth, Kind, Pose};
 use crate::command::AnimationMode;
 use crate::config::raw::{Edge, SwitchAxis, SwitchStyle};
 use crate::config::theme::EventAnim;
@@ -159,6 +159,7 @@ fn scrolled(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
             direct: false,
             clip: Some(area),
             border: None,
+            depth: None,
         });
     }
 }
@@ -227,6 +228,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         direct: mode == AnimationMode::Direct,
         clip,
         border: None,
+        depth: None,
     };
 
     // A scratchpad slides in from its edge and out the same way.
@@ -279,7 +281,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
             return None;
         }
         let (event, motion) = event(model, "workspace_switch")?;
-        let style = event.style.unwrap_or(SwitchStyle::Slide);
+        let style = event.style.unwrap_or(SwitchStyle::Depth);
         if style == SwitchStyle::None {
             return None;
         }
@@ -299,6 +301,37 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
             }
             pose
         };
+        if style == SwitchStyle::Depth {
+            // The workspace earlier in the config is the one behind: it sinks
+            // as a later one covers it, and rises as that one leaves.
+            let behind = hides == (sign > 0);
+            let work = model.monitors[monitor].work_area;
+            let (scale, opacity) = event.to.unwrap_or((1.0, 1.0));
+            let (kind, shown) = if hides {
+                (Kind::SwitchOut, (scene.visual)(hwnd)?)
+            } else {
+                (Kind::SwitchIn, target)
+            };
+            let other = if behind {
+                Pose {
+                    opacity,
+                    ..Pose::at(shrunk(shown, work, scale))
+                }
+            } else {
+                away(shown, if hides { -sign } else { sign })
+            };
+            let (from, to) = if hides {
+                (Pose::at(shown), other)
+            } else {
+                (other, Pose::at(shown))
+            };
+            let mut job = build(kind, from, to, motion, clip);
+            job.depth = Some(Depth {
+                behind,
+                shade: event.shade,
+            });
+            return Some(job);
+        }
         return if hides {
             let from = (scene.visual)(hwnd)?;
             Some(build(
@@ -355,6 +388,22 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
     ))
 }
 
+/// `rect` as part of `work` scaled about its centre: the windows of a workspace
+/// shrink together, not each on its own.
+fn shrunk(rect: Rect, work: Rect, scale: f32) -> Rect {
+    let about = |value: i32, centre: i32| {
+        (f64::from(centre) + f64::from(value - centre) * f64::from(scale)).round() as i32
+    };
+    let (cx, cy) = (work.x + work.w / 2, work.y + work.h / 2);
+    let (x, y) = (about(rect.x, cx), about(rect.y, cy));
+    Rect::new(
+        x,
+        y,
+        about(rect.right(), cx) - x,
+        about(rect.bottom(), cy) - y,
+    )
+}
+
 /// Where a window of a scratchpad covering `pad` is when it is put away: past
 /// the edge it slides over, as far as the whole scratchpad needs to leave.
 fn outside(rect: Rect, edge: Edge, pad: Rect, work: Rect) -> Pose {
@@ -398,6 +447,7 @@ pub fn close(model: &Model, hwnd: Hwnd, visual: &dyn Fn(Hwnd) -> Option<Rect>) -
         direct: false,
         clip: None,
         border: None,
+        depth: None,
     })
 }
 

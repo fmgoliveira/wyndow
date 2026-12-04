@@ -377,6 +377,9 @@ pub struct EventAnimation {
     pub style: Option<SwitchStyle>,
     /// `workspace_switch` only: the way a slide goes.
     pub axis: Option<SwitchAxis>,
+    /// `workspace_switch` with `depth` only: how dark the one behind gets,
+    /// 0 to 1.
+    pub shade: Option<f64>,
     /// 4 numbers, a `curve.*` or `spring.*` token name, or `{stiffness, damping}`.
     pub curve: Option<serde_json::Value>,
     /// A `duration.*` token name, `$token` or a duration such as `180ms`.
@@ -388,6 +391,9 @@ pub struct EventAnimation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SwitchStyle {
+    /// The earlier workspace sinks back, shrunk and darkened, behind the
+    /// later one.
+    Depth,
     Slide,
     Fade,
     None,
