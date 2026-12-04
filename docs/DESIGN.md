@@ -47,7 +47,7 @@ A curve is a cubic bezier `[x1, y1, x2, y2]` or a spring `{stiffness, damping}` 
 | `window_open` | scale 0.92 → 1, opacity 0 → 1 | `curve.decelerate` | `fast` |
 | `window_close` | scale 1 → 0.92, opacity 1 → 0 | `curve.accelerate` | `fast` |
 | `window_move`, `window_resize` | rect | `spring.snappy` | until rest |
-| `workspace_switch` | slide along the monitor's long axis (or fade/none) | `curve.emphasized` | `base` |
+| `workspace_switch` | slide along `axis`, vertical by default (or fade/none) | `curve.emphasized` | `base` |
 | `scroll` | strip offset | `spring.snappy` | until rest |
 | `scratchpad_in` / `_out` | slide from `scratchpad.edge`, backdrop fade | decelerate / accelerate | `base` |
 | `focus_border` | border colour | `curve.linear` | `border.fade_ms` |
@@ -64,7 +64,7 @@ What does not animate:
 When a strip scrolls, its columns slide on the `scroll` curve, drawn only on their own monitor. A column leaving the view stays hidden at the end; one coming in is shown.
 
 
-A workspace later in the config comes in from the right (from below on a portrait monitor), an earlier one from the left. Proxies are top-most, so for the length of an animation they cover floating windows that do not move. A border fades only between two colours of Wyndow's own.
+A workspace later in the config comes in from below, an earlier one from above; with `axis: horizontal`, from the right and the left. Proxies are top-most, so for the length of an animation they cover floating windows that do not move. A border fades only between two colours of Wyndow's own.
 
 Close through the app's own X cannot animate the closing window (it is gone before Wyndow hears of it); its neighbours still animate into the gap. Close through Wyndow's `close` command animates first, then posts `WM_CLOSE`. A window that stays open is shown again (D31).
 

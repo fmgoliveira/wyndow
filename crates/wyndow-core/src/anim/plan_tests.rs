@@ -135,26 +135,27 @@ fn switching_slides_the_way_the_config_orders_the_workspaces() {
 
     let jobs = world.switch("1");
     let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
-    // Back to an earlier workspace: everything travels to the right.
+    // Back to an earlier workspace: everything travels down.
     assert_eq!(job(2).kind, Kind::SwitchOut);
-    assert_eq!(job(2).to.rect.x, 1920);
+    assert_eq!(job(2).to.rect.y, 1080);
     assert_eq!(job(1).kind, Kind::SwitchIn);
-    assert_eq!(job(1).from.rect.x, -1920);
+    assert_eq!(job(1).from.rect.y, -1080);
     assert_eq!(job(1).to.rect, AREA);
 
     let jobs = world.switch("2");
     let job = |hwnd| *jobs.iter().find(|job| job.hwnd == Hwnd(hwnd)).unwrap();
-    assert_eq!(job(1).to.rect.x, -1920);
-    assert_eq!(job(2).from.rect.x, 1920);
+    assert_eq!(job(1).to.rect.y, -1080);
+    assert_eq!(job(2).from.rect.y, 1080);
 }
 
 #[test]
-fn a_portrait_monitor_slides_vertically_and_fade_stays_put() {
-    let mut world = World::new(model_on("", 1080, 1920));
+fn the_axis_can_be_horizontal_and_fade_stays_put() {
+    let horizontal = "animations: {events: {workspace_switch: {axis: horizontal}}}";
+    let mut world = World::new(model_on(horizontal, 1080, 1920));
     world.open(1);
     let jobs = world.switch("2");
-    assert_eq!(jobs[0].to.rect.y, -1920);
-    assert_eq!(jobs[0].to.rect.x, 0);
+    assert_eq!(jobs[0].to.rect.x, -1080);
+    assert_eq!(jobs[0].to.rect.y, 0);
 
     let fade = "animations: {events: {workspace_switch: {style: fade}}}";
     let mut world = World::new(model(fade));
@@ -297,7 +298,8 @@ fn a_scratchpad_slides_in_from_its_edge_and_back() {
 #[test]
 fn a_switch_beside_another_monitor_stays_on_its_own() {
     let config = Arc::new(
-        crate::config::load("workspaces: [{name: '1', bind_to_monitor: 1}, {name: '2', bind_to_monitor: 1}, {name: '3'}]")
+        crate::config::load("workspaces: [{name: '1', bind_to_monitor: 1}, {name: '2', bind_to_monitor: 1}, {name: '3'}]
+animations: {events: {workspace_switch: {axis: horizontal}}}")
             .unwrap()
             .config,
     );

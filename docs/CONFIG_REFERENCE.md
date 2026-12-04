@@ -144,6 +144,7 @@ A list. With none, each monitor gets a numbered one.
 | `keep_alive` | `false` | Keep it when it is empty |
 | `layout` | `tree` | `tree`: new windows split the tile under the cursor. `scroll`: a scrolling strip of columns |
 | `scroll.column_width` | `50%` | Width of a new column, `10%` to `100%` |
+| `scroll.expand_lone_window` | `true` | A window alone on the strip takes the whole width |
 | `scroll.center_focused` | `on_overflow` | `never` scrolls only as far as needed; `always` keeps the focused column in the middle; `on_overflow` centres it when it cannot be seen with the previous one |
 
 ```yaml
@@ -350,6 +351,7 @@ Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspac
 | `curve` | A name (`curve.standard`, `curve.emphasized`, `curve.decelerate`, `curve.accelerate`, `curve.linear`, `spring.snappy`, `spring.bouncy`, or without the prefix), four cubic bezier numbers, or `{stiffness, damping}` for a spring |
 | `duration` | `fast` (120 ms), `base` (180 ms), `slow` (260 ms) or a duration. Springs have none. `0` turns the event off |
 | `style` | `workspace_switch` only: `slide`, `fade`, `none` |
+| `axis` | `workspace_switch` slide only: `vertical` (default; a later workspace comes in from below) or `horizontal` (from the right). Each monitor slides within its own area |
 | `from`, `to` | `window_open` and `window_close`: `{scale, opacity}` |
 
 | Event | Default |

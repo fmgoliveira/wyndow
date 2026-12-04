@@ -31,14 +31,19 @@ impl Model {
     /// without displaying it unless the monitor has nothing else.
     fn activate(&mut self, index: usize, monitor: MonitorId) -> WorkspaceId {
         let config = &self.config.workspaces[index];
+        let mut tiling = Tiling::new(config.layout);
+        if let Some(strip) = tiling.strip_mut() {
+            strip.set_expand_lone(config.expand_lone_window);
+        }
         let id = self.workspaces.insert(Workspace {
             name: Arc::from(config.name.as_str()),
             display_name: config.display_name.as_deref().map(Arc::from),
             monitor,
             home: None,
-            tiling: Tiling::new(config.layout),
+            tiling,
             column_width: config.column_width,
             center_focused: config.center_focused,
+            expand_lone_window: config.expand_lone_window,
             windows: Vec::new(),
             order: index,
             keep_alive: config.keep_alive,
@@ -116,6 +121,7 @@ impl Model {
             tiling: Tiling::new(Default::default()),
             column_width: self.default_column_width(),
             center_focused: Default::default(),
+            expand_lone_window: true,
             windows: Vec::new(),
             order: usize::MAX,
             keep_alive: false,

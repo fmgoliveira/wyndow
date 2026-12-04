@@ -28,6 +28,7 @@ pub const EVENTS: [&str; 9] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EventAnim {
     pub style: Option<raw::SwitchStyle>,
+    pub axis: Option<raw::SwitchAxis>,
     pub curve: Curve,
     /// `None` for springs, which run until they rest.
     pub duration: Option<Duration>,
@@ -443,6 +444,7 @@ pub(super) fn build(
         if let Some(user) = config.animations.events.get(name) {
             // A user curve replaces the default duration too: a spring has none.
             spec.style = user.style.or(spec.style);
+            spec.axis = user.axis.or(spec.axis);
             spec.curve = user.curve.clone().or(spec.curve);
             spec.duration = user.duration.clone().or(spec.duration);
             spec.from = user.from.or(spec.from);
@@ -472,6 +474,7 @@ pub(super) fn build(
         };
         events.push(EventAnim {
             style: spec.style,
+            axis: spec.axis,
             curve,
             duration,
             from: keyframe(spec.from),

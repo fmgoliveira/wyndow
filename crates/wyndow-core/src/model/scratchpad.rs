@@ -88,6 +88,7 @@ impl Model {
             tiling: Tiling::new(WorkspaceLayout::Tree),
             column_width: self.default_column_width(),
             center_focused: Default::default(),
+            expand_lone_window: true,
             windows: Vec::new(),
             order: usize::MAX,
             keep_alive: true,

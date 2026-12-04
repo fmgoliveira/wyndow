@@ -77,6 +77,7 @@ workspaces:
     scroll:
       column_width: 50%      # 10%..100%
       center_focused: on_overflow   # never | always | on_overflow
+      expand_lone_window: true      # a window alone on the strip is 100% wide
 
 animations:
   enabled: true              # default false if Windows animation effects are off
@@ -118,6 +119,8 @@ Animations (`docs/DESIGN.md#motion`): `animations.enabled` defaults to Windows' 
 Scrolling workspaces (`layout: scroll`, or `toggle-layout`): a new window is a column of its own, left or right of the column under the cursor by the half the cursor is in, else right of the focused one. A window whose column is not wholly on screen is hidden. `focus --direction` goes up and down within a column and left and right between columns. `move --direction up`/`down` swaps within the column; `left`/`right` moves a stacked window out into a column of its own, and a window alone in its column into the next one. From the edge, both go on to the next monitor. `resize --width` changes the column's width and `--height` the window's share of the column. `scroll --direction left`/`right` moves the view and the focus by a column, and `scroll --to-focused` brings the view back to the focused one. `equalize` evens the heights in the focused column; `presel`, `toggle-tiling-direction` and `rotate` do nothing.
 
 `toggle-layout <name>` switches the focused workspace to that layout, or to the other one if it is already in use. Going to `scroll`, tiles one above another become a column and the rest columns of their own, left to right. Going to `tree`, each column is split top to bottom, the columns side by side in equal shares.
+
+With `scroll.expand_lone_window` (the default) a window alone on a strip takes the whole width, and `resize --width` does nothing to it; its column width applies again once there is a second window.
 
 `center_focused`: `never` scrolls only as far as needed to see the focused column; `always` keeps it in the middle; `on_overflow` centres it when it cannot be seen together with the column focused before it.
 

@@ -126,6 +126,17 @@
     },
     "EventAnimation": {
       "properties": {
+        "axis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SwitchAxis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`workspace_switch` only: the way a slide goes."
+        },
         "curve": {
           "default": null,
           "description": "4 numbers, a `curve.*` or `spring.*` token name, or `{stiffness, damping}`."
@@ -559,6 +570,14 @@
               "type": "null"
             }
           ]
+        },
+        "expand_lone_window": {
+          "default": null,
+          "description": "A window alone on the strip takes the whole width. Default true.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -639,6 +658,13 @@
         }
       },
       "type": "object"
+    },
+    "SwitchAxis": {
+      "enum": [
+        "vertical",
+        "horizontal"
+      ],
+      "type": "string"
     },
     "SwitchStyle": {
       "enum": [

@@ -3,7 +3,7 @@
 use super::Motion;
 use super::job::{AnimJob, Kind, Pose};
 use crate::command::AnimationMode;
-use crate::config::raw::{Edge, SwitchStyle};
+use crate::config::raw::{Edge, SwitchAxis, SwitchStyle};
 use crate::config::theme::EventAnim;
 use crate::geom::Rect;
 use crate::layout::strip::{self, Visibility};
@@ -287,13 +287,14 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         // Sliding away must not show on the next monitor.
         let clip = Some(model.monitors[monitor].work_area);
         let arriving = model.workspaces.get(now_shown?)?.order;
-        // Later in the config comes in from the right, or from below.
+        let axis = event.axis.unwrap_or_default();
+        // Later in the config comes in from below, or from the right.
         let sign = if arriving > left.order { 1 } else { -1 };
         let away = |rect: Rect, sign: i32| {
             let mut pose = Pose::at(rect);
             match style {
                 SwitchStyle::Fade => pose.opacity = 0.0,
-                _ if area.w >= area.h => pose.rect.x += sign * area.w,
+                _ if axis == SwitchAxis::Horizontal => pose.rect.x += sign * area.w,
                 _ => pose.rect.y += sign * area.h,
             }
             pose

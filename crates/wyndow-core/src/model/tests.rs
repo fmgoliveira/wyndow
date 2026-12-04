@@ -935,7 +935,8 @@ gaps: {inner_gap: 0px}";
     // Alone in its column and at the strip's end: on to the next monitor.
     assert!(model.move_direction(a, Direction::Right));
     model.commit();
-    assert_eq!(rect_of(&model, a), Rect::new(1920, 0, 960, 1040));
+    // The only window of that strip fills it.
+    assert_eq!(rect_of(&model, a), Rect::new(1920, 0, 1920, 1040));
 }
 
 #[test]
@@ -947,7 +948,7 @@ fn a_minimized_window_returns_to_its_column() {
     model.commit();
     model.minimized(b);
     model.commit();
-    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 960, 1040));
+    assert_eq!(rect_of(&model, a), Rect::new(0, 0, 1920, 1040));
     model.unminimized(b);
     model.commit();
     assert_eq!(rect_of(&model, b), Rect::new(0, 520, 960, 520));

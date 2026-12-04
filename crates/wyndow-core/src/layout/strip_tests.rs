@@ -342,3 +342,21 @@ fn no_placed_window_leaves_its_monitor() {
         assert_eq!(visibility(rect, area), Visibility::Full, "round {round}");
     }
 }
+
+#[test]
+fn a_lone_window_fills_the_area_unless_told_not_to() {
+    let (mut setup, ids) = Setup::columns(1, 0.5);
+    assert_eq!(
+        setup.dump(),
+        "1: 0,0 1000x600
+"
+    );
+    // Nothing to resize while it fills the area.
+    setup.strip.resize_width(ids[0], -100, AREA, &NO_GAPS);
+    setup.strip.set_expand_lone(false);
+    assert_eq!(
+        setup.dump(),
+        "1: 0,0 500x600
+"
+    );
+}

@@ -161,7 +161,9 @@ impl Model {
             Tiling::Tree(tree) => {
                 let ws = &self.workspaces[workspace];
                 let rects = tree.compute(self.work_area(workspace), &self.gaps(ws.monitor));
-                Tiling::Strip(strip_from(rects, ws.column_width))
+                let mut strip = strip_from(rects, ws.column_width);
+                strip.set_expand_lone(ws.expand_lone_window);
+                Tiling::Strip(strip)
             }
             Tiling::Strip(strip) => Tiling::Tree(tree_from(strip)),
         };
@@ -208,6 +210,10 @@ impl Model {
             let new = &self.config.workspaces[index];
             workspace.column_width = new.column_width;
             workspace.center_focused = new.center_focused;
+            workspace.expand_lone_window = new.expand_lone_window;
+            if let Some(strip) = workspace.tiling.strip_mut() {
+                strip.set_expand_lone(new.expand_lone_window);
+            }
             if named(old).is_some_and(|at| old.workspaces[at].layout != new.layout) {
                 switched.push((id, new.layout));
             }
