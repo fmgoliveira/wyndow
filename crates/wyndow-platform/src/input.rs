@@ -97,6 +97,14 @@ pub enum Fired<'a> {
     Preview(bool),
 }
 
+/// Whether the watchdog judges the hook by this key. Not by the modifiers:
+/// held down they repeat for as long as the preview or the wheel is in use,
+/// faster than the two presses counted, and a hook installed again in error
+/// goes ahead of a launcher's, which then opens on the Windows key's release.
+fn watched(key: u8) -> bool {
+    modifier(key).is_none() && !matches!(key, 0x10..=0x12)
+}
+
 /// Called from inside the hooks: it must not block or allocate.
 pub type Sink = Box<dyn Fn(Fired<'_>) + Send>;
 
@@ -119,35 +127,14 @@ struct State {
 }
 
 impl State {
-    fn watch_mouse(&mut self, wanted: bool) {
-        match (self.mouse, wanted) {
-            (None, true) => {
-                self.travel = [0; 2];
-                match install_mouse_hook() {
-                    Ok(hook) => self.mouse = Some(hook),
-                    Err(error) => log::error!("cannot install the mouse hook: {error}"),
-                }
-            }
-            (Some(hook), false) => {
-                // SAFETY: our own hook.
-                let _ = unsafe { UnhookWindowsHookEx(hook) };
-                self.mouse = None;
-            }
-            _ => {}
-        }
-    }
-
     /// Follows the modifiers: the wheel watch and the preview's hold. The
     /// asynchronous key state does not yet include the key being handled.
-    fn track(&mut self, key: u8, down: bool) {
+    /// Returns whether the mouse is to be watched, if that may have changed.
+    fn track(&mut self, key: u8, down: bool) -> Option<bool> {
         let bit = modifier(key);
         let mut now = held();
         if let Some(bit) = bit {
             now.set(bit, down);
-        }
-        if bit.is_some() {
-            let wanted = self.table.wants_wheel(now);
-            self.watch_mouse(wanted);
         }
         match self.table.preview() {
             Some((preview, delay)) if preview == key => {
@@ -161,6 +148,7 @@ impl State {
             _ if down => self.hold.interrupted(),
             _ => {}
         }
+        bit.map(|_| self.table.wants_wheel(now))
     }
 }
 
@@ -227,34 +215,67 @@ fn mask_windows_key() {
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
+/// Installs or removes the mouse hook. Like [`mask_windows_key`], never called
+/// with the state borrowed: Windows may deliver the next key during the call,
+/// which would then go unseen.
+fn watch_mouse(wanted: bool) {
+    let had = STATE.with_borrow(|state| state.as_ref().and_then(|s| s.mouse));
+    let hook = match (had, wanted) {
+        (None, true) => match install_mouse_hook() {
+            Ok(hook) => Some(hook),
+            Err(error) => {
+                log::error!("cannot install the mouse hook: {error}");
+                return;
+            }
+        },
+        (Some(hook), false) => {
+            // SAFETY: our own hook.
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+            None
+        }
+        _ => return,
+    };
+    STATE.with_borrow_mut(|state| {
+        if let Some(state) = state.as_mut() {
+            state.mouse = hook;
+            state.travel = [0; 2];
+        }
+    });
+}
+
 /// Returns whether to swallow the key.
 fn on_key(key: u8, down: bool) -> bool {
     let (word, bit) = (usize::from(key >> 6), 1u64 << (key & 63));
-    STATE.with(|state| {
+    let (swallow, mask, mouse) = STATE.with(|state| {
+        let pass = (false, false, None);
         let Ok(mut state) = state.try_borrow_mut() else {
-            return false;
+            return pass;
         };
         let Some(state) = state.as_mut() else {
-            return false;
+            return pass;
         };
-        state.track(key, down);
+        let mouse = state.track(key, down);
         if !down {
             let ours = state.swallowed[word] & bit != 0;
             state.swallowed[word] &= !bit;
-            return ours;
+            return (ours, false, mouse);
         }
         let Some((chord, commands)) = state.table.find(key, held()) else {
             state.swallowed[word] &= !bit;
             state.seen.hooked(key);
-            return false;
+            return (false, false, mouse);
         };
         (state.sink)(Fired::Commands(commands));
         state.swallowed[word] |= bit;
-        if chord.uses_win() {
-            mask_windows_key();
-        }
-        true
-    })
+        (true, chord.uses_win(), mouse)
+    });
+    if let Some(wanted) = mouse {
+        watch_mouse(wanted);
+    }
+    if mask {
+        mask_windows_key();
+    }
+    swallow
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -275,12 +296,13 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 
 /// A wheel movement. Returns whether to swallow it.
 fn on_wheel(horizontal: bool, delta: i32) -> bool {
-    STATE.with(|state| {
+    let (swallow, mask, unwatch) = STATE.with(|state| {
+        let pass = (false, false, false);
         let Ok(mut state) = state.try_borrow_mut() else {
-            return false;
+            return pass;
         };
         let Some(state) = state.as_mut() else {
-            return false;
+            return pass;
         };
         let key = match (horizontal, delta > 0) {
             (false, true) => keys::WHEEL_UP,
@@ -291,10 +313,7 @@ fn on_wheel(horizontal: bool, delta: i32) -> bool {
         let held = held();
         let Some((chord, commands)) = state.table.find(key, held) else {
             // A key-up that never reached us left the watch on.
-            if !state.table.wants_wheel(held) {
-                state.watch_mouse(false);
-            }
-            return false;
+            return (false, false, !state.table.wants_wheel(held));
         };
         state.hold.interrupted();
         // Touchpads send fractions of a step; turning back starts over.
@@ -308,11 +327,15 @@ fn on_wheel(horizontal: bool, delta: i32) -> bool {
         for _ in 0..steps {
             (state.sink)(Fired::Commands(commands));
         }
-        if chord.uses_win() {
-            mask_windows_key();
-        }
-        true
-    })
+        (true, chord.uses_win(), false)
+    });
+    if unwatch {
+        watch_mouse(false);
+    }
+    if mask {
+        mask_windows_key();
+    }
+    swallow
 }
 
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -353,6 +376,9 @@ fn install_hook() -> windows::core::Result<HHOOK> {
 
 /// A Raw Input key press: did the hook see it?
 fn check_hook(key: u8) {
+    if !watched(key) {
+        return;
+    }
     STATE.with(|state| {
         let Ok(mut state) = state.try_borrow_mut() else {
             return;
@@ -526,21 +552,28 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             // SAFETY: dispatching the message just received.
             unsafe { DispatchMessageW(&message) };
         }
-        STATE.with_borrow_mut(|state| {
-            if let Some(state) = state.as_mut()
-                && state.hold.fire(Instant::now())
-            {
-                // Or the Windows key's release would open Start.
-                mask_windows_key();
-                (state.sink)(Fired::Preview(true));
-            }
+        let fired = STATE.with_borrow_mut(|state| {
+            state
+                .as_mut()
+                .is_some_and(|state| state.hold.fire(Instant::now()))
         });
+        if fired {
+            // Or the Windows key's release would open Start.
+            mask_windows_key();
+            STATE.with_borrow(|state| {
+                if let Some(state) = state {
+                    (state.sink)(Fired::Preview(true));
+                }
+            });
+        }
     }
 
     STATE.with(|state| {
         if let Some(state) = state.borrow_mut().take() {
-            let mut state = state;
-            state.watch_mouse(false);
+            if let Some(mouse) = state.mouse {
+                // SAFETY: our own hook.
+                let _ = unsafe { UnhookWindowsHookEx(mouse) };
+            }
             // SAFETY: our own hook.
             let _ = unsafe { UnhookWindowsHookEx(state.hook) };
         }
@@ -606,7 +639,7 @@ impl Drop for Input {
 
 #[cfg(test)]
 mod tests {
-    use super::Seen;
+    use super::{Seen, watched};
 
     #[test]
     fn late_raw_input_is_not_a_removed_hook() {
@@ -623,6 +656,17 @@ mod tests {
         // The hook sees which side; Raw Input does not.
         seen.hooked(0xA1);
         assert!(seen.raw(0x10));
+    }
+
+    #[test]
+    fn held_modifiers_never_count_as_a_removed_hook() {
+        // Both sides of Shift, Ctrl, Alt and Win, and Raw Input's unsided ones.
+        for key in [
+            0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x10, 0x11, 0x12,
+        ] {
+            assert!(!watched(key), "{key:#x}");
+        }
+        assert!(watched(0x41) && watched(0x25));
     }
 
     #[test]
