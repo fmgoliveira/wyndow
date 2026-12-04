@@ -84,6 +84,7 @@ Each overlay is a small window of its own on the Events thread, so an overlay on
 | Scroll edge previews | Scroll mode, partly visible columns | Cropped live thumbnail with `overlay.scroll_preview_scrim`; a click scrolls the column into view. Gone while that monitor animates | On (`overlays.scroll_previews: false` turns it off) |
 | Binding-mode pill | A binding mode is active | `color.surface` pill, top centre, mode name | On (`overlays.binding_mode_pill: false` turns it off) |
 | Toast | Config reload error (and success if enabled) | `color.surface`, `radius.overlay`, bottom-right, `overlay.toast_timeout` | Errors only |
+| Workspace preview | `overlays.workspace_preview.key` held alone for `delay_ms` | Over the work area of the monitor under the cursor, `overlay.preview_backdrop`: its workspaces top to bottom, each `overlay.preview_row` high at most, as live thumbnails of their layout (a strip's columns side by side, as they are), the displayed one framed `color.accent`. Appears and goes at once | On |
 | Insert preview | Mouse drag of a tiled window | Like the presel indicator, over where the window would land | On |
 
 Text: `text.family` at `text.size` via DirectWrite. Pills and toasts are `overlay.pill_height` high and as wide as their text, up to half the work area; a toast carries a `color.error` or `color.accent` stripe. Sizes scale with the monitor's DPI.

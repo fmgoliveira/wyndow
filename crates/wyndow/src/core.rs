@@ -16,13 +16,15 @@ use wyndow_core::geom::Rect;
 use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{
-    Effect, Enforce, Hwnd, Model, ModelEvent, Neighbourhood, NewWindow, Placement, WindowState,
+    Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, Neighbourhood, NewWindow, Placement,
+    WindowState,
 };
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
 use wyndow_platform::border::Border;
 use wyndow_platform::hooks::Filter;
 use wyndow_platform::input::Input;
+use wyndow_platform::overview::Overview;
 use wyndow_platform::pipe::{ClientId, Incoming, Outbox};
 use wyndow_platform::place::Batch;
 use wyndow_platform::preview::{self, Backdrop, Preview, Previews};
@@ -39,7 +41,7 @@ use crate::effects::Effects;
 use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
 use crate::overlays::Toast;
-use crate::{borders, inspect, overlays, previews, reload, trace};
+use crate::{borders, inspect, overlays, overview, previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
 /// user's. GlazeWM uses the same 100 ms:
@@ -59,6 +61,8 @@ pub enum Message {
     Glazewm(Incoming),
     /// An animation ran to its end.
     AnimDone(Done),
+    /// The preview's modifier has been held long enough, or let go (T40).
+    Preview(bool),
 }
 
 #[derive(Default)]
@@ -103,6 +107,9 @@ pub struct Core {
     /// The overlays on screen, and a toast with the time it goes.
     signs: Vec<Sign>,
     toast: Option<(Toast, u64)>,
+    /// The monitor whose workspaces are previewed, and what is shown of them.
+    overview: Option<MonitorId>,
+    shown_overview: Option<Overview>,
     /// The thick borders on screen, and the window focused when last stacked.
     borders: Vec<Border>,
     bordered_focus: Option<WindowId>,
@@ -171,6 +178,8 @@ impl Core {
             shown_previews: Vec::new(),
             dimmed: None,
             signs: Vec::new(),
+            overview: None,
+            shown_overview: None,
             toast: None,
             borders: Vec::new(),
             bordered_focus: None,
@@ -233,6 +242,12 @@ impl Core {
                 Message::Pipe(incoming) => self.pipe(incoming),
                 Message::Glazewm(incoming) => self.glazewm(incoming),
                 Message::AnimDone(done) => self.animation_done(done),
+                Message::Preview(shown) => {
+                    self.read_cursor();
+                    self.overview = shown
+                        .then(|| self.model.monitor_at(self.model.cursor))
+                        .flatten();
+                }
             }
             self.apply();
             self.arm_timer();
@@ -287,6 +302,7 @@ impl Core {
         self.motion.shut_down();
         self.previews.set(Vec::new());
         self.previews.signs(Vec::new());
+        self.previews.overview(None);
         self.previews.borders(Vec::new(), false);
         self.drop_backdrop();
         // Show everything again. Windows stay where they are.
@@ -514,8 +530,10 @@ impl Core {
                 self.model.update_monitors(&monitor::monitors());
             }
             Event::Resumed | Event::SessionUnlocked => self.resumed = true,
-            // Handled by the caller, or nothing to do.
-            Event::EndSession | Event::Suspended | Event::SessionLocked => {}
+            // The modifier's release goes to the lock screen.
+            Event::Suspended | Event::SessionLocked => self.overview = None,
+            // Handled by the caller.
+            Event::EndSession => {}
             Event::Tray(action) => self.tray_action(action),
             _ if self.model.paused => {}
             Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
@@ -1141,7 +1159,8 @@ impl Core {
     pub fn apply(&mut self) {
         // A window that refuses its tile changes the layout. Bounded, so that
         // one growing with every placement cannot keep us here.
-        let animate = !std::mem::take(&mut self.instant);
+        // Under the preview nothing animates: proxies would be drawn over it.
+        let animate = !std::mem::take(&mut self.instant) && self.overview.is_none();
         for _ in 0..4 {
             if !self.apply_once(animate) {
                 break;
@@ -1159,6 +1178,7 @@ impl Core {
         }
         self.sync_signs();
         self.sync_borders();
+        self.sync_overview();
         if self.model.paused != self.tray_paused {
             self.tray_paused = self.model.paused;
             self.tray.set_paused(self.tray_paused);
@@ -1181,6 +1201,18 @@ impl Core {
         if wanted != self.borders || restack {
             self.previews.borders(wanted.clone(), restack);
             self.borders = wanted;
+        }
+    }
+
+    /// Brings the workspace preview up to date.
+    fn sync_overview(&mut self) {
+        let wanted = self
+            .overview
+            .filter(|_| !self.model.paused)
+            .and_then(|monitor| overview::wanted(&self.model, monitor));
+        if wanted != self.shown_overview {
+            self.previews.overview(wanted.clone());
+            self.shown_overview = wanted;
         }
     }
 

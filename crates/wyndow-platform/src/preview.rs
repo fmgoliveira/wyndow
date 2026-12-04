@@ -36,6 +36,7 @@ use wyndow_core::geom::Rect;
 
 use crate::border::{Border, Frame};
 use crate::dwm;
+use crate::overview::{self, Overview};
 use crate::sign::{self, Drawn, Sign};
 use crate::thumbnail::Thumbnail;
 use crate::wait::{Keep, Registry};
@@ -83,6 +84,7 @@ struct Wanted {
     backdrop: Option<Backdrop>,
     signs: Vec<Sign>,
     borders: Vec<Border>,
+    overview: Option<Overview>,
     /// Counts the times the borders were told to take their places in the
     /// z-order again.
     restack: u32,
@@ -137,6 +139,7 @@ struct Stage {
     borders: Vec<Frame>,
     restacked: u32,
     clicked: Option<Clicked>,
+    overview: Option<overview::Open>,
 }
 
 thread_local! {
@@ -168,6 +171,11 @@ impl Previews {
     /// Makes Wyndow's own drawings on screen exactly these (T32).
     pub fn signs(&self, wanted: Vec<Sign>) {
         self.change(|all| all.signs = wanted);
+    }
+
+    /// Shows, redraws or closes the workspace preview (T40).
+    pub fn overview(&self, wanted: Option<Overview>) {
+        self.change(|all| all.overview = wanted);
     }
 
     /// Makes the thick borders exactly these (T35). With `restack`, each is put
@@ -206,6 +214,9 @@ impl Previews {
                 let window = apply_backdrop(wanted.backdrop);
                 apply_signs(&wanted.signs);
                 apply_borders(&wanted.borders, wanted.restack);
+                let had = STAGE.with_borrow_mut(|stage| stage.overview.take());
+                let open = overview::apply(had, wanted.overview.as_ref());
+                STAGE.with_borrow_mut(|stage| stage.overview = open);
                 shared.backdrop.store(window, Ordering::Release);
                 // SAFETY: the handle lives as long as `shared`.
                 let _ = unsafe { SetEvent(shared.applied.0) };

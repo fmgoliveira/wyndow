@@ -437,6 +437,55 @@ pub struct Overlays {
     pub binding_mode_pill: bool,
     pub scroll_previews: bool,
     pub toasts: Toasts,
+    pub workspace_preview: WorkspacePreview,
+}
+
+/// The workspaces of a monitor, shown while a modifier is held alone.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct WorkspacePreview {
+    pub enabled: bool,
+    pub key: PreviewKey,
+    /// How long the key is held before the preview shows.
+    pub delay_ms: u32,
+}
+
+impl Default for WorkspacePreview {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            key: PreviewKey::Lwin,
+            delay_ms: 300,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewKey {
+    Lwin,
+    Rwin,
+    Lalt,
+    Ralt,
+    Lctrl,
+    Rctrl,
+    Lshift,
+    Rshift,
+}
+
+impl PreviewKey {
+    pub fn virtual_key(self) -> u8 {
+        match self {
+            PreviewKey::Lwin => 0x5B,
+            PreviewKey::Rwin => 0x5C,
+            PreviewKey::Lshift => 0xA0,
+            PreviewKey::Rshift => 0xA1,
+            PreviewKey::Lctrl => 0xA2,
+            PreviewKey::Rctrl => 0xA3,
+            PreviewKey::Lalt => 0xA4,
+            PreviewKey::Ralt => 0xA5,
+        }
+    }
 }
 
 impl Default for Overlays {
@@ -446,6 +495,7 @@ impl Default for Overlays {
             resize_guide: true,
             binding_mode_pill: true,
             scroll_previews: true,
+            workspace_preview: WorkspacePreview::default(),
             toasts: Toasts::Errors,
         }
     }

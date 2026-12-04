@@ -45,6 +45,10 @@ overlay:
   pill_height: 28px
   toast_timeout: 4s
   scroll_preview_scrim: "#000000@30%"
+  preview_backdrop: "#101114"  # opaque
+  preview_row: 28%             # of the work area's height; shrinks when many
+  preview_gap: 24px
+  preview_edge: 3px            # frame of the displayed workspace, color.accent
 
 text:
   family: "Segoe UI Variable"

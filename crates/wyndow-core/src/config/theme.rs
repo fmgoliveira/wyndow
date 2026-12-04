@@ -72,6 +72,11 @@ pub struct Theme {
     pub pill_height: Length,
     pub toast_timeout: Duration,
     pub scroll_preview_scrim: Color,
+    pub preview_backdrop: Color,
+    /// The most of the work area's height a workspace takes in the preview.
+    pub preview_row: Length,
+    pub preview_gap: Length,
+    pub preview_edge: Length,
     pub text_family: String,
     pub text_size: Length,
     pub spring_rest_px: f32,
@@ -517,6 +522,10 @@ pub(super) fn build(
         pill_height: read.length("overlay.pill_height"),
         toast_timeout: read.duration("overlay.toast_timeout"),
         scroll_preview_scrim: read.color("overlay.scroll_preview_scrim"),
+        preview_backdrop: read.color("overlay.preview_backdrop"),
+        preview_row: read.length("overlay.preview_row"),
+        preview_gap: read.length("overlay.preview_gap"),
+        preview_edge: read.length("overlay.preview_edge"),
         text_family: read.read("text.family", "a font name", String::new(), as_text),
         text_size: read.length("text.size"),
         spring_rest_px: read.read("spring.rest_px", "a number", 0.5, |value| {

@@ -95,6 +95,10 @@ overlays:
   binding_mode_pill: true
   scroll_previews: true
   toasts: errors             # errors (failed reloads and warnings) | all (also success) | none
+  workspace_preview:
+    enabled: true
+    key: lwin                # lwin | rwin | lalt | ralt | lctrl | rctrl | lshift | rshift
+    delay_ms: 300            # how long the key is held alone
 
 ipc:
   pipe: true                 # \\.\pipe\wyndow             (T13)
@@ -121,6 +125,10 @@ Scrolling workspaces (`layout: scroll`, or `toggle-layout`): a new window is a c
 `toggle-layout <name>` switches the focused workspace to that layout, or to the other one if it is already in use. Going to `scroll`, tiles one above another become a column and the rest columns of their own, left to right. Going to `tree`, each column is split top to bottom, the columns side by side in equal shares.
 
 With `scroll.expand_lone_window` (the default) a window alone on a strip takes the whole width, and `resize --width` does nothing to it; its column width applies again once there is a second window.
+
+Wheel bindings: `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right` are key names in `keybindings` and binding modes, and need a modifier. One step of the wheel runs the commands once, and the app under the cursor does not see it. The mouse is watched only while a wheel binding's modifiers are held.
+
+Workspace preview: holding `workspace_preview.key` alone for `delay_ms` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. A scrolling workspace shows its columns side by side as they are, including those off screen. Another key or the wheel pressed before the delay is up cancels it. Once shown, shortcuts keep working and the preview follows (changes under it do not animate); letting go of the key closes it. Clicks on it do nothing.
 
 `center_focused`: `never` scrolls only as far as needed to see the focused column; `always` keeps it in the middle; `on_overflow` centres it when it cannot be seen together with the column focused before it.
 

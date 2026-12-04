@@ -439,3 +439,25 @@ perf: { device_idle_release: 30s, keep_device_warm: false }
 ## Not in the file
 
 "Start with Windows" is a tick in the tray menu, stored in the registry under your user's `Run` key.
+
+## Wheel bindings
+
+`wheel_up`, `wheel_down`, `wheel_left`, `wheel_right` are key names in `keybindings`. They need a modifier.
+
+```yaml
+keybindings:
+  - commands: ["focus --next-workspace"]
+    bindings: ["lwin+wheel_down"]
+  - commands: ["scroll --direction right"]
+    bindings: ["lwin+shift+wheel_down"]
+```
+
+## `overlays.workspace_preview`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Show the workspaces of the monitor under the cursor while a modifier is held |
+| `key` | `lwin` | `lwin`, `rwin`, `lalt`, `ralt`, `lctrl`, `rctrl`, `lshift`, `rshift` |
+| `delay_ms` | `300` | How long the key is held alone before the preview shows |
+
+Its look is set by `theme:` tokens `overlay.preview_backdrop` (`#101114`), `overlay.preview_row` (`28%`), `overlay.preview_gap` (`24px`), `overlay.preview_edge` (`3px`) and `color.accent`, `color.surface`.
