@@ -6,7 +6,7 @@ use wyndow_core::config::raw::CornerStyle;
 use wyndow_core::config::value::Color;
 use wyndow_core::geom::{Length, Rect};
 use wyndow_core::model::{Model, MonitorId, Placement, WindowState, WorkspaceId};
-use wyndow_core::preview::arrange;
+use wyndow_core::preview::{arrange, zoomed};
 use wyndow_platform::composition;
 use wyndow_platform::dwm::Corner;
 use wyndow_platform::overview::Overview;
@@ -98,6 +98,29 @@ pub fn wanted(model: &Model, monitor: MonitorId) -> Option<Overview> {
         },
         cards,
         screen: current,
+        starts: arranged
+            .tiles
+            .iter()
+            .map(|tile| {
+                // A window on screen starts where it is, whole pixels and all.
+                let own = rows
+                    .iter()
+                    .zip(&workspaces)
+                    .filter(|(_, id)| **id == shown)
+                    .flat_map(|(row, _)| row)
+                    .find(|(hwnd, _)| *hwnd == tile.window)
+                    .map(|(_, rect)| {
+                        let part = tile.part.shown;
+                        Rect::new(
+                            rect.x - area.x + part.x,
+                            rect.y - area.y + part.y,
+                            part.w,
+                            part.h,
+                        )
+                    });
+                own.unwrap_or_else(|| zoomed(tile.rect, current, (area.w, area.h)))
+            })
+            .collect(),
         opening: motion(model, "overview_open"),
         closing: motion(model, "overview_close"),
         thumbnails: arranged

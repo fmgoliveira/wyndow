@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Workspaces change top to bottom. The default `workspace_switch` style is `depth`: the earlier workspace goes behind the other, shrunk and shadowed. Empty workspaces animate too. `slide`, `fade` and `none` remain.
+- `toggle-overview`: an animated, live overview of a monitor's workspaces.
+- Hold bindings (`lwin..`, `lwin..300`) and `general.hold_duration_ms`.
+- Mouse wheel keys `wheel_up`, `wheel_down`, `wheel_left`, `wheel_right`.
+- A window alone on a scrolling workspace takes the whole width (`scroll.expand_lone_window`).
+- A launcher bound to the Windows key no longer opens when the key was used for something else.
+
 ## 0.1.1 (2026-12-01)
 
 - IPC: workspaces report their `layout` and `presel`, and a `presel_changed` event says when a presel is armed or taken away.

@@ -54,6 +54,7 @@ GlazeWM syntax. Unknown command in a keybinding or rule → warning, that bindin
 | `toggle-layout <tree\|scroll>` | Wyndow | T30 |
 | `scroll --direction <left\|right>`, `scroll --to-focused` | Wyndow | T31 |
 | `toggle-scratchpad --name <n>`, `move --scratchpad <n>` | Wyndow | T33 |
+| `toggle-overview` | Wyndow | T41 |
 | `settle --ms <n> [--max <n>] [--enforce <ms>] [--retries <n>]` (rules only) | Wyndow | T16 |
 | `set-animation <proxy\|direct\|none>` (rules only) | Wyndow | T29 |
 

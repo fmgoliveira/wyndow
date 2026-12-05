@@ -84,19 +84,30 @@ pub fn arrange(area: Rect, rows: &[Vec<(Hwnd, Rect)>], height: f32, gap: i32) ->
     arranged
 }
 
-/// Where `rest`, part of an overview over a `width` by `height` area, is when
-/// the overview is `progress` (0 to 1) of the way open. At 0 the whole thing is
-/// so large that `screen`, one of its workspaces, fills the area.
-pub fn zoomed(rest: Rect, screen: Rect, (width, height): (i32, i32), progress: f64) -> Rect {
+/// Where `rest`, part of an overview over a `width` by `height` area, starts
+/// and ends its zoom: the whole thing so large that `screen`, one of its
+/// workspaces, fills the area.
+pub fn zoomed(rest: Rect, screen: Rect, (width, height): (i32, i32)) -> Rect {
     let along = |value: i32, from: i32, size: i32, full: i32| {
-        let start = f64::from(value - from) * f64::from(full) / f64::from(size.max(1));
-        (start + (f64::from(value) - start) * progress).round() as i32
+        (f64::from(value - from) * f64::from(full) / f64::from(size.max(1))).round() as i32
     };
     let x = along(rest.x, screen.x, screen.w, width);
     let y = along(rest.y, screen.y, screen.h, height);
     let right = along(rest.right(), screen.x, screen.w, width);
     let bottom = along(rest.bottom(), screen.y, screen.h, height);
     Rect::new(x, y, right - x, bottom - y)
+}
+
+/// `from` and `to` mixed, `progress` 0 to 1 of the way.
+pub fn between(from: Rect, to: Rect, progress: f64) -> Rect {
+    let mix = |a: i32, b: i32| (f64::from(a) + f64::from(b - a) * progress).round() as i32;
+    let (x, y) = (mix(from.x, to.x), mix(from.y, to.y));
+    Rect::new(
+        x,
+        y,
+        mix(from.right(), to.right()) - x,
+        mix(from.bottom(), to.bottom()) - y,
+    )
 }
 
 #[cfg(test)]
@@ -131,13 +142,11 @@ mod tests {
     fn closed_the_shown_screen_fills_the_area() {
         let screen = Rect::new(375, 190, 250, 200);
         let size = (1000, 800);
-        assert_eq!(
-            zoomed(screen, screen, size, 0.0),
-            Rect::new(0, 0, 1000, 800)
-        );
-        assert_eq!(zoomed(screen, screen, size, 1.0), screen);
-        let below = Rect::new(375, 410, 250, 200);
-        assert!(zoomed(below, screen, size, 0.0).y >= 800);
+        let full = zoomed(screen, screen, size);
+        assert_eq!(full, Rect::new(0, 0, 1000, 800));
+        assert!(zoomed(Rect::new(375, 410, 250, 200), screen, size).y >= 800);
+        assert_eq!(between(full, screen, 0.0), full);
+        assert_eq!(between(full, screen, 1.0), screen);
     }
 
     #[test]

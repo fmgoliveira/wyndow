@@ -280,6 +280,7 @@ Used in `keybindings`, `window_rules`, the `*_commands` lists, and from the comm
 | `toggle-layout <tree\|scroll>` | Switch the workspace's layout; naming the current one switches back |
 | `scroll --direction <left\|right>`, `scroll --to-focused` | Scroll a strip |
 | `toggle-scratchpad --name <name>` | Show or hide a scratchpad |
+| `toggle-overview` | Show or close the workspace overview |
 | `shell-exec <program> [arguments]` | Start a program. `%VARIABLES%` are expanded; quote a path with spaces |
 | `wm-enable-binding-mode --name <n>`, `wm-disable-binding-mode --name <n>` | |
 | `wm-cycle-focus` | Focus tiling, floating, then fullscreen windows |

@@ -28,6 +28,13 @@ Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to
 - **Scrolling workspaces.** Any workspace can switch to a strip of columns, and each monitor scrolls on its own.
 - **Scratchpads**, floating and ignore rules, presel, equalize and rotate.
 
+### Workspaces
+
+- **Vertical, as in niri.** A later workspace comes in from below. The earlier one sinks back behind it, shrunk and shadowed.
+- **Overview.** Hold `Win` to see the monitor's workspaces stacked, live, over a blurred background. It zooms out of the current one and back.
+- **Mouse wheel bindings**, for example `Win` + wheel to change workspace and `Win` + `Shift` + wheel to scroll a strip.
+- **Hold bindings.** `lwin..` or `lwin..300` runs commands when a modifier is held alone.
+
 ### Animations
 
 - Opening, closing, moving, resizing, workspace switches, scrolling and focus are animated, each with its own curve or spring.
@@ -98,6 +105,7 @@ These come from the [example config](docs/examples/config.yaml). Change them as 
 | `Win` + `Shift` + arrows | Move the focus |
 | `Win` + `1`…`9` | Show a workspace |
 | `Win` + `Shift` + `1`…`9` | Send the window to a workspace |
+| Hold `Win` | Workspace overview |
 | `Win` + `Shift` + `Space` | Float the window |
 | `Win` + `T` | Tile the window |
 | `Win` + `F` | Fullscreen |
