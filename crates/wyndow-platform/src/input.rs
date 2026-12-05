@@ -95,8 +95,10 @@ impl Seen {
 pub enum Fired<'a> {
     /// A binding's commands.
     Commands(&'a Commands),
-    /// Show or close the workspace preview.
-    Preview(bool),
+    /// The commands of a hold that is due.
+    Held(&'a Commands),
+    /// The modifiers of the hold that ran were let go.
+    Released,
 }
 
 /// Whether the watchdog judges the hook by this key. Not by the modifiers:
@@ -144,28 +146,45 @@ impl State {
         }
     }
 
-    /// Follows the modifiers: the wheel watch and the preview's hold. The
-    /// asynchronous key state does not yet include the key being handled.
-    /// Returns whether the mouse is to be watched, if that may have changed.
+    /// Follows the modifiers: the wheel watch and holds. The asynchronous key
+    /// state does not yet include the key being handled. Returns whether the
+    /// mouse is to be watched, if that may have changed.
     fn track(&mut self, key: u8, down: bool) -> Option<bool> {
-        let bit = modifier(key);
-        let mut now = held();
-        if let Some(bit) = bit {
-            now.set(bit, down);
-        }
-        match self.table.preview() {
-            Some((preview, delay)) if preview == key => {
-                if down {
-                    let alone = bit.is_some_and(|bit| now == bit);
-                    self.hold.pressed(alone, delay, Instant::now());
-                } else if self.hold.released() {
-                    (self.sink)(Fired::Preview(false));
-                }
+        let Some(bit) = modifier(key) else {
+            if down {
+                self.hold.interrupted();
             }
-            _ if down => self.hold.interrupted(),
-            _ => {}
+            return None;
+        };
+        let mut now = held();
+        // Down already: this is auto-repeat, which changes nothing.
+        let repeat = down && now.contains(bit);
+        now.set(bit, down);
+        if !down {
+            if self.hold.released(now) {
+                (self.sink)(Fired::Released);
+            }
+        } else if !repeat {
+            let delay = self.table.hold(now).map(|(delay, _)| delay);
+            self.hold.pressed(now, delay, Instant::now());
         }
-        bit.map(|_| self.table.wants_wheel(now))
+        Some(self.table.wants_wheel(now))
+    }
+
+    /// Runs the hold if it is due. True if the Windows key is among it.
+    fn run_hold(&mut self) -> bool {
+        let Some(held) = self.hold.fire(Instant::now()) else {
+            return false;
+        };
+        let Some((_, commands)) = self.table.hold(held) else {
+            return false;
+        };
+        (self.sink)(Fired::Held(commands));
+        let win = held.intersects(Held::LWIN | Held::RWIN);
+        if win {
+            self.use_win();
+        }
+        win
     }
 }
 
@@ -634,27 +653,10 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             // SAFETY: dispatching the message just received.
             unsafe { DispatchMessageW(&message) };
         }
-        let fired = STATE.with_borrow_mut(|state| {
-            state.as_mut().is_some_and(|state| {
-                let fired = state.hold.fire(Instant::now());
-                let on_win = state
-                    .table
-                    .preview()
-                    .is_some_and(|(key, _)| windows_key(key));
-                if fired && on_win {
-                    state.use_win();
-                }
-                fired
-            })
-        });
-        if fired {
+        let on_win = STATE.with_borrow_mut(|state| state.as_mut().is_some_and(State::run_hold));
+        if on_win {
             // Or the Windows key's release would open Start.
             mask_windows_key();
-            STATE.with_borrow(|state| {
-                if let Some(state) = state {
-                    (state.sink)(Fired::Preview(true));
-                }
-            });
         }
     }
 

@@ -13,7 +13,7 @@ use crate::geom::Length;
 const TOKENS: &str = include_str!("../../../../docs/design/tokens.yaml");
 
 /// Event names of the `events` section, in a fixed order.
-pub const EVENTS: [&str; 9] = [
+pub const EVENTS: [&str; 11] = [
     "window_open",
     "window_close",
     "window_move",
@@ -23,6 +23,8 @@ pub const EVENTS: [&str; 9] = [
     "scratchpad_in",
     "scratchpad_out",
     "focus_border",
+    "overview_open",
+    "overview_close",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

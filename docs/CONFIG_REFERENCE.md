@@ -51,6 +51,7 @@ Value syntaxes used below:
 | `cursor_jump.trigger` | `monitor_focus` | `monitor_focus`: when the focus changes monitor. `window_focus`: whenever it changes window |
 | `hide_method` | `cloak` | How windows of other workspaces are hidden. `hide` is accepted and treated as `cloak`, with a warning |
 | `show_all_in_taskbar` | `false` | `true` keeps the taskbar buttons of hidden windows |
+| `hold_duration_ms` | `300` | How long a `..` binding is held when it names no duration |
 
 ```yaml
 general:
@@ -195,6 +196,16 @@ window_rules:
 ## `keybindings`
 
 A list. There are no built-in bindings.
+
+A binding that ends in `..` is a hold: the modifiers before it, held alone. `lwin..300` is the left Windows key for 300 ms; `lwin..` takes `general.hold_duration_ms`. Only modifiers can be held, up to 10000 ms. Any other key or the wheel pressed first cancels it. Its commands run once; an overview a hold opened closes when a held key is let go.
+
+`toggle-overview` shows or closes the workspace overview of the monitor under the cursor. On a chord it stays until the command runs again.
+
+```yaml
+keybindings:
+  - commands: ["toggle-overview"]
+    bindings: ["lwin.."]
+```
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -344,7 +355,7 @@ overlays:
 | `enabled` | Windows' "Animation effects" setting | |
 | `events.<event>` | see below | Overrides for one event |
 
-Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspace_switch`, `scroll`, `scratchpad_in`, `scratchpad_out`, `focus_border`.
+Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspace_switch`, `scroll`, `scratchpad_in`, `scratchpad_out`, `focus_border`, `overview_open`, `overview_close`.
 
 | Event key | Meaning |
 |---|---|
@@ -457,9 +468,6 @@ keybindings:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | Show the workspaces of the monitor under the cursor while a modifier is held |
-| `key` | `lwin` | `lwin`, `rwin`, `lalt`, `ralt`, `lctrl`, `rctrl`, `lshift`, `rshift` |
-| `delay_ms` | `300` | How long the key is held alone before the preview shows |
 | `blur` | `true` | What is behind shows through the backdrop, blurred. Windows draws it plain when its transparency effects are off |
 
 Its look is set by `theme:` tokens `overlay.preview_backdrop` (`#101114@55%`), `overlay.preview_spacing` (`8px`), `overlay.preview_corners` (`rounded`), `overlay.preview_row` (`28%`), `overlay.preview_gap` (`24px`), `overlay.preview_edge` (`3px`) and `color.accent`, `color.surface`.

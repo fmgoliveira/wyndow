@@ -58,6 +58,8 @@ pub struct General {
     pub cursor_jump: CursorJump,
     pub hide_method: HideMethod,
     pub show_all_in_taskbar: bool,
+    /// How long a `..` binding is held when it names no duration.
+    pub hold_duration_ms: u32,
 }
 
 // The defaults of an absent key are GlazeWM's.
@@ -72,6 +74,7 @@ impl Default for General {
             cursor_jump: CursorJump::default(),
             hide_method: HideMethod::Cloak,
             show_all_in_taskbar: false,
+            hold_duration_ms: 300,
         }
     }
 }
@@ -446,54 +449,17 @@ pub struct Overlays {
     pub workspace_preview: WorkspacePreview,
 }
 
-/// The workspaces of a monitor, shown while a modifier is held alone.
+/// The workspaces of a monitor, shown by `toggle-overview`.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct WorkspacePreview {
-    pub enabled: bool,
-    pub key: PreviewKey,
-    /// How long the key is held before the preview shows.
-    pub delay_ms: u32,
     /// What is behind shows through the backdrop, blurred.
     pub blur: bool,
 }
 
 impl Default for WorkspacePreview {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            key: PreviewKey::Lwin,
-            delay_ms: 300,
-            blur: true,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PreviewKey {
-    Lwin,
-    Rwin,
-    Lalt,
-    Ralt,
-    Lctrl,
-    Rctrl,
-    Lshift,
-    Rshift,
-}
-
-impl PreviewKey {
-    pub fn virtual_key(self) -> u8 {
-        match self {
-            PreviewKey::Lwin => 0x5B,
-            PreviewKey::Rwin => 0x5C,
-            PreviewKey::Lshift => 0xA0,
-            PreviewKey::Rshift => 0xA1,
-            PreviewKey::Lctrl => 0xA2,
-            PreviewKey::Rctrl => 0xA3,
-            PreviewKey::Lalt => 0xA4,
-            PreviewKey::Ralt => 0xA5,
-        }
+        Self { blur: true }
     }
 }
 

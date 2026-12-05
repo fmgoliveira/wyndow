@@ -176,30 +176,75 @@ fn key_code(name: &str) -> Option<u8> {
         })
 }
 
+/// What a binding's text asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Press(Chord),
+    /// `modifier+...+modifier..ms`: those modifiers held alone that long.
+    /// The chord has no key; `None` is the configured duration.
+    Hold(Chord, Option<u32>),
+}
+
+/// The longest hold that can be asked for.
+const LONGEST_HOLD_MS: u32 = 10_000;
+
+/// Parses a chord or a hold.
+pub fn parse_trigger(text: &str) -> Result<Trigger, String> {
+    let Some((keys, duration)) = text.split_once("..") else {
+        return parse_chord(text).map(Trigger::Press);
+    };
+    let mut chord = Chord::default();
+    for part in keys.split('+') {
+        let name = part.trim().to_ascii_lowercase();
+        if !set_modifier(&mut chord, &name) {
+            return Err(format!("`{text}`: only modifier keys can be held"));
+        }
+    }
+    let duration = match duration.trim() {
+        "" => None,
+        number => Some(
+            number
+                .parse()
+                .ok()
+                .filter(|ms| *ms <= LONGEST_HOLD_MS)
+                .ok_or_else(|| {
+                    format!("`{text}`: the duration is milliseconds, up to {LONGEST_HOLD_MS}")
+                })?,
+        ),
+    };
+    Ok(Trigger::Hold(chord, duration))
+}
+
+/// False if `name` is no modifier.
+fn set_modifier(chord: &mut Chord, name: &str) -> bool {
+    match name {
+        "shift" => chord.shift = Side::Either,
+        "lshift" => chord.shift = Side::Left,
+        "rshift" => chord.shift = Side::Right,
+        "ctrl" | "control" => chord.ctrl = Side::Either,
+        "lctrl" => chord.ctrl = Side::Left,
+        "rctrl" => chord.ctrl = Side::Right,
+        "alt" | "menu" => chord.alt = Side::Either,
+        "lalt" | "lmenu" => chord.alt = Side::Left,
+        "ralt" | "rmenu" => chord.alt = Side::Right,
+        "win" | "cmd" => chord.win = Side::Either,
+        "lwin" | "lcmd" => chord.win = Side::Left,
+        "rwin" | "rcmd" => chord.win = Side::Right,
+        _ => return false,
+    }
+    true
+}
+
 /// Parses `modifier+...+key`, case-insensitively.
 pub fn parse_chord(text: &str) -> Result<Chord, String> {
     let mut chord = Chord::default();
     let mut key = None;
     for part in text.split('+') {
         let name = part.trim().to_ascii_lowercase();
-        match name.as_str() {
-            "shift" => chord.shift = Side::Either,
-            "lshift" => chord.shift = Side::Left,
-            "rshift" => chord.shift = Side::Right,
-            "ctrl" | "control" => chord.ctrl = Side::Either,
-            "lctrl" => chord.ctrl = Side::Left,
-            "rctrl" => chord.ctrl = Side::Right,
-            "alt" | "menu" => chord.alt = Side::Either,
-            "lalt" | "lmenu" => chord.alt = Side::Left,
-            "ralt" | "rmenu" => chord.alt = Side::Right,
-            "win" | "cmd" => chord.win = Side::Either,
-            "lwin" | "lcmd" => chord.win = Side::Left,
-            "rwin" | "rcmd" => chord.win = Side::Right,
-            other => {
-                let code = key_code(other).ok_or_else(|| format!("unknown key `{other}`"))?;
-                if key.replace(code).is_some() {
-                    return Err(format!("`{text}` has more than one non-modifier key"));
-                }
+        if !set_modifier(&mut chord, &name) {
+            let code = key_code(&name).ok_or_else(|| format!("unknown key `{name}`"))?;
+            if key.replace(code).is_some() {
+                return Err(format!("`{text}` has more than one non-modifier key"));
             }
         }
     }

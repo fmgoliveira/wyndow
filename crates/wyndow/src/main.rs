@@ -379,7 +379,8 @@ fn run(options: Options) -> ExitCode {
                     trace::record(trace::Kind::Hotkey, 0);
                     bound.try_send(Message::Bound(commands.clone()))
                 }
-                Fired::Preview(shown) => bound.try_send(Message::Preview(shown)),
+                Fired::Held(commands) => bound.try_send(Message::Held(commands.clone())),
+                Fired::Released => bound.try_send(Message::Released),
             };
         }),
     );

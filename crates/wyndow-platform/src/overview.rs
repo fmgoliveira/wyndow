@@ -6,20 +6,23 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC, UpdateWindow};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, HWND_TOPMOST, MA_NOACTIVATE, RegisterClassW, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetWindowLongPtrW, SetWindowPos, WM_ERASEBKGND, WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetWindowLongPtrW, HWND_TOPMOST, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_MOUSEACTIVATE,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{s, w};
+use wyndow_core::anim::{Motion, Timeline};
 use wyndow_core::geom::Rect;
-use wyndow_core::preview::Part;
+use wyndow_core::preview::{Part, zoomed};
 
+use crate::composition;
 use crate::dwm::{self, Corner};
 use crate::thumbnail::Thumbnail;
 use crate::window::{self, Hwnd};
@@ -39,6 +42,12 @@ pub struct Overview {
     pub cards: Vec<(Rect, Rgb)>,
     /// Over the cards: the window, where, and which part of it.
     pub thumbnails: Vec<(Hwnd, Rect, Part)>,
+    /// The displayed workspace's screen: it opens from filling the area and
+    /// closes back to it.
+    pub screen: Rect,
+    /// `None` appears or goes at once.
+    pub opening: Option<Motion>,
+    pub closing: Option<Motion>,
 }
 
 /// One window of ours; destroyed on drop.
@@ -46,6 +55,10 @@ struct Pane {
     window: HWND,
     /// Dropped before its window.
     thumbnail: Option<Thumbnail>,
+    /// Where it is when open, relative to the overview.
+    rest: Rect,
+    /// What of the source window the thumbnail shows then.
+    from: Rect,
 }
 
 impl Drop for Pane {
@@ -121,6 +134,8 @@ fn new_pane(area: Rect, color: u32) -> Option<Pane> {
             Some(Pane {
                 window,
                 thumbnail: None,
+                rest: area,
+                from: Rect::new(0, 0, 0, 0),
             })
         }
         Err(error) => {
@@ -206,16 +221,17 @@ fn backdrop(wanted: &Overview) -> Option<Pane> {
     Some(pane)
 }
 
-/// The cards and thumbnails, bottom first.
-fn panes(wanted: &Overview) -> Vec<Pane> {
+/// The cards and thumbnails, bottom first, as they are `progress` of the way
+/// open.
+fn panes(wanted: &Overview, progress: f64) -> Vec<Pane> {
     let area = wanted.area;
-    let on_screen = |rect: Rect| Rect::new(area.x + rect.x, area.y + rect.y, rect.w, rect.h);
     let mut panes = Vec::with_capacity(wanted.cards.len() + wanted.thumbnails.len());
+    let hidden = Rect::new(area.x, area.y, 0, 0);
     for &(rect, color) in &wanted.cards {
-        let rect = on_screen(rect);
-        if let Some(pane) = new_pane(rect, colorref(color)) {
+        if let Some(mut pane) = new_pane(hidden, colorref(color)) {
             dwm::corner(window::wrap(pane.window), Some(wanted.corner));
-            show(&pane, rect);
+            pane.rest = rect;
+            frame(wanted, &pane, progress);
             panes.push(pane);
         }
     }
@@ -223,25 +239,78 @@ fn panes(wanted: &Overview) -> Vec<Pane> {
         let Some(from) = crop(source, part) else {
             continue;
         };
-        let rect = on_screen(destination);
         let behind = wanted.cards.last().map_or(0, |(_, color)| colorref(*color));
-        let Some(mut pane) = new_pane(rect, behind) else {
+        let Some(mut pane) = new_pane(hidden, behind) else {
             continue;
         };
         dwm::corner(window::wrap(pane.window), Some(wanted.corner));
         pane.thumbnail = Thumbnail::register_into(pane.window, source);
-        if let Some(thumbnail) = &pane.thumbnail {
-            thumbnail.show(Rect::new(0, 0, rect.w, rect.h), from, u8::MAX);
-        }
-        show(&pane, rect);
+        pane.rest = destination;
+        pane.from = from;
+        frame(wanted, &pane, progress);
         panes.push(pane);
     }
     panes
 }
 
+/// Puts a pane where it is `progress` of the way open, and above those placed
+/// before it. What is outside the area is cut off, off other monitors.
+fn frame(wanted: &Overview, pane: &Pane, progress: f64) {
+    let area = wanted.area;
+    let whole = zoomed(pane.rest, wanted.screen, (area.w, area.h), progress);
+    let (x, y) = (whole.x.max(0), whole.y.max(0));
+    let (right, bottom) = (whole.right().min(area.w), whole.bottom().min(area.h));
+    if right <= x || bottom <= y {
+        // SAFETY: our own window.
+        let _ = unsafe { ShowWindow(pane.window, SW_HIDE) };
+        return;
+    }
+    let (width, height) = (right - x, bottom - y);
+    if let Some(thumbnail) = &pane.thumbnail {
+        let part = |value: i32, from: i32, to: i32| {
+            (i64::from(value) * i64::from(to) / i64::from(from.max(1))) as i32
+        };
+        let from = Rect::new(
+            pane.from.x + part(x - whole.x, whole.w, pane.from.w),
+            pane.from.y + part(y - whole.y, whole.h, pane.from.h),
+            part(width, whole.w, pane.from.w),
+            part(height, whole.h, pane.from.h),
+        );
+        thumbnail.show(Rect::new(0, 0, width, height), from, u8::MAX);
+    }
+    show(pane, Rect::new(area.x + x, area.y + y, width, height));
+    // SAFETY: our own window; paints what the resize uncovered.
+    let _ = unsafe { UpdateWindow(pane.window) };
+}
+
+/// Moves every pane between `from` and `to` of the way open, a frame at a time.
+/// It holds this thread for the few hundred milliseconds that takes.
+fn travel(wanted: &Overview, panes: &[Pane], motion: Motion, from: f64, to: f64) {
+    /// Progress in units a spring's rest threshold suits.
+    const WHOLE: f64 = 1000.0;
+    let period = composition::frame_period();
+    let epoch = Instant::now();
+    let mut timeline = Timeline::new(motion, [from * WHOLE], [to * WHOLE], 0.5, 0.0);
+    while !timeline.done() {
+        composition::flush();
+        let [value] = timeline.sample(epoch.elapsed().as_secs_f64(), period);
+        for pane in panes {
+            frame(wanted, pane, value / WHOLE);
+        }
+    }
+}
+
 /// Opens, redraws or closes the overview.
 pub(crate) fn apply(had: Option<Open>, wanted: Option<&Overview>) -> Option<Open> {
-    let wanted = wanted?;
+    let Some(wanted) = wanted else {
+        if let Some(open) = had
+            && let Some(motion) = open.wanted.closing
+        {
+            travel(&open.wanted, &open.panes, motion, 1.0, 0.0);
+        }
+        return None;
+    };
+    let opening = wanted.opening.filter(|_| had.is_none());
     let (kept, old) = match had {
         Some(open) if open.wanted == *wanted => return Some(open),
         Some(open)
@@ -256,9 +325,12 @@ pub(crate) fn apply(had: Option<Open>, wanted: Option<&Overview>) -> Option<Open
         Some(pane) => pane,
         None => backdrop(wanted)?,
     };
-    let panes = panes(wanted);
+    let panes = panes(wanted, if opening.is_some() { 0.0 } else { 1.0 });
     // Only now, so that nothing blinks.
     drop(old);
+    if let Some(motion) = opening {
+        travel(wanted, &panes, motion, 0.0, 1.0);
+    }
     Some(Open {
         wanted: wanted.clone(),
         panes,

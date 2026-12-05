@@ -1,11 +1,13 @@
 //! What the workspace preview shows (T40): the active workspaces of one
 //! monitor, top to bottom, the displayed one framed.
 
+use wyndow_core::anim::Motion;
 use wyndow_core::config::raw::CornerStyle;
 use wyndow_core::config::value::Color;
 use wyndow_core::geom::{Length, Rect};
 use wyndow_core::model::{Model, MonitorId, Placement, WindowState, WorkspaceId};
 use wyndow_core::preview::arrange;
+use wyndow_platform::composition;
 use wyndow_platform::dwm::Corner;
 use wyndow_platform::overview::Overview;
 
@@ -40,6 +42,17 @@ fn windows(model: &Model, workspace: WorkspaceId) -> Vec<(wyndow_core::model::Hw
     all
 }
 
+/// `None` appears or goes at once.
+fn motion(model: &Model, event: &str) -> Option<Motion> {
+    let config = model.config();
+    config
+        .animations_enabled
+        .unwrap_or_else(composition::system_animations_enabled)
+        .then(|| config.theme.event(event))
+        .flatten()
+        .and_then(Motion::of)
+}
+
 pub fn wanted(model: &Model, monitor: MonitorId) -> Option<Overview> {
     let area = model.monitors.get(monitor)?.work_area;
     let shown = model.displayed(monitor)?;
@@ -61,8 +74,12 @@ pub fn wanted(model: &Model, monitor: MonitorId) -> Option<Overview> {
     let grown =
         |rect: Rect, by: i32| Rect::new(rect.x - by, rect.y - by, rect.w + 2 * by, rect.h + 2 * by);
     let mut cards = Vec::new();
+    let mut current = Rect::new(0, 0, area.w, area.h);
     for (&screen, &id) in arranged.screens.iter().zip(&workspaces) {
         let card = grown(screen, spacing / 2);
+        if id == shown {
+            current = screen;
+        }
         // A ring in the accent colour behind the displayed one.
         if id == shown && edge > 0 {
             cards.push((grown(card, edge), rgb(theme.color.accent)));
@@ -80,6 +97,9 @@ pub fn wanted(model: &Model, monitor: MonitorId) -> Option<Overview> {
             CornerStyle::SmallRounded => Corner::SmallRounded,
         },
         cards,
+        screen: current,
+        opening: motion(model, "overview_open"),
+        closing: motion(model, "overview_close"),
         thumbnails: arranged
             .tiles
             .iter()

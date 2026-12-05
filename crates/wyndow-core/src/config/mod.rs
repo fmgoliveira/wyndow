@@ -60,6 +60,7 @@ pub struct General {
     pub cursor_jump: bool,
     pub cursor_jump_trigger: raw::CursorJumpTrigger,
     pub show_all_in_taskbar: bool,
+    pub hold_duration_ms: u32,
 }
 
 #[derive(Debug)]
@@ -266,7 +267,7 @@ impl Compiler<'_> {
         for (index, binding) in bindings.into_iter().enumerate() {
             let path = format!("{path}[{index}]");
             for (at, chord) in binding.bindings.iter().enumerate() {
-                if let Err(message) = crate::keys::parse_chord(chord) {
+                if let Err(message) = crate::keys::parse_trigger(chord) {
                     self.errors.push(format!("{path}.bindings[{at}]"), message);
                 }
             }
@@ -416,6 +417,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         cursor_jump: raw.general.cursor_jump.enabled,
         cursor_jump_trigger: raw.general.cursor_jump.trigger,
         show_all_in_taskbar: raw.general.show_all_in_taskbar,
+        hold_duration_ms: raw.general.hold_duration_ms,
     };
 
     compiler.unique("workspaces", raw.workspaces.iter().map(|w| w.name.as_str()));

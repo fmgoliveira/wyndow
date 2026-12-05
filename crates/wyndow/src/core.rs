@@ -61,8 +61,10 @@ pub enum Message {
     Glazewm(Incoming),
     /// An animation ran to its end.
     AnimDone(Done),
-    /// The preview's modifier has been held long enough, or let go (T40).
-    Preview(bool),
+    /// A hold binding is due.
+    Held(Commands),
+    /// The modifiers of the hold that ran were let go.
+    Released,
 }
 
 #[derive(Default)]
@@ -109,6 +111,8 @@ pub struct Core {
     toast: Option<(Toast, u64)>,
     /// The monitor whose workspaces are previewed, and what is shown of them.
     overview: Option<MonitorId>,
+    /// A hold opened it, so its release closes it.
+    overview_held: bool,
     shown_overview: Option<Overview>,
     /// The thick borders on screen, and the window focused when last stacked.
     borders: Vec<Border>,
@@ -179,6 +183,7 @@ impl Core {
             dimmed: None,
             signs: Vec::new(),
             overview: None,
+            overview_held: false,
             shown_overview: None,
             toast: None,
             borders: Vec::new(),
@@ -242,11 +247,17 @@ impl Core {
                 Message::Pipe(incoming) => self.pipe(incoming),
                 Message::Glazewm(incoming) => self.glazewm(incoming),
                 Message::AnimDone(done) => self.animation_done(done),
-                Message::Preview(shown) => {
+                Message::Held(commands) => {
                     self.read_cursor();
-                    self.overview = shown
-                        .then(|| self.model.monitor_at(self.model.cursor))
-                        .flatten();
+                    let closed = self.overview.is_none();
+                    self.run_commands(&commands, None);
+                    // An overview the hold opened lasts as long as it.
+                    self.overview_held = closed && self.overview.is_some();
+                }
+                Message::Released => {
+                    if std::mem::take(&mut self.overview_held) {
+                        self.overview = None;
+                    }
                 }
             }
             self.apply();
@@ -928,6 +939,15 @@ impl Core {
 
     pub fn model_mut(&mut self) -> &mut Model {
         &mut self.model
+    }
+
+    /// Over the monitor under the cursor.
+    pub fn toggle_overview(&mut self) {
+        self.overview = match self.overview {
+            Some(_) => None,
+            None => self.model.monitor_at(self.model.cursor),
+        };
+        self.overview_held = false;
     }
 
     pub fn request_exit(&mut self) {

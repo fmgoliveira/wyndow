@@ -6,24 +6,32 @@ use std::time::{Duration, Instant};
 
 use crate::command::Command;
 use crate::config::{Commands, Config, Keybinding};
-use crate::keys::{Chord, Held, is_wheel, parse_chord};
+use crate::keys::{Chord, Held, Trigger, is_wheel, parse_trigger};
 
 /// Chords by trigger key. A lookup does not allocate.
 #[derive(Clone, Debug, Default)]
 pub struct Table {
     by_key: HashMap<u8, Vec<(Chord, Commands)>>,
-    /// The modifier whose hold shows the workspace preview, and for how long.
-    preview: Option<(u8, Duration)>,
+    /// Modifiers whose being held alone runs commands, and for how long.
+    holds: Vec<(Chord, Duration, Commands)>,
 }
 
 impl Table {
-    fn build<'a>(bindings: impl IntoIterator<Item = &'a Keybinding>) -> Table {
+    fn build<'a>(bindings: impl IntoIterator<Item = &'a Keybinding>, hold_ms: u32) -> Table {
         let mut table = Table::default();
         for binding in bindings {
             for text in &binding.bindings {
                 // The config was validated: every chord parses.
-                let Ok(chord) = parse_chord(text) else {
-                    continue;
+                let chord = match parse_trigger(text) {
+                    Ok(Trigger::Press(chord)) => chord,
+                    Ok(Trigger::Hold(chord, ms)) => {
+                        let delay = Duration::from_millis(ms.unwrap_or(hold_ms).into());
+                        if !table.holds.iter().any(|(other, ..)| *other == chord) {
+                            table.holds.push((chord, delay, binding.commands.clone()));
+                        }
+                        continue;
+                    }
+                    Err(_) => continue,
                 };
                 let entries = table.by_key.entry(chord.key).or_default();
                 // The first binding of a chord wins.
@@ -56,16 +64,21 @@ impl Table {
             .any(|(chord, _)| chord.matches(held))
     }
 
-    pub fn preview(&self) -> Option<(u8, Duration)> {
-        self.preview
+    /// The hold bound to exactly these modifiers: how long, and what.
+    pub fn hold(&self, held: Held) -> Option<(Duration, &Commands)> {
+        self.holds
+            .iter()
+            .filter(|(chord, ..)| chord.matches(held))
+            .max_by_key(|(chord, ..)| chord.specificity())
+            .map(|(_, delay, commands)| (*delay, commands))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_key.is_empty()
+        self.by_key.is_empty() && self.holds.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.by_key.values().map(Vec::len).sum()
+        self.by_key.values().map(Vec::len).sum::<usize>() + self.holds.len()
     }
 }
 
@@ -76,66 +89,57 @@ pub fn active_table(config: &Config, modes: &[String], paused: bool) -> Table {
         .last()
         .and_then(|mode| config.binding_modes.iter().find(|m| m.name == *mode))
         .map_or(&config.keybindings, |mode| &mode.keybindings);
+    let hold_ms = config.general.hold_duration_ms;
     if !paused {
-        let mut table = Table::build(bindings);
-        let preview = &config.overlays.workspace_preview;
-        table.preview = preview.enabled.then(|| {
-            let delay = Duration::from_millis(preview.delay_ms.into());
-            (preview.key.virtual_key(), delay)
-        });
-        return table;
+        return Table::build(bindings, hold_ms);
     }
     Table::build(
         bindings
             .iter()
             .chain(&config.keybindings)
             .filter(|binding| binding.commands.contains(&Command::TogglePause)),
+        hold_ms,
     )
 }
 
-/// The hold of the preview's modifier, alone, as the Input thread sees it.
+/// Modifiers held alone, as the Input thread sees them.
 #[derive(Debug, Default)]
 pub struct Hold {
-    /// When the preview is due.
-    due: Option<Instant>,
-    shown: bool,
-    /// The modifier is down, so further presses are its auto-repeat.
-    down: bool,
+    /// When the hold is due, and the modifiers it is of.
+    due: Option<(Instant, Held)>,
+    /// The modifiers of the hold that ran, until one of them is let go.
+    ran: Option<Held>,
 }
 
 impl Hold {
-    /// The preview's modifier went down; `alone` if no other modifier is held.
-    pub fn pressed(&mut self, alone: bool, delay: Duration, now: Instant) {
-        if !std::mem::replace(&mut self.down, true) {
-            self.due = (alone && !self.shown).then(|| now + delay);
+    /// A modifier went down, not by auto-repeat. `delay` is that of the hold
+    /// bound to `held`, the modifiers now down.
+    pub fn pressed(&mut self, held: Held, delay: Option<Duration>, now: Instant) {
+        if self.ran.is_none() {
+            self.due = delay.map(|delay| (now + delay, held));
         }
     }
 
-    /// It went up. True if the preview is to be closed.
-    pub fn released(&mut self) -> bool {
-        self.down = false;
+    /// A modifier went up, leaving `held`. True if the hold that ran is over.
+    pub fn released(&mut self, held: Held) -> bool {
         self.due = None;
-        std::mem::take(&mut self.shown)
+        self.ran.take_if(|ran| !held.contains(*ran)).is_some()
     }
 
-    /// Another key or the wheel: no preview for this hold. One already shown
-    /// stays.
+    /// Another key or the wheel: not a hold alone. One that ran stays.
     pub fn interrupted(&mut self) {
         self.due = None;
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        self.due
+        self.due.map(|(due, _)| due)
     }
 
-    /// True once, when the preview is to be shown.
-    pub fn fire(&mut self, now: Instant) -> bool {
-        if self.due.is_none_or(|due| now < due) {
-            return false;
-        }
-        self.due = None;
-        self.shown = true;
-        true
+    /// The held modifiers, once, when their hold is due.
+    pub fn fire(&mut self, now: Instant) -> Option<Held> {
+        let (_, held) = self.due.take_if(|(due, _)| now >= *due)?;
+        self.ran = Some(held);
+        Some(held)
     }
 }
 
@@ -146,29 +150,48 @@ mod tests {
     const DELAY: Duration = Duration::from_millis(300);
 
     #[test]
-    fn holding_alone_shows_it_and_release_closes_it() {
+    fn a_hold_fires_once_and_ends_on_release() {
         let start = Instant::now();
         let mut hold = Hold::default();
-        hold.pressed(true, DELAY, start);
-        assert!(!hold.fire(start));
-        // Auto-repeat does not put it off.
-        hold.pressed(true, DELAY, start + DELAY / 2);
-        assert!(hold.fire(start + DELAY));
-        hold.interrupted();
-        assert!(hold.released());
-        assert!(!hold.released());
+        hold.pressed(Held::LWIN, Some(DELAY), start);
+        assert_eq!(hold.fire(start), None);
+        assert_eq!(hold.fire(start + DELAY), Some(Held::LWIN));
+        assert_eq!(hold.fire(start + DELAY), None);
+        // A further modifier and its release leave it running.
+        hold.pressed(Held::LWIN | Held::LSHIFT, Some(DELAY), start);
+        assert!(hold.deadline().is_none());
+        assert!(!hold.released(Held::LWIN));
+        assert!(hold.released(Held::empty()));
+        assert!(!hold.released(Held::empty()));
     }
 
     #[test]
-    fn another_key_or_modifier_first_cancels_it() {
+    fn another_key_first_cancels_it() {
         let start = Instant::now();
         let mut hold = Hold::default();
-        hold.pressed(true, DELAY, start);
+        hold.pressed(Held::LWIN, Some(DELAY), start);
         hold.interrupted();
-        assert!(!hold.fire(start + DELAY));
-        assert!(!hold.released());
-        hold.pressed(false, DELAY, start);
-        assert!(hold.deadline().is_none());
+        assert_eq!(hold.fire(start + DELAY), None);
+        assert!(!hold.released(Held::empty()));
+    }
+
+    #[test]
+    fn holds_take_their_own_or_the_configured_duration() {
+        let config = crate::config::load(
+            "general: {hold_duration_ms: 500}
+keybindings:
+  - {commands: ['toggle-overview'], bindings: ['lwin..']}
+  - {commands: ['wm-redraw'], bindings: ['lwin+lshift..80']}",
+        )
+        .unwrap()
+        .config;
+        let table = active_table(&config, &[], false);
+        let delay = |held| table.hold(held).map(|(delay, _)| delay.as_millis());
+        assert_eq!(delay(Held::LWIN), Some(500));
+        assert_eq!(delay(Held::LWIN | Held::LSHIFT), Some(80));
+        assert_eq!(delay(Held::LSHIFT), None);
+        assert!(crate::keys::parse_trigger("lwin+a..").is_err());
+        assert!(crate::keys::parse_trigger("lwin..soon").is_err());
     }
 
     #[test]

@@ -117,6 +117,9 @@ binding_modes:
 # workspaces. Windows handles a few chords itself (such as lwin+l) whatever is
 # bound here.
 keybindings:
+  # The workspaces of the monitor under the cursor, while lwin is held.
+  - commands: ["toggle-overview"]
+    bindings: ["lwin.."]
   - commands: ["focus --direction left"]
     bindings: ["lwin+shift+left"]
   - commands: ["focus --direction right"]

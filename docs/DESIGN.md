@@ -50,6 +50,7 @@ A curve is a cubic bezier `[x1, y1, x2, y2]` or a spring `{stiffness, damping}` 
 | `workspace_switch` | depth: the earlier workspace shrinks to 0.85 and darkens behind the later one, which slides along `axis` (or slide/fade/none) | `curve.emphasized` | `slow` |
 | `scroll` | strip offset | `spring.snappy` | until rest |
 | `scratchpad_in` / `_out` | slide from `scratchpad.edge`, backdrop fade | decelerate / accelerate | `base` |
+| `overview_open` / `_close` | zoom between the displayed workspace and the overview | `curve.emphasized` | `slow` / `base` |
 | `focus_border` | border colour | `curve.linear` | `border.fade_ms` |
 
 When Windows' "Animation effects" setting is off (`SPI_GETCLIENTAREAANIMATION`), `animations.enabled` defaults to false unless the config sets it.
@@ -84,7 +85,7 @@ Each overlay is a small window of its own on the Events thread, so an overlay on
 | Scroll edge previews | Scroll mode, partly visible columns | Cropped live thumbnail with `overlay.scroll_preview_scrim`; a click scrolls the column into view. Gone while that monitor animates | On (`overlays.scroll_previews: false` turns it off) |
 | Binding-mode pill | A binding mode is active | `color.surface` pill, top centre, mode name | On (`overlays.binding_mode_pill: false` turns it off) |
 | Toast | Config reload error (and success if enabled) | `color.surface`, `radius.overlay`, bottom-right, `overlay.toast_timeout` | Errors only |
-| Workspace preview | `overlays.workspace_preview.key` held alone for `delay_ms` | Over the work area of the monitor under the cursor, a backdrop that blurs what is behind (acrylic, D21) under `overlay.preview_backdrop`: its workspaces, each on a `color.surface` card with its windows apart by `overlay.preview_spacing`, all cornered as `overlay.preview_corners`, top to bottom, each `overlay.preview_row` high at most, as live thumbnails of their layout (a strip's columns side by side, as they are), the displayed one ringed `color.accent`. Appears and goes at once | On |
+| Workspace preview | `toggle-overview`, usually held (`lwin..`) | Over the work area of the monitor under the cursor, a backdrop that blurs what is behind (acrylic, D21) under `overlay.preview_backdrop`: its workspaces, each on a `color.surface` card with its windows apart by `overlay.preview_spacing`, all cornered as `overlay.preview_corners`, top to bottom, each `overlay.preview_row` high at most, as live thumbnails of their layout (a strip's columns side by side, as they are), the displayed one ringed `color.accent`. Zooms out of the displayed workspace (`overview_open`) and back into it (`overview_close`) | On |
 | Insert preview | Mouse drag of a tiled window | Like the presel indicator, over where the window would land | On |
 
 Text: `text.family` at `text.size` via DirectWrite. Pills and toasts are `overlay.pill_height` high and as wide as their text, up to half the work area; a toast carries a `color.error` or `color.accent` stripe. Sizes scale with the monitor's DPI.

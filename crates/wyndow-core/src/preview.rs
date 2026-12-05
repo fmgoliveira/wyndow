@@ -84,6 +84,21 @@ pub fn arrange(area: Rect, rows: &[Vec<(Hwnd, Rect)>], height: f32, gap: i32) ->
     arranged
 }
 
+/// Where `rest`, part of an overview over a `width` by `height` area, is when
+/// the overview is `progress` (0 to 1) of the way open. At 0 the whole thing is
+/// so large that `screen`, one of its workspaces, fills the area.
+pub fn zoomed(rest: Rect, screen: Rect, (width, height): (i32, i32), progress: f64) -> Rect {
+    let along = |value: i32, from: i32, size: i32, full: i32| {
+        let start = f64::from(value - from) * f64::from(full) / f64::from(size.max(1));
+        (start + (f64::from(value) - start) * progress).round() as i32
+    };
+    let x = along(rest.x, screen.x, screen.w, width);
+    let y = along(rest.y, screen.y, screen.h, height);
+    let right = along(rest.right(), screen.x, screen.w, width);
+    let bottom = along(rest.bottom(), screen.y, screen.h, height);
+    Rect::new(x, y, right - x, bottom - y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +125,19 @@ mod tests {
         assert_eq!(rects[1], Rect::new(500, 190, 125, 200));
         assert_eq!(rects[2], Rect::new(625, 190, 125, 200));
         assert_eq!(rects[3], arranged.screens[1]);
+    }
+
+    #[test]
+    fn closed_the_shown_screen_fills_the_area() {
+        let screen = Rect::new(375, 190, 250, 200);
+        let size = (1000, 800);
+        assert_eq!(
+            zoomed(screen, screen, size, 0.0),
+            Rect::new(0, 0, 1000, 800)
+        );
+        assert_eq!(zoomed(screen, screen, size, 1.0), screen);
+        let below = Rect::new(375, 410, 250, 200);
+        assert!(zoomed(below, screen, size, 0.0).y >= 800);
     }
 
     #[test]

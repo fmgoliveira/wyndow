@@ -55,6 +55,8 @@ pub enum Command {
     EnableBindingMode(String),
     DisableBindingMode(String),
     TogglePause,
+    /// Shows or closes the workspace overview.
+    ToggleOverview,
     Exit,
     ReloadConfig,
     Redraw,
@@ -319,6 +321,7 @@ impl FromStr for Command {
                 Command::DisableBindingMode(args.required("name")?.to_owned())
             }
             "wm-toggle-pause" => Command::TogglePause,
+            "toggle-overview" => Command::ToggleOverview,
             "wm-exit" => Command::Exit,
             "wm-reload-config" => Command::ReloadConfig,
             "wm-redraw" => Command::Redraw,
@@ -435,6 +438,7 @@ mod tests {
             "wm-enable-binding-mode --name resize",
             "wm-disable-binding-mode --name resize",
             "wm-toggle-pause",
+            "toggle-overview",
             "wm-exit",
             "wm-reload-config",
             "wm-redraw",

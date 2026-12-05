@@ -96,9 +96,6 @@ overlays:
   scroll_previews: true
   toasts: errors             # errors (failed reloads and warnings) | all (also success) | none
   workspace_preview:
-    enabled: true
-    key: lwin                # lwin | rwin | lalt | ralt | lctrl | rctrl | lshift | rshift
-    delay_ms: 300            # how long the key is held alone
     blur: true               # what is behind shows through the backdrop, blurred
 
 ipc:
@@ -129,7 +126,7 @@ With `scroll.expand_lone_window` (the default) a window alone on a strip takes t
 
 Wheel bindings: `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right` are key names in `keybindings` and binding modes, and need a modifier. One step of the wheel runs the commands once, and the app under the cursor does not see it. The mouse is watched only while a wheel binding's modifiers are held.
 
-Workspace preview: holding `workspace_preview.key` alone for `delay_ms` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. A scrolling workspace shows its columns side by side as they are, including those off screen. Another key or the wheel pressed before the delay is up cancels it. Once shown, shortcuts keep working and the preview follows (changes under it do not animate); letting go of the key closes it. Clicks on it do nothing.
+Workspace overview: `toggle-overview` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. Bind it to a hold (`lwin..`) to see it while the key is down. It zooms out of the displayed workspace and back into it (events `overview_open`, `overview_close`). A scrolling workspace shows its columns side by side as they are, including those off screen. While it is shown, shortcuts keep working and it follows (changes under it do not animate). Clicks on it do nothing.
 
 `center_focused`: `never` scrolls only as far as needed to see the focused column; `always` keeps it in the middle; `on_overflow` centres it when it cannot be seen together with the column focused before it.
 

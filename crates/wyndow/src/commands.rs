@@ -18,6 +18,7 @@ pub fn run(core: &mut Core, command: &Command, subject: Option<WindowId>) -> Res
         Action::EnableBindingMode(name) => core.enable_binding_mode(&name)?,
         Action::DisableBindingMode(name) => core.disable_binding_mode(&name),
         Action::PauseChanged => core.refresh_bindings(),
+        Action::ToggleOverview => core.toggle_overview(),
         Action::Exit => core.request_exit(),
         Action::ReloadConfig => core.reload_config()?,
     }

@@ -82,4 +82,6 @@ events:
   scroll:           { curve: spring.snappy }
   scratchpad_in:    { curve: decelerate, duration: base }
   scratchpad_out:   { curve: accelerate, duration: base }
+  overview_open:    { curve: emphasized, duration: slow }
+  overview_close:   { curve: emphasized, duration: base }
   focus_border:     { curve: linear, duration: "$border.fade_ms" }

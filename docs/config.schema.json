@@ -268,6 +268,13 @@
         "hide_method": {
           "$ref": "#/$defs/HideMethod"
         },
+        "hold_duration_ms": {
+          "default": 300,
+          "description": "How long a `..` binding is held when it names no duration.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "show_all_in_taskbar": {
           "default": false,
           "type": "boolean"
@@ -521,19 +528,6 @@
         }
       },
       "type": "object"
-    },
-    "PreviewKey": {
-      "enum": [
-        "lwin",
-        "rwin",
-        "lalt",
-        "ralt",
-        "lctrl",
-        "rctrl",
-        "lshift",
-        "rshift"
-      ],
-      "type": "string"
     },
     "Scalar": {
       "anyOf": [
@@ -875,26 +869,12 @@
       "type": "string"
     },
     "WorkspacePreview": {
-      "description": "The workspaces of a monitor, shown while a modifier is held alone.",
+      "description": "The workspaces of a monitor, shown by `toggle-overview`.",
       "properties": {
         "blur": {
           "default": true,
           "description": "What is behind shows through the backdrop, blurred.",
           "type": "boolean"
-        },
-        "delay_ms": {
-          "default": 300,
-          "description": "How long the key is held before the preview shows.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "enabled": {
-          "default": true,
-          "type": "boolean"
-        },
-        "key": {
-          "$ref": "#/$defs/PreviewKey"
         }
       },
       "type": "object"

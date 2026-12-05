@@ -16,6 +16,7 @@ pub enum Action {
     DisableBindingMode(String),
     /// Binding tables depend on the pause state.
     PauseChanged,
+    ToggleOverview,
     Exit,
     ReloadConfig,
 }
@@ -98,6 +99,7 @@ pub fn execute(
             return Ok(Some(Action::PauseChanged));
         }
         Command::Redraw => model.redraw(),
+        Command::ToggleOverview => return Ok(Some(Action::ToggleOverview)),
         Command::Exit => return Ok(Some(Action::Exit)),
         Command::ReloadConfig => return Ok(Some(Action::ReloadConfig)),
         Command::ShellExec(line) => return Ok(Some(Action::ShellExec(line.clone()))),
