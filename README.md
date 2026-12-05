@@ -19,6 +19,8 @@
 
 Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to use as little memory and CPU as possible. It is young: read [Known limitations](#known-limitations) before relying on it.
 
+https://github.com/user-attachments/assets/1e25fe0e-24bf-4392-8270-84d3b24bdfa3
+
 ## Features
 
 ### Tiling
