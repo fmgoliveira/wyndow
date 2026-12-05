@@ -17,8 +17,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
-    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU,
+    VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
@@ -46,6 +46,8 @@ pub(crate) const OWN_INPUT: usize = 0x5759_4E44;
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 const REFRESH: u32 = WM_APP;
+/// Install the keyboard hook again, ahead of every other.
+const FRONT: u32 = WM_APP + 1;
 
 enum Message {
     Table(Table),
@@ -124,9 +126,24 @@ struct State {
     /// Wheel travel short of a step, vertical and horizontal.
     travel: [i32; 2],
     hold: Hold,
+    /// The Windows key now down did something of ours: a launcher must not
+    /// take its release for a tap.
+    win_used: bool,
 }
 
 impl State {
+    /// A binding, the wheel or the preview used the held Windows key. A hook
+    /// installed after ours (a launcher's) sees keys first, and has seen no
+    /// other key if only the wheel or the hold was used, so ours goes back in
+    /// front to keep the release from it.
+    fn use_win(&mut self) {
+        if !std::mem::replace(&mut self.win_used, true) {
+            // SAFETY: a thread message to this thread, with no pointers.
+            let _ =
+                unsafe { PostThreadMessageW(GetCurrentThreadId(), FRONT, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
     /// Follows the modifiers: the wheel watch and the preview's hold. The
     /// asynchronous key state does not yet include the key being handled.
     /// Returns whether the mouse is to be watched, if that may have changed.
@@ -206,6 +223,27 @@ fn key_input(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
+fn windows_key(key: u8) -> bool {
+    matches!(key, 0x5B | 0x5C)
+}
+
+/// Releases the Windows key in place of the press-release being swallowed,
+/// behind a mask key so that Start stays shut. Hooks that ignore injected
+/// input see no release at all. False if Windows took none of it.
+fn release_windows_key(key: u8) -> bool {
+    let inputs = [
+        key_input(MASK_KEY, KEYBD_EVENT_FLAGS(0)),
+        key_input(MASK_KEY, KEYEVENTF_KEYUP),
+        key_input(
+            VIRTUAL_KEY(key.into()),
+            KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY,
+        ),
+    ];
+    // SAFETY: the array and the element size match.
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    sent as usize == inputs.len()
+}
+
 fn mask_windows_key() {
     let inputs = [
         key_input(MASK_KEY, KEYBD_EVENT_FLAGS(0)),
@@ -246,6 +284,16 @@ fn watch_mouse(wanted: bool) {
 /// Returns whether to swallow the key.
 fn on_key(key: u8, down: bool) -> bool {
     let (word, bit) = (usize::from(key >> 6), 1u64 << (key & 63));
+    // Before the key is looked at: the release of a used Windows key.
+    let release = !down
+        && windows_key(key)
+        && STATE.with(|state| {
+            state.try_borrow_mut().is_ok_and(|mut state| {
+                state
+                    .as_mut()
+                    .is_some_and(|state| std::mem::take(&mut state.win_used))
+            })
+        });
     let (swallow, mask, mouse) = STATE.with(|state| {
         let pass = (false, false, None);
         let Ok(mut state) = state.try_borrow_mut() else {
@@ -255,6 +303,10 @@ fn on_key(key: u8, down: bool) -> bool {
             return pass;
         };
         let mouse = state.track(key, down);
+        if down && windows_key(key) && !held().intersects(Held::LWIN | Held::RWIN) {
+            // A release that never reached us.
+            state.win_used = false;
+        }
         if !down {
             let ours = state.swallowed[word] & bit != 0;
             state.swallowed[word] &= !bit;
@@ -267,7 +319,11 @@ fn on_key(key: u8, down: bool) -> bool {
         };
         (state.sink)(Fired::Commands(commands));
         state.swallowed[word] |= bit;
-        (true, chord.uses_win(), mouse)
+        let uses_win = chord.uses_win();
+        if uses_win {
+            state.use_win();
+        }
+        (true, uses_win, mouse)
     });
     if let Some(wanted) = mouse {
         watch_mouse(wanted);
@@ -275,7 +331,9 @@ fn on_key(key: u8, down: bool) -> bool {
     if mask {
         mask_windows_key();
     }
-    swallow
+    // Never swallowed unless the release in its place went in: the key would
+    // stay down.
+    swallow || (release && release_windows_key(key))
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -327,7 +385,11 @@ fn on_wheel(horizontal: bool, delta: i32) -> bool {
         for _ in 0..steps {
             (state.sink)(Fired::Commands(commands));
         }
-        (true, chord.uses_win(), false)
+        let uses_win = chord.uses_win();
+        if uses_win {
+            state.use_win();
+        }
+        (true, uses_win, false)
     });
     if unwatch {
         watch_mouse(false);
@@ -371,6 +433,21 @@ fn install_hook() -> windows::core::Result<HHOOK> {
             Some(instance.into()),
             0,
         )
+    }
+}
+
+/// Installs the keyboard hook anew, which puts it ahead of the others. The old
+/// one is removed after: no key is missed in between.
+fn go_to_front() {
+    match install_hook() {
+        Ok(hook) => STATE.with_borrow_mut(|state| {
+            if let Some(state) = state.as_mut() {
+                // SAFETY: our own hook.
+                let _ = unsafe { UnhookWindowsHookEx(state.hook) };
+                state.hook = hook;
+            }
+        }),
+        Err(error) => log::error!("cannot install the keyboard hook: {error}"),
     }
 }
 
@@ -504,6 +581,7 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             mouse: None,
             travel: [0; 2],
             hold: Hold::default(),
+            win_used: false,
         });
     });
     if let Err(error) = listen_raw_input() {
@@ -532,6 +610,10 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             if message.message == WM_QUIT {
                 break 'outer;
             }
+            if message.hwnd.0.is_null() && message.message == FRONT {
+                go_to_front();
+                continue;
+            }
             if message.hwnd.0.is_null() && message.message == REFRESH {
                 for update in messages.try_iter() {
                     STATE.with(|state| {
@@ -553,9 +635,17 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             unsafe { DispatchMessageW(&message) };
         }
         let fired = STATE.with_borrow_mut(|state| {
-            state
-                .as_mut()
-                .is_some_and(|state| state.hold.fire(Instant::now()))
+            state.as_mut().is_some_and(|state| {
+                let fired = state.hold.fire(Instant::now());
+                let on_win = state
+                    .table
+                    .preview()
+                    .is_some_and(|(key, _)| windows_key(key));
+                if fired && on_win {
+                    state.use_win();
+                }
+                fired
+            })
         });
         if fired {
             // Or the Windows key's release would open Start.
