@@ -71,6 +71,7 @@ impl World {
                 opening: &|hwnd| opening.contains(&hwnd.0),
                 running: &|_| None,
                 visual: &|hwnd| screen.get(&hwnd).copied(),
+                desktop: DESKTOP,
             },
             &effects,
         );
@@ -92,9 +93,13 @@ impl World {
         let before = shown(&self.model);
         self.model
             .focus_workspace(&WorkspaceTarget::Name(name.into()));
-        self.step(&before, &[])
+        let mut jobs = self.step(&before, &[]);
+        jobs.retain(|job| job.desktop.is_none());
+        jobs
     }
 }
+
+const DESKTOP: Hwnd = Hwnd(999);
 
 #[test]
 fn a_neighbour_that_makes_room_resizes_on_a_spring() {
@@ -195,6 +200,30 @@ fn depth_keeps_the_earlier_workspace_behind() {
     assert!(job(1).to.rect.w < AREA.w);
     assert!(!job(2).depth.unwrap().behind);
     assert_eq!(job(2).from.rect.y, 1080);
+}
+
+#[test]
+fn the_desktop_stands_for_an_empty_workspace() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    let switch = |world: &mut World, name: &str| {
+        let before = shown(&world.model);
+        world
+            .model
+            .focus_workspace(&WorkspaceTarget::Name(name.into()));
+        let jobs = world.step(&before, &[]);
+        jobs.into_iter().find(|job| job.desktop.is_some())
+    };
+    // To an empty one: it comes over the one that sinks.
+    let job = switch(&mut world, "2").unwrap();
+    assert_eq!((job.hwnd, job.kind), (DESKTOP, Kind::SwitchIn));
+    assert!(!job.depth.unwrap().behind);
+    assert_eq!(job.to.rect, AREA);
+    // And back: it leaves, in front.
+    let job = switch(&mut world, "1").unwrap();
+    assert_eq!(job.kind, Kind::SwitchOut);
+    assert!(!job.depth.unwrap().behind);
+    assert_eq!(job.to.rect.y, 1080);
 }
 
 #[test]

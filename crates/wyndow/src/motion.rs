@@ -53,6 +53,8 @@ pub struct Motions {
     /// Windows' "Animation effects".
     system_enabled: bool,
     generation: u64,
+    /// The desktop's proxy on its way, and its generation.
+    desktop: Option<(Hwnd, u64)>,
 }
 
 fn settings(config: &Config) -> Settings {
@@ -89,6 +91,7 @@ impl Motions {
             before: Vec::new(),
             system_enabled: composition::system_animations_enabled(),
             generation: 0,
+            desktop: None,
         }
     }
 
@@ -154,6 +157,7 @@ impl Motions {
                         running.get(&hwnd).map(|job| job.kind)
                     },
                     visual: &visual,
+                    desktop: window::desktop(),
                 },
                 effects,
             )
@@ -191,11 +195,22 @@ impl Motions {
                 (job, self.generation)
             })
             .collect();
+        // A desktop proxy still on its way is not carried on from where it is.
+        if let Some((hwnd, _)) = self.desktop.take() {
+            animator.cancel(hwnd);
+        }
         if !animator.begin(numbered.clone(), areas(model), settings(model.config())) {
             return Vec::new();
         }
         jobs.clear();
         for (job, generation) in numbered {
+            // The desktop is never hidden or placed: only its proxy is kept
+            // track of.
+            if job.desktop.is_some() {
+                self.desktop = Some((job.hwnd, generation));
+                jobs.push(job);
+                continue;
+            }
             let was = self.running.get(&job.hwnd).copied();
             let hidden = was.is_some_and(|was| !was.direct);
             let started = match job.kind {
@@ -301,6 +316,13 @@ impl Motions {
 
     /// A job ran to its end.
     pub fn done(&mut self, done: Done, now: u64, guard: &mut Guard) -> Ended {
+        if self.desktop == Some((done.hwnd, done.generation)) {
+            self.desktop = None;
+            if let Some(animator) = &mut self.animator {
+                animator.release(done.hwnd, done.generation);
+            }
+            return Ended::Nothing;
+        }
         let Some(job) = self.running.get(&done.hwnd).copied() else {
             return Ended::Nothing;
         };

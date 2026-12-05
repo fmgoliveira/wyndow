@@ -113,4 +113,7 @@ pub struct AnimJob {
     /// pixels (T35). Set by Core.
     pub border: Option<((u8, u8, u8), i32)>,
     pub depth: Option<Depth>,
+    /// `hwnd` is the desktop, and the proxy stands for this part of the screen:
+    /// an empty workspace on its way. The window itself is never touched.
+    pub desktop: Option<Rect>,
 }

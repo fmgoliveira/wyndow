@@ -79,6 +79,8 @@ pub struct Scene<'a> {
     /// The window's visual rect on screen now. `None` for a window that must
     /// not be animated: maximized, minimized, hung or gone.
     pub visual: &'a dyn Fn(Hwnd) -> Option<Rect>,
+    /// The window that draws the desktop.
+    pub desktop: Hwnd,
 }
 
 /// The jobs for a commit's effects. Everything not named here happens at once.
@@ -99,7 +101,118 @@ pub fn plan(scene: &Scene, effects: &[Effect]) -> Vec<AnimJob> {
             jobs.push(job);
         }
     }
+    for entry in scene.before {
+        // First, so that its proxy is under any other of its layer.
+        if let Some(job) = empty_side(scene, entry) {
+            jobs.insert(0, job);
+        }
+    }
     jobs
+}
+
+/// A workspace with nothing to show has no proxy, so a switch from or to it
+/// would be half still: the desktop moves in its place. With both sides empty,
+/// the one in front does.
+fn empty_side(scene: &Scene, entry: &Shown) -> Option<AnimJob> {
+    let model = scene.model;
+    let now = model.displayed(entry.monitor)?;
+    if now == entry.workspace {
+        return None;
+    }
+    let (event, motion) = event(model, "workspace_switch")?;
+    let style = event.style.unwrap_or(SwitchStyle::Depth);
+    if style == SwitchStyle::None {
+        return None;
+    }
+    let windows = |id: WorkspaceId| {
+        model
+            .workspaces
+            .get(id)
+            .into_iter()
+            .flat_map(|workspace| &workspace.windows)
+            .map(|id| &model.windows[*id].state)
+    };
+    // Proxies are top-most: they would cover a fullscreen window.
+    if windows(now)
+        .chain(windows(entry.workspace))
+        .any(|state| matches!(state, WindowState::Fullscreen { .. }))
+    {
+        return None;
+    }
+    let empty = |id| windows(id).all(|state| matches!(state, WindowState::Minimized { .. }));
+    let arriving = model.workspaces.get(now)?.order;
+    let sign = if arriving > entry.order { 1 } else { -1 };
+    let hides = match (empty(entry.workspace), empty(now)) {
+        (true, false) => true,
+        (false, true) => false,
+        (true, true) => sign < 0,
+        (false, false) => return None,
+    };
+    let monitor = &model.monitors[entry.monitor];
+    let work = monitor.work_area;
+    let (from, to, depth) = switched_poses(event, style, monitor.rect, work, work, sign, hides);
+    Some(AnimJob {
+        hwnd: scene.desktop,
+        // Only its proxy moves: no kind's handling of the window applies.
+        kind: if hides {
+            Kind::SwitchOut
+        } else {
+            Kind::SwitchIn
+        },
+        from,
+        to,
+        motion,
+        direct: false,
+        clip: Some(work),
+        border: None,
+        depth,
+        desktop: Some(work),
+    })
+}
+
+/// Where the proxy of what is `shown` goes from and to in a switch; `hides` for
+/// the side being left, and `sign` 1 towards a later workspace.
+fn switched_poses(
+    event: &EventAnim,
+    style: SwitchStyle,
+    area: Rect,
+    work: Rect,
+    shown: Rect,
+    sign: i32,
+    hides: bool,
+) -> (Pose, Pose, Option<Depth>) {
+    let axis = event.axis.unwrap_or_default();
+    // Later in the config comes in from below, or from the right.
+    let away = |sign: i32| {
+        let mut pose = Pose::at(shown);
+        match style {
+            SwitchStyle::Fade => pose.opacity = 0.0,
+            _ if axis == SwitchAxis::Horizontal => pose.rect.x += sign * area.w,
+            _ => pose.rect.y += sign * area.h,
+        }
+        pose
+    };
+    // The workspace earlier in the config is the one behind: it sinks as a
+    // later one covers it, and rises as that one leaves.
+    let depth = (style == SwitchStyle::Depth).then_some(Depth {
+        behind: hides == (sign > 0),
+        shade: event.shade,
+    });
+    let other = match depth {
+        Some(Depth { behind: true, .. }) => {
+            let (scale, opacity) = event.to.unwrap_or((1.0, 1.0));
+            Pose {
+                opacity,
+                ..Pose::at(shrunk(shown, work, scale))
+            }
+        }
+        _ => away(if hides { -sign } else { sign }),
+    };
+    if hides {
+        (Pose::at(shown), other, depth)
+    } else {
+        (other, Pose::at(shown), depth)
+    }
 }
 
 /// The jobs of a strip that stayed on screen while its columns moved (T31).
@@ -160,6 +273,7 @@ fn scrolled(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
             clip: Some(area),
             border: None,
             depth: None,
+            desktop: None,
         });
     }
 }
@@ -229,6 +343,7 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         clip,
         border: None,
         depth: None,
+        desktop: None,
     };
 
     // A scratchpad slides in from its edge and out the same way.
@@ -286,70 +401,19 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
             return None;
         }
         let area = model.monitors[monitor].rect;
-        // Sliding away must not show on the next monitor.
-        let clip = Some(model.monitors[monitor].work_area);
+        let work = model.monitors[monitor].work_area;
         let arriving = model.workspaces.get(now_shown?)?.order;
-        let axis = event.axis.unwrap_or_default();
-        // Later in the config comes in from below, or from the right.
         let sign = if arriving > left.order { 1 } else { -1 };
-        let away = |rect: Rect, sign: i32| {
-            let mut pose = Pose::at(rect);
-            match style {
-                SwitchStyle::Fade => pose.opacity = 0.0,
-                _ if axis == SwitchAxis::Horizontal => pose.rect.x += sign * area.w,
-                _ => pose.rect.y += sign * area.h,
-            }
-            pose
-        };
-        if style == SwitchStyle::Depth {
-            // The workspace earlier in the config is the one behind: it sinks
-            // as a later one covers it, and rises as that one leaves.
-            let behind = hides == (sign > 0);
-            let work = model.monitors[monitor].work_area;
-            let (scale, opacity) = event.to.unwrap_or((1.0, 1.0));
-            let (kind, shown) = if hides {
-                (Kind::SwitchOut, (scene.visual)(hwnd)?)
-            } else {
-                (Kind::SwitchIn, target)
-            };
-            let other = if behind {
-                Pose {
-                    opacity,
-                    ..Pose::at(shrunk(shown, work, scale))
-                }
-            } else {
-                away(shown, if hides { -sign } else { sign })
-            };
-            let (from, to) = if hides {
-                (Pose::at(shown), other)
-            } else {
-                (other, Pose::at(shown))
-            };
-            let mut job = build(kind, from, to, motion, clip);
-            job.depth = Some(Depth {
-                behind,
-                shade: event.shade,
-            });
-            return Some(job);
-        }
-        return if hides {
-            let from = (scene.visual)(hwnd)?;
-            Some(build(
-                Kind::SwitchOut,
-                Pose::at(from),
-                away(from, -sign),
-                motion,
-                clip,
-            ))
+        let (kind, shown) = if hides {
+            (Kind::SwitchOut, (scene.visual)(hwnd)?)
         } else {
-            Some(build(
-                Kind::SwitchIn,
-                away(target, sign),
-                Pose::at(target),
-                motion,
-                clip,
-            ))
+            (Kind::SwitchIn, target)
         };
+        let (from, to, depth) = switched_poses(event, style, area, work, shown, sign, hides);
+        // Sliding away must not show on the next monitor.
+        let mut job = build(kind, from, to, motion, Some(work));
+        job.depth = depth;
+        return Some(job);
     }
 
     if shows && (scene.opening)(hwnd) {
@@ -448,6 +512,7 @@ pub fn close(model: &Model, hwnd: Hwnd, visual: &dyn Fn(Hwnd) -> Option<Rect>) -
         clip: None,
         border: None,
         depth: None,
+        desktop: None,
     })
 }
 

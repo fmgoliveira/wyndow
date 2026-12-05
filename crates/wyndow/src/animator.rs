@@ -260,6 +260,8 @@ struct Track {
     /// A thick border's colour and width, and its sides while moving.
     border: Option<((u8, u8, u8), i32)>,
     bars: Option<Bars>,
+    /// The desktop's proxy stands for this part of the screen.
+    desktop: Option<Rect>,
     /// Its proxies are under the shade.
     behind: bool,
     /// Not started yet.
@@ -451,6 +453,7 @@ impl Stage {
                     proxies: Vec::new(),
                     border: job.border,
                     bars: None,
+                    desktop: job.desktop,
                     behind,
                     held: true,
                     next: None,
@@ -578,11 +581,12 @@ fn draw(overlays: &[Overlay], track: &Track) {
     let visible = pose.visible();
     // Read each time: the real window is resized under the proxy.
     let source = window::frame_bounds(track.hwnd).map(|frame| {
+        let shown = track.desktop.unwrap_or(frame.visual);
         Rect::new(
-            frame.visual.x - frame.window.x,
-            frame.visual.y - frame.window.y,
-            frame.visual.w,
-            frame.visual.h,
+            shown.x - frame.window.x,
+            shown.y - frame.window.y,
+            shown.w,
+            shown.h,
         )
     });
     let alpha = (pose.opacity * 255.0).round() as u8;
