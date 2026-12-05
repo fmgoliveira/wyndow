@@ -271,18 +271,13 @@ struct Moving {
 }
 
 /// The overview in motion: thumbnails alone, all in one window, so that each
-/// frame changes them together and no window is moved or repainted. Cards are
-/// thumbnails of off-screen windows of their colour; corners are square until
-/// it rests.
+/// frame changes them together and no window is moved or repainted. Cards and
+/// rounded corners come once it rests.
 struct Zoom {
-    /// Dropped before the overlay and the swatches they come from.
+    /// Dropped before the overlay they are drawn into.
     moving: Vec<Moving>,
     overlay: Overlay,
-    _swatches: Vec<Pane>,
 }
-
-/// A swatch's size; DWM stretches it.
-const SWATCH: i32 = 64;
 
 impl Zoom {
     /// Transparent until [`Zoom::frame`].
@@ -291,28 +286,7 @@ impl Zoom {
             .inspect_err(|error| log::warn!("no overview animation: {error}"))
             .ok()?;
         let size = (wanted.area.w, wanted.area.h);
-        let mut moving = Vec::with_capacity(wanted.cards.len() + wanted.thumbnails.len());
-        let mut swatches: Vec<(Rgb, Pane)> = Vec::new();
-        for &(rect, color) in &wanted.cards {
-            if !swatches.iter().any(|(of, _)| *of == color) {
-                // Shown, so that DWM has its picture, but on no monitor.
-                let away = Rect::new(-32000, -32000, SWATCH, SWATCH);
-                let pane = new_pane(away, colorref(color))?;
-                show(&pane, away);
-                // SAFETY: our own window.
-                let _ = unsafe { UpdateWindow(pane.window) };
-                swatches.push((color, pane));
-            }
-            let (_, swatch) = swatches.iter().find(|(of, _)| *of == color)?;
-            let source = window::wrap(swatch.window);
-            moving.extend(
-                Thumbnail::register(&overlay, source).map(|thumbnail| Moving {
-                    thumbnail,
-                    ends: (zoomed(rect, wanted.screen, size), rect),
-                    from: Rect::new(0, 0, SWATCH, SWATCH),
-                }),
-            );
-        }
+        let mut moving = Vec::with_capacity(wanted.thumbnails.len());
         for (&(source, destination, part), &start) in wanted.thumbnails.iter().zip(&wanted.starts) {
             let Some(from) = crop(source, part) else {
                 continue;
@@ -325,11 +299,7 @@ impl Zoom {
                 }),
             );
         }
-        Some(Zoom {
-            moving,
-            overlay,
-            _swatches: swatches.into_iter().map(|(_, pane)| pane).collect(),
-        })
+        Some(Zoom { moving, overlay })
     }
 
     /// Draws it `progress` of the way open. What is outside the area is cut
