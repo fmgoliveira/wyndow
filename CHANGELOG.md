@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-05)
 
 - Workspaces change top to bottom. The default `workspace_switch` style is `depth`: the earlier workspace goes behind the other, shrunk and shadowed. Empty workspaces animate too. `slide`, `fade` and `none` remain.
 - `toggle-overview`: an animated, live overview of a monitor's workspaces.
