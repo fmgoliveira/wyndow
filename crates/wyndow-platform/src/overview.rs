@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC, UpdateWindow};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{s, w};
 use wyndow_core::anim::{Motion, Timeline};
 use wyndow_core::geom::Rect;
-use wyndow_core::preview::{Part, between, zoomed};
+use wyndow_core::preview::{Part, between};
 
 use crate::composition;
 use crate::dwm::{self, Corner};
@@ -285,7 +285,6 @@ impl Zoom {
         let overlay = Overlay::new(wanted.area)
             .inspect_err(|error| log::warn!("no overview animation: {error}"))
             .ok()?;
-        let size = (wanted.area.w, wanted.area.h);
         let mut moving = Vec::with_capacity(wanted.thumbnails.len());
         for (&(source, destination, part), &start) in wanted.thumbnails.iter().zip(&wanted.starts) {
             let Some(from) = crop(source, part) else {
