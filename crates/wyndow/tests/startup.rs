@@ -224,9 +224,16 @@ fn broken_config_and_message_box() {
         event.contains("config_reloaded") && event.contains("\"ok\":true"),
         "{event}"
     );
-    within("new workspace", || home.has_workspace("gamma"));
     within("toast to go", || running.toasts() == 0);
     within("new copy", || home.copies() == [config("gamma")]);
+    // A reload does not open new workspaces, but the new one can be focused.
+    let status = home
+        .command()
+        .args(["command", "focus", "--workspace", "gamma"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(home.has_workspace("gamma"));
     let _ = events.kill();
     let _ = events.wait();
     running.exit();
