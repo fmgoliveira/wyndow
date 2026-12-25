@@ -355,7 +355,6 @@ impl Core {
     }
 
     fn try_manage(&mut self, hwnd: Hwnd, at: Neighbourhood) {
-        std::thread::sleep(std::time::Duration::from_millis(3)); // temporary
         self.manage_if_wanted(hwnd, at);
         trace::record(trace::Kind::Managed, hwnd.0 as u64);
     }
