@@ -159,3 +159,86 @@ impl Drop for Ring {
         }
     }
 }
+
+/// TEMPORARY: wall and thread CPU time of each step on one thread.
+pub mod steps {
+    use std::cell::RefCell;
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    use std::sync::OnceLock;
+
+    use windows::Win32::System::Threading::GetCurrentThread;
+    use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+
+    thread_local!(static MARKS: RefCell<Vec<(&'static str, i64, u64)>> = const { RefCell::new(Vec::new()) });
+
+    fn cycles() -> u64 {
+        let mut value = 0;
+        // SAFETY: writes one u64 for the current thread's pseudo handle.
+        let _ = unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut value) };
+        value
+    }
+
+    fn per_ms() -> f64 {
+        static RATE: OnceLock<f64> = OnceLock::new();
+        *RATE.get_or_init(|| {
+            // The best of a few short spins: one without preemption.
+            (0..5)
+                .map(|_| {
+                    let (start, from) = (super::ticks(), cycles());
+                    while super::ticks() - start < super::ticks_per_second() / 500 {}
+                    (cycles() - from) as f64 / 2.0
+                })
+                .fold(1.0, f64::max)
+        })
+    }
+
+    pub fn begin() {
+        per_ms();
+        MARKS.with_borrow_mut(|marks| {
+            marks.clear();
+            marks.reserve(32);
+            marks.push(("", super::ticks(), cycles()));
+        });
+    }
+
+    /// Ends the step called `name`. Nothing without `begin`.
+    pub fn mark(name: &'static str) {
+        MARKS.with_borrow_mut(|marks| {
+            if !marks.is_empty() {
+                marks.push((name, super::ticks(), cycles()));
+            }
+        });
+    }
+
+    /// Writes the steps down if they took over 2 ms in all.
+    pub fn end(what: &str, argument: u64) {
+        let marks = MARKS.with_borrow_mut(std::mem::take);
+        let (Some(first), Some(last)) = (marks.first(), marks.last()) else {
+            return;
+        };
+        let ms = |ticks: i64| ticks as f64 * 1000.0 / super::ticks_per_second() as f64;
+        let total = ms(last.1 - first.1);
+        if total < 2.0 {
+            return;
+        }
+        let mut line = format!(
+            "{what} {argument:#x}: wall {total:.3} cpu {:.3} |",
+            (last.2 - first.2) as f64 / per_ms()
+        );
+        for pair in marks.windows(2) {
+            let wall = ms(pair[1].1 - pair[0].1);
+            if wall >= 0.2 {
+                let cpu = (pair[1].2 - pair[0].2) as f64 / per_ms();
+                let _ = write!(line, " {} {wall:.3}/{cpu:.3};", pair[1].0);
+            }
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::env::temp_dir().join("wyndow-steps.log"))
+        {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}

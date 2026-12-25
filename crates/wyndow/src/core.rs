@@ -381,6 +381,15 @@ impl Core {
             {
                 trace::record(trace::Kind::Received, hwnd.0 as u64);
             }
+            let shown = match &message {
+                Message::Event(
+                    Event::Shown(hwnd) | Event::Uncloaked(hwnd) | Event::Foreground(hwnd),
+                ) => Some(hwnd.0 as u64),
+                _ => None,
+            };
+            if shown.is_some() {
+                wyndow_platform::trace::steps::begin();
+            }
             match message {
                 Message::Event(Event::EndSession) => break,
                 Message::Event(event) => self.event(event),
@@ -404,7 +413,15 @@ impl Core {
                     }
                 }
             }
+            if let Some(hwnd) = shown {
+                wyndow_platform::trace::steps::end("event", hwnd);
+                wyndow_platform::trace::steps::begin();
+            }
             self.apply();
+            if let Some(hwnd) = shown {
+                wyndow_platform::trace::steps::mark("apply");
+                wyndow_platform::trace::steps::end("apply", hwnd);
+            }
             self.arm_timer();
         }
         self.shut_down();
@@ -498,6 +515,7 @@ impl Core {
     }
 
     fn manage_if_wanted(&mut self, hwnd: Hwnd, at: Neighbourhood) {
+        wyndow_platform::trace::steps::mark("asking");
         if self.model.paused || self.model.window_by_hwnd(hwnd).is_some() {
             return;
         }
@@ -505,6 +523,7 @@ impl Core {
         if pid == std::process::id() {
             return;
         }
+        wyndow_platform::trace::steps::mark("own-pid");
         match manageable(window::facts(hwnd)) {
             Verdict::Leave => return,
             Verdict::Elevated => {
@@ -518,21 +537,37 @@ impl Core {
             }
             Verdict::Manage => {}
         }
+        wyndow_platform::trace::steps::mark("facts");
         let Some(frame) = window::frame_bounds(hwnd) else {
             return;
         };
+        wyndow_platform::trace::steps::mark("frame_bounds(dwm)");
         let styles = window::styles(hwnd);
+        wyndow_platform::trace::steps::mark("styles");
         let new = NewWindow {
             hwnd,
-            process: self.process_name(pid).to_string(),
-            class: window::class_name(hwnd),
-            title: window::title(hwnd),
+            process: {
+                let value = self.process_name(pid).to_string();
+                wyndow_platform::trace::steps::mark("process_name");
+                value
+            },
+            class: {
+                let value = window::class_name(hwnd);
+                wyndow_platform::trace::steps::mark("class_name");
+                value
+            },
+            title: {
+                let value = window::title(hwnd);
+                wyndow_platform::trace::steps::mark("title");
+                value
+            },
             rect: frame.visual,
             resizable: styles.resizable(),
             maximizable: styles.maximize_box(),
             minimized: window::is_minimized(hwnd),
             maximized: window::is_maximized(hwnd),
         };
+        wyndow_platform::trace::steps::mark("minmax");
         let config = self.model.config().clone();
         let facts = WindowFacts {
             process: &new.process,
@@ -540,6 +575,7 @@ impl Core {
             title: &new.title,
         };
         let mut rules = matching_commands(&config.window_rules, facts);
+        wyndow_platform::trace::steps::mark("rules");
         // Watched either way, so its end is reported.
         self.filter.watch(hwnd);
         let new_to_us = self.seen.insert(hwnd);
@@ -548,7 +584,9 @@ impl Core {
             self.model.manage_ignored(new);
             return;
         }
+        wyndow_platform::trace::steps::mark("watch");
         self.read_cursor();
+        wyndow_platform::trace::steps::mark("read_cursor");
         log::debug!(
             "managing {:#x} process={} class={} title={}",
             hwnd.0,
@@ -556,6 +594,7 @@ impl Core {
             new.class,
             new.title
         );
+        wyndow_platform::trace::steps::mark("log");
         let rect = frame.window;
         let preselected = self.model.presel().is_some();
         let Some(id) = self.model.manage(new, at) else {
@@ -565,6 +604,7 @@ impl Core {
             let used = self.model.presel().is_none();
             log::debug!("presel open when {:#x} arrived; used: {used}", hwnd.0);
         }
+        wyndow_platform::trace::steps::mark("model.manage");
         if !self.guard.manage(hwnd, rect) {
             log::warn!("the restore record is full");
         }
@@ -582,9 +622,11 @@ impl Core {
                 runs
             });
         }
+        wyndow_platform::trace::steps::mark("restore-guard");
         for (rule, command) in rules {
             self.run_rule(id, rule, command);
         }
+        wyndow_platform::trace::steps::mark("run_rules");
         let now = self.now();
         self.history
             .record(hwnd, now, What::Managed, (rect.w, rect.h));

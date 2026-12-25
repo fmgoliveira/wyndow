@@ -345,9 +345,11 @@ pub fn facts(hwnd: Hwnd) -> Facts {
             && !matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW")
             && window_rect(hwnd).is_some_and(|rect| Some(rect) == monitor_rect(hwnd));
     }
+    crate::trace::steps::mark("facts:queries");
     // Opening the process is the dear part: skip it for windows left anyway.
     if facts.visible && !facts.cloaked && !facts.tool_window {
         facts.elevated = is_elevated_above_us(process_id(hwnd));
+        crate::trace::steps::mark("facts:elevated");
     }
     facts
 }

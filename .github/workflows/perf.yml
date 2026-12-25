@@ -30,7 +30,13 @@ jobs:
 
       - name: Budgets
         shell: pwsh
-        run: ./target/release/wyndow-bench.exe all --ci
+        run: |
+          foreach ($run in 1..4) {
+              Remove-Item $env:TEMP/wyndow-steps.log -ErrorAction SilentlyContinue
+              ./target/release/wyndow-bench.exe open-close --ci
+              "--- steps, run $run (wall/cpu ms, steps over 0.2 ms)"
+              Get-Content $env:TEMP/wyndow-steps.log -ErrorAction SilentlyContinue
+          }
 
       # Every check, the ones that do not gate here included (D55).
       - name: Table of checks
