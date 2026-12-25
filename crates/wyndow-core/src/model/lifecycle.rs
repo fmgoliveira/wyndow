@@ -32,6 +32,12 @@ pub enum Neighbourhood {
     Cursor,
     /// At startup: on its own monitor, splitting the longer side.
     Startup,
+    /// At startup, a window of an earlier run (T42): back on its workspace,
+    /// after the last tile, and not moved if it floats.
+    Restored {
+        workspace: WorkspaceId,
+        floating: bool,
+    },
 }
 
 impl Model {
@@ -45,6 +51,13 @@ impl Model {
         // A borderless fullscreen window stays on the monitor it fills.
         let fills = !new.resizable && new.rect == self.monitors[own_monitor].rect;
         let workspace = match at {
+            // A borderless window stays on its monitor (D41).
+            Neighbourhood::Restored { workspace, .. }
+                if !fills || self.workspaces[workspace].monitor == own_monitor =>
+            {
+                workspace
+            }
+            Neighbourhood::Restored { .. } => self.displayed(own_monitor)?,
             _ if fills => self.displayed(own_monitor)?,
             Neighbourhood::Startup => self.displayed(own_monitor)?,
             // A presel wins over the cursor, and so does a focused scratchpad.
@@ -61,17 +74,27 @@ impl Model {
                 .unwrap_or(self.focused_workspace),
         };
         let monitor = self.workspaces[workspace].monitor;
-        let state = self.initial_state(&new, own_monitor);
+        let floats = matches!(at, Neighbourhood::Restored { floating: true, .. });
+        let state = match at {
+            Neighbourhood::Restored { floating, .. } => {
+                self.restored_state(&new, own_monitor, floating)
+            }
+            _ => self.initial_state(&new, own_monitor),
+        };
 
         let area = self.gaps(monitor).inside(self.area(workspace));
+        // A window that was floating stays where it is, if that is on screen.
+        let stays = floats && !new.minimized && area.overlap(new.rect) > 0;
         let mut floating = new.rect;
-        if monitor != own_monitor || self.config.floating.centered {
-            floating = area.centered(floating.w, floating.h);
-        }
-        // Clamped inside the outer gaps, a little smaller than a tile.
-        let (width, height) = (floating.w.min(area.w - 10), floating.h.min(area.h - 10));
-        if (width, height) != (floating.w, floating.h) {
-            floating = area.centered(width.max(1), height.max(1));
+        if !stays {
+            if floats || monitor != own_monitor || self.config.floating.centered {
+                floating = area.centered(floating.w, floating.h);
+            }
+            // Clamped inside the outer gaps, a little smaller than a tile.
+            let (width, height) = (floating.w.min(area.w - 10), floating.h.min(area.h - 10));
+            if (width, height) != (floating.w, floating.h) {
+                floating = area.centered(width.max(1), height.max(1));
+            }
         }
 
         self.serial += 1;
@@ -184,6 +207,25 @@ impl Model {
         }
     }
 
+    /// As [`Self::initial_state`], but floating or not as it was.
+    fn restored_state(&self, new: &NewWindow, monitor: MonitorId, floating: bool) -> WindowState {
+        let state = self.initial_state(new, monitor);
+        let prev = match state {
+            WindowState::Minimized { prev } => Some(prev),
+            other => other.restored(),
+        };
+        let prev = match prev {
+            _ if floating => self.default_state(StateKind::Floating),
+            Some(Restored::Floating { .. }) | None => Restored::Tiling,
+            Some(other) => other,
+        };
+        if new.minimized {
+            WindowState::Minimized { prev }
+        } else {
+            prev.into()
+        }
+    }
+
     pub(crate) fn default_state(&self, kind: StateKind) -> Restored {
         match kind {
             StateKind::Floating => Restored::Floating {
@@ -211,6 +253,9 @@ impl Model {
             && self.workspaces[workspace].tiling.restore(window, position)
         {
             return;
+        }
+        if matches!(at, Neighbourhood::Restored { .. }) {
+            return self.tile_last(window);
         }
         if self.workspaces[workspace].tiling.strip().is_some() {
             return self.tile_in_strip(window, at);
@@ -247,6 +292,30 @@ impl Model {
         let ratio = self.config.layout.default_split_ratio;
         if let Some(tree) = self.workspaces[workspace].tiling.tree_mut() {
             tree.insert_beside(target, window, side, ratio);
+        }
+    }
+
+    /// Puts a window after every tile of its workspace.
+    fn tile_last(&mut self, window: WindowId) {
+        let workspace = self.windows[window].workspace;
+        let rects = self.tiled_rects(workspace);
+        let width = self.workspaces[workspace].column_width;
+        let ratio = self.config.layout.default_split_ratio;
+        match &mut self.workspaces[workspace].tiling {
+            Tiling::Strip(strip) => strip.insert_column(strip.column_count(), window, width),
+            Tiling::Tree(tree) => {
+                if tree.insert_root(window) {
+                    return;
+                }
+                let Some(last) = tree.windows().last().copied() else {
+                    return;
+                };
+                let Some((_, rect)) = rects.iter().find(|(id, _)| *id == last) else {
+                    return;
+                };
+                let side = Tree::side_for(*rect, raw::SplitMode::Longest, None);
+                tree.insert_beside(last, window, side, ratio);
+            }
         }
     }
 

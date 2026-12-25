@@ -22,6 +22,7 @@ use wyndow_core::model::{
 };
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
+use wyndow_core::session::{self, Session};
 use wyndow_platform::border::Border;
 use wyndow_platform::hooks::Filter;
 use wyndow_platform::input::Input;
@@ -31,6 +32,7 @@ use wyndow_platform::place::Batch;
 use wyndow_platform::preview::{self, Backdrop, Preview, Previews};
 
 use wyndow_platform::restore::Guard;
+use wyndow_platform::session::Record;
 use wyndow_platform::sign::Sign;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::tray::Tray;
@@ -77,6 +79,14 @@ pub struct Core {
     model: Model,
     config_path: PathBuf,
     guard: Guard,
+    /// Which window is on which workspace, for the next start (T42).
+    session: Option<Record>,
+    /// Set once the windows of an earlier run are adopted: not before.
+    recording: bool,
+    /// The last snapshot, its buffers reused.
+    saved: Session,
+    /// The process id and start time of each recorded window.
+    identities: HashMap<Hwnd, Option<(u32, u64)>>,
     effects: Effects,
     motion: Motions,
     /// The next changes happen at once, without animation.
@@ -152,6 +162,7 @@ impl Core {
         config: Arc<Config>,
         config_path: PathBuf,
         guard: Guard,
+        session: Option<Record>,
         filter: Filter,
         outbox: Option<Outbox>,
         timer: Timer,
@@ -166,6 +177,10 @@ impl Core {
             model,
             config_path,
             guard,
+            session,
+            recording: false,
+            saved: Session::default(),
+            identities: HashMap::with_capacity(512),
             effects: Effects::default(),
             motion: Motions::new(),
             instant: false,
@@ -233,7 +248,6 @@ impl Core {
     }
 
     /// Running on the built-in defaults because the config is no use.
-    #[allow(dead_code)] // For T42.
     pub fn on_defaults(&self) -> bool {
         self.notice.on_defaults()
     }
@@ -253,20 +267,106 @@ impl Core {
         });
     }
 
-    /// Manages every window already open, bottom of the z-order first, and lays
-    /// out once.
+    /// Manages every window already open and lays out once: those of an earlier
+    /// run back on their workspaces, then the rest, bottom of the z-order first.
     pub fn adopt_existing(&mut self) {
         let foreground = window::foreground();
         self.read_cursor();
-        for hwnd in window::enum_top_level().into_iter().rev() {
-            self.try_manage(hwnd, Neighbourhood::Startup);
+        let open = window::enum_top_level();
+        let saved = self.read_session();
+        let restored_focus = saved
+            .as_ref()
+            .is_some_and(|saved| self.model.restore_workspaces(saved));
+        if let Some(saved) = &saved {
+            self.restore_windows(saved);
         }
-        if let Some(id) = self.model.window_by_hwnd(foreground) {
+        for hwnd in open.iter().rev() {
+            self.try_manage(*hwnd, Neighbourhood::Startup);
+        }
+        if saved.is_some() {
+            self.model.order_focus(&open);
+            self.model.finish_restore();
+        }
+        if let Some(id) = self.model.window_by_hwnd(foreground)
+            // The recorded focus wins over a window of another workspace.
+            && (!restored_focus
+                || self.model.windows[id].workspace == self.model.focused_workspace())
+        {
             self.model.focused(id);
+        }
+        if restored_focus && self.model.focused_window().is_some() {
+            self.model.request_focus();
         }
         self.instant = true;
         self.apply();
+        self.recording = true;
+        self.record_session();
         log::info!("managing {} window(s)", self.model.windows.len());
+    }
+
+    /// What an earlier run recorded, unless it is turned off.
+    fn read_session(&mut self) -> Option<Session> {
+        if !self.model.config().general.restore_workspaces {
+            return None;
+        }
+        let saved = self.session.as_mut()?.read();
+        (!saved.is_empty()).then_some(saved)
+    }
+
+    /// Manages the recorded windows that are still the same ones.
+    fn restore_windows(&mut self, saved: &Session) {
+        let identities = &mut self.identities;
+        let found = session::adoptions(&self.model, saved, |hwnd| {
+            if !window::exists(hwnd) {
+                return None;
+            }
+            *identities.entry(hwnd).or_insert_with(|| identity(hwnd))
+        });
+        for adoption in found {
+            self.try_manage(
+                adoption.hwnd,
+                Neighbourhood::Restored {
+                    workspace: adoption.workspace,
+                    floating: adoption.floating,
+                },
+            );
+        }
+    }
+
+    /// Writes what has changed of the record.
+    fn record_session(&mut self) {
+        if !self.recording || self.on_defaults() {
+            return;
+        }
+        let Some(record) = &mut self.session else {
+            return;
+        };
+        if !self.model.config().general.restore_workspaces {
+            record.clear();
+            return;
+        }
+        session::snapshot(&self.model, &mut self.saved);
+        for entry in &mut self.saved.windows {
+            let known = match self.identities.get(&entry.hwnd) {
+                Some(known) => *known,
+                // Asked for after its first placement, not to delay that.
+                None => {
+                    let pending = self
+                        .model
+                        .window_by_hwnd(entry.hwnd)
+                        .is_some_and(|id| self.model.is_pending(id));
+                    if pending {
+                        None
+                    } else {
+                        let found = identity(entry.hwnd);
+                        self.identities.insert(entry.hwnd, found);
+                        found
+                    }
+                }
+            };
+            (entry.pid, entry.started) = known.unwrap_or_default();
+        }
+        record.write(&self.saved);
     }
 
     pub fn run(mut self, messages: &Receiver<Message>) {
@@ -428,7 +528,7 @@ impl Core {
             class: &new.class,
             title: &new.title,
         };
-        let rules = matching_commands(&config.window_rules, facts);
+        let mut rules = matching_commands(&config.window_rules, facts);
         // Watched either way, so its end is reported.
         self.filter.watch(hwnd);
         let new_to_us = self.seen.insert(hwnd);
@@ -456,6 +556,20 @@ impl Core {
         }
         if !self.guard.manage(hwnd, rect) {
             log::warn!("the restore record is full");
+        }
+        // Back where the user left it: of its rules, only those that do not
+        // move it run, and none runs again later.
+        if matches!(at, Neighbourhood::Restored { .. }) {
+            rules.retain(|(rule, command)| {
+                let runs = matches!(
+                    command,
+                    Command::Ignore | Command::Settle(_) | Command::SetAnimation(_)
+                );
+                if !runs && let Some(window) = self.model.windows.get_mut(id) {
+                    window.done_rules.push(*rule as u16);
+                }
+                runs
+            });
         }
         for (rule, command) in rules {
             self.run_rule(id, rule, command);
@@ -533,6 +647,7 @@ impl Core {
         self.effects.forget(hwnd);
         self.filter.unwatch(hwnd);
         self.placed_at.remove(&hwnd);
+        self.identities.remove(&hwnd);
         self.history.forget(hwnd);
         self.model.unmanage(id);
         self.removed_at = Some(Instant::now());
@@ -1251,6 +1366,7 @@ impl Core {
             self.tray_paused = self.model.paused;
             self.tray.set_paused(self.tray_paused);
         }
+        self.record_session();
     }
 
     /// Brings the thick borders up to date (T35). Nothing at all with the
@@ -1489,6 +1605,11 @@ fn open_file(path: &std::path::Path) {
     {
         log::warn!("cannot open {file}: {error}");
     }
+}
+
+fn identity(hwnd: Hwnd) -> Option<(u32, u64)> {
+    let pid = window::process_id(hwnd);
+    Some((pid, window::process_start_time(pid)?))
 }
 
 pub fn shell_exec(line: &str) {

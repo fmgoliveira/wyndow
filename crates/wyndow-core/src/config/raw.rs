@@ -60,6 +60,8 @@ pub struct General {
     pub show_all_in_taskbar: bool,
     /// How long a `..` binding is held when it names no duration.
     pub hold_duration_ms: u32,
+    /// Windows go back to their workspaces after a restart (D52).
+    pub restore_workspaces: bool,
 }
 
 // The defaults of an absent key are GlazeWM's.
@@ -75,6 +77,7 @@ impl Default for General {
             hide_method: HideMethod::Cloak,
             show_all_in_taskbar: false,
             hold_duration_ms: 300,
+            restore_workspaces: true,
         }
     }
 }

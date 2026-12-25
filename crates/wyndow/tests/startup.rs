@@ -11,6 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use wyndow_core::session::{SavedWorkspace, Session, hash};
+use wyndow_platform::session::Record;
 use wyndow_platform::window::{self, Hwnd};
 
 const WYNDOW: &str = env!("CARGO_BIN_EXE_wyndow");
@@ -169,6 +171,35 @@ fn broken_config_and_message_box() {
     };
     let _ = fs::remove_dir_all(&home.root);
     fs::create_dir_all(home.config().parent().unwrap()).unwrap();
+
+    // On the defaults the record of the user's workspaces stays as it is, until
+    // a config loads (T42).
+    let record = home.root.join("local/wyndow/session.bin");
+    Record::new(record.clone()).write(&Session {
+        workspaces: vec![SavedWorkspace {
+            name: hash("mine"),
+            monitor: hash("gone"),
+            displayed: true,
+            ..SavedWorkspace::default()
+        }],
+        windows: Vec::new(),
+    });
+    let kept = fs::read(&record).unwrap();
+    fs::write(home.config(), BROKEN).unwrap();
+    let running = home.start();
+    // The toast comes after the first layout, when the record is written.
+    within("toast on the defaults", || running.toasts() == 1);
+    assert!(home.workspaces().is_some());
+    assert!(
+        fs::read(&record).unwrap() == kept,
+        "written on the defaults"
+    );
+    fs::write(home.config(), config("alpha")).unwrap();
+    within("record once a config loads", || {
+        fs::read(&record).unwrap() != kept
+    });
+    running.exit();
+    fs::remove_dir_all(home.root.join("local")).unwrap();
 
     // Broken with no copy: the defaults, and the toast.
     fs::write(home.config(), BROKEN).unwrap();

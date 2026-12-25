@@ -29,7 +29,7 @@ impl Model {
 
     /// Creates the workspace `name` (an index into the config) on `monitor`,
     /// without displaying it unless the monitor has nothing else.
-    fn activate(&mut self, index: usize, monitor: MonitorId) -> WorkspaceId {
+    pub(super) fn activate(&mut self, index: usize, monitor: MonitorId) -> WorkspaceId {
         let config = &self.config.workspaces[index];
         let mut tiling = Tiling::new(config.layout);
         if let Some(strip) = tiling.strip_mut() {
