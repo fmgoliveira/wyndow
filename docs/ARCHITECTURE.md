@@ -61,7 +61,7 @@ Moves Wyndow caused are recorded (hwnd + target rect + deadline) so their `EVENT
 
 ## Budgets
 
-Every budget is a CI gate from T15 on. Numbers are starting targets: T02/T03 measure the real floor, and budgets are tightened from there, never loosened without an entry in `DECISIONS.md`.
+Every budget is a CI gate from T15 on, except where its row says otherwise (`wyndow-bench --ci`). Numbers are starting targets: T02/T03 measure the real floor, and budgets are tightened from there, never loosened without an entry in `DECISIONS.md`.
 
 | Metric | Budget | How it's measured |
 |---|---|---|
@@ -70,7 +70,8 @@ Every budget is a CI gate from T15 on. Numbers are starting targets: T02/T03 mea
 | Idle RAM | Private working set ≤ 12 MB, commit ≤ 20 MB, with 30 managed windows, no animation devices alive | `GetProcessMemoryInfo` after 60 s idle |
 | RAM while animating | ≤ +25 MB over idle; back to idle ≤ `device_idle_release` + 5 s after the last animation | Same, during and after a scripted burst |
 | Hotkey → first `SetWindowPos` | p99 ≤ 2 ms | Internal trace spans (hook timestamp → issue), 1,000 scripted presses |
-| Window shown → tiled (`settle_ms: 0`) | p99 ≤ 5 ms | Trace spans, a test app opening 200 windows |
+| Window shown → tiled (`settle_ms: 0`) | p99 ≤ 5 ms, on real hardware (`tools/perf.ps1`) | Trace spans, a test app opening 200 windows. CI reports it and does not fail on it: shared runners are too noisy (D55) |
+| Window shown → tiled, median | ≤ 1.5 ms, in CI and on real hardware | The same run (`wyndow-bench open-close`) |
 | Layout compute | ≤ 50 µs for 50 windows | `criterion` bench in `wyndow-core` |
 | Animation frames | ≤ 1 missed frame per 300 at 144 Hz; Animator ≤ 3 % of one core | `DCompositionGetFrameStatistics` + thread CPU time over a scripted 10 s burst (manual run on real hardware) |
 | Startup | All existing windows managed ≤ 150 ms | Trace span `main` → first layout applied |
