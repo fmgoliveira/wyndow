@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0 (unreleased)
+
+- A promise of stability: config keys, commands, the command line and IPC do not break within 1.x (`docs/STABILITY.md`).
+- Windows go back to their workspaces after a restart, upgrade or crash; `general.restore_workspaces: false` turns this off.
+- A broken config no longer stops Wyndow from starting: it uses the last one that worked, or the defaults, and says so.
+- First run: with no Wyndow or GlazeWM config, the example config is created, so keybindings work from the start.
+- `wyndow --version` and `-V`.
+- Releases: release candidates are GitHub pre-releases, winget is submitted by hand, the installer is tested on every release build, and `scripts/rc-report.ps1` was added.
+
 ## 0.2.0 (2026-12-05)
 
 - Workspaces change top to bottom. The default `workspace_switch` style is `depth`: the earlier workspace goes behind the other, shrunk and shadowed. Empty workspaces animate too. `slide`, `fade` and `none` remain.

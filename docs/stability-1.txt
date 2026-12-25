@@ -1,0 +1,235 @@
+command close
+command equalize
+command focus --direction down
+command focus --direction left
+command focus --direction right
+command focus --direction up
+command focus --next-active-workspace
+command focus --next-workspace
+command focus --prev-active-workspace
+command focus --prev-workspace
+command focus --recent-workspace
+command focus --workspace 3
+command ignore
+command move --direction up
+command move --next-active-workspace
+command move --next-workspace
+command move --prev-active-workspace
+command move --prev-workspace
+command move --recent-workspace
+command move --scratchpad term
+command move --workspace 9
+command move-workspace --direction down
+command presel --cancel
+command presel --direction right
+command resize --height +10px
+command resize --height +10px --width 5%
+command resize --width -2%
+command rotate
+command scroll --direction left
+command scroll --direction right
+command scroll --to-focused
+command set-animation direct
+command set-animation none
+command set-animation proxy
+command set-floating
+command set-floating --centered
+command set-floating --centered false
+command set-tiling
+command settle --ms 200
+command settle --ms 200 --enforce 2000
+command settle --ms 200 --max 900
+command settle --ms 200 --retries 3
+command shell-exec wt.exe -d .
+command toggle-floating
+command toggle-floating --centered
+command toggle-floating --centered false
+command toggle-fullscreen
+command toggle-layout scroll
+command toggle-layout tree
+command toggle-minimized
+command toggle-overview
+command toggle-scratchpad --name term
+command toggle-tiling
+command toggle-tiling-direction
+command wm-cycle-focus
+command wm-disable-binding-mode --name resize
+command wm-enable-binding-mode --name resize
+command wm-exit
+command wm-redraw
+command wm-reload-config
+command wm-toggle-pause
+config animations.enabled: boolean | null
+config animations.events.*.axis: "horizontal" | "vertical" | null
+config animations.events.*.curve: any
+config animations.events.*.duration: null | number | string
+config animations.events.*.from.opacity: null | number
+config animations.events.*.from.scale: null | number
+config animations.events.*.from: null | object
+config animations.events.*.shade: null | number
+config animations.events.*.style: "depth" | "fade" | "none" | "slide" | null
+config animations.events.*.to.opacity: null | number
+config animations.events.*.to.scale: null | number
+config animations.events.*.to: null | object
+config animations.events.*: object
+config animations.events: object
+config animations: object
+config binding_modes: array
+config binding_modes[].display_name: null | string
+config binding_modes[].keybindings: array
+config binding_modes[].keybindings[].bindings: array
+config binding_modes[].keybindings[].bindings[]: string
+config binding_modes[].keybindings[].commands: array
+config binding_modes[].keybindings[].commands[]: string
+config binding_modes[].keybindings[]: object
+config binding_modes[].name: string
+config binding_modes[]: object
+config gaps.inner_gap: null | number | string
+config gaps.outer_gap.bottom: null | number | string
+config gaps.outer_gap.left: null | number | string
+config gaps.outer_gap.right: null | number | string
+config gaps.outer_gap.top: null | number | string
+config gaps.outer_gap: null | object
+config gaps.scale_with_dpi: boolean
+config gaps: object
+config general.config_reload_commands: array
+config general.config_reload_commands[]: string
+config general.cursor_jump.enabled: boolean
+config general.cursor_jump.trigger: "monitor_focus" | "window_focus"
+config general.cursor_jump: object
+config general.focus_follows_cursor: boolean
+config general.hide_method: "cloak" | "hide"
+config general.hold_duration_ms: integer
+config general.restore_workspaces: boolean
+config general.show_all_in_taskbar: boolean
+config general.shutdown_commands: array
+config general.shutdown_commands[]: string
+config general.startup_commands: array
+config general.startup_commands[]: string
+config general.toggle_workspace_on_refocus: boolean
+config general: object
+config ipc.glazewm_compat: boolean
+config ipc.pipe: boolean
+config ipc: object
+config keybindings: array
+config keybindings[].bindings: array
+config keybindings[].bindings[]: string
+config keybindings[].commands: array
+config keybindings[].commands[]: string
+config keybindings[]: object
+config layout.default_split_ratio: null | number
+config layout.presel_repeat_cancels: boolean
+config layout.split: "dwindle" | "longest" | "proportional"
+config layout: object
+config overlays.binding_mode_pill: boolean
+config overlays.presel: boolean
+config overlays.resize_guide: boolean
+config overlays.scroll_previews: boolean
+config overlays.toasts: "all" | "errors" | "none"
+config overlays.workspace_preview.blur: boolean
+config overlays.workspace_preview: object
+config overlays: object
+config perf.device_idle_release: null | number | string
+config perf.keep_device_warm: boolean
+config perf: object
+config scratchpads: array
+config scratchpads[].edge: "bottom" | "center" | "left" | "right" | "top" | null
+config scratchpads[].hide_on_focus_loss: boolean
+config scratchpads[].name: string
+config scratchpads[].size: array | null
+config scratchpads[].size[]: number | string
+config scratchpads[]: object
+config theme: object
+config window_behavior.initial_state: "floating" | "tiling"
+config window_behavior.settle.enforce_ms: integer | null
+config window_behavior.settle.enforce_retries: integer | null
+config window_behavior.settle.max_ms: integer | null
+config window_behavior.settle.ms: integer | null
+config window_behavior.settle: object
+config window_behavior.state_defaults.floating.centered: boolean
+config window_behavior.state_defaults.floating.shown_on_top: boolean
+config window_behavior.state_defaults.floating: object
+config window_behavior.state_defaults.fullscreen.maximized: boolean
+config window_behavior.state_defaults.fullscreen.shown_on_top: boolean
+config window_behavior.state_defaults.fullscreen: object
+config window_behavior.state_defaults: object
+config window_behavior: object
+config window_effects.focused_window.border.color: null | string
+config window_effects.focused_window.border.enabled: boolean
+config window_effects.focused_window.border: object
+config window_effects.focused_window.corner_style.enabled: boolean
+config window_effects.focused_window.corner_style.style: "rounded" | "small_rounded" | "square" | null
+config window_effects.focused_window.corner_style: object
+config window_effects.focused_window.hide_title_bar.enabled: boolean
+config window_effects.focused_window.hide_title_bar: object
+config window_effects.focused_window.transparency.enabled: boolean
+config window_effects.focused_window.transparency.opacity: null | number | string
+config window_effects.focused_window.transparency: object
+config window_effects.focused_window: object
+config window_effects.other_windows.border.color: null | string
+config window_effects.other_windows.border.enabled: boolean
+config window_effects.other_windows.border: object
+config window_effects.other_windows.corner_style.enabled: boolean
+config window_effects.other_windows.corner_style.style: "rounded" | "small_rounded" | "square" | null
+config window_effects.other_windows.corner_style: object
+config window_effects.other_windows.hide_title_bar.enabled: boolean
+config window_effects.other_windows.hide_title_bar: object
+config window_effects.other_windows.transparency.enabled: boolean
+config window_effects.other_windows.transparency.opacity: null | number | string
+config window_effects.other_windows.transparency: object
+config window_effects.other_windows: object
+config window_effects: object
+config window_rules: array
+config window_rules[].commands: array
+config window_rules[].commands[]: string
+config window_rules[].match: array
+config window_rules[].match[].window_class.equals: null | string
+config window_rules[].match[].window_class.includes: null | string
+config window_rules[].match[].window_class.not_equals: null | string
+config window_rules[].match[].window_class.not_regex: null | string
+config window_rules[].match[].window_class.regex: null | string
+config window_rules[].match[].window_class: null | object
+config window_rules[].match[].window_process.equals: null | string
+config window_rules[].match[].window_process.includes: null | string
+config window_rules[].match[].window_process.not_equals: null | string
+config window_rules[].match[].window_process.not_regex: null | string
+config window_rules[].match[].window_process.regex: null | string
+config window_rules[].match[].window_process: null | object
+config window_rules[].match[].window_title.equals: null | string
+config window_rules[].match[].window_title.includes: null | string
+config window_rules[].match[].window_title.not_equals: null | string
+config window_rules[].match[].window_title.not_regex: null | string
+config window_rules[].match[].window_title.regex: null | string
+config window_rules[].match[].window_title: null | object
+config window_rules[].match[]: object
+config window_rules[]: object
+config workspaces: array
+config workspaces[].bind_to_monitor: integer | null
+config workspaces[].display_name: null | string
+config workspaces[].keep_alive: boolean
+config workspaces[].layout: "scroll" | "tree"
+config workspaces[].name: string
+config workspaces[].scroll.center_focused: "always" | "never" | "on_overflow"
+config workspaces[].scroll.column_width: null | number | string
+config workspaces[].scroll.expand_lone_window: boolean | null
+config workspaces[].scroll: object
+config workspaces[]: object
+event binding_mode_changed
+event config_reloaded
+event focus_changed
+event layout_changed
+event paused_changed
+event presel_changed
+event scratchpad_toggled
+event window_managed
+event window_unmanaged
+event workspace_activated
+event workspace_deactivated
+event workspace_updated
+query binding_modes
+query config_path
+query debug_window
+query focused
+query monitors
+query windows
+query workspaces
