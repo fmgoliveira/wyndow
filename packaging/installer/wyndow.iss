@@ -12,6 +12,8 @@
 ; Never change: upgrades and winget find the installed copy by it.
 #define Id "{D8FEF3F2-CF85-4A34-A179-29005F50F511}"
 #define Root "..\.."
+; VersionInfoVersion takes only numbers: "1.0.0-rc.1" is 1.0.0 there.
+#define NumericVersion Pos("-", Version) > 0 ? Copy(Version, 1, Pos("-", Version) - 1) : Version
 
 [Setup]
 ; A leading brace is written twice.
@@ -23,7 +25,7 @@ AppPublisher=fmgoliveira
 AppPublisherURL=https://github.com/fmgoliveira/wyndow
 AppSupportURL=https://github.com/fmgoliveira/wyndow/issues
 AppUpdatesURL=https://github.com/fmgoliveira/wyndow/releases
-VersionInfoVersion={#Version}
+VersionInfoVersion={#NumericVersion}
 LicenseFile={#Root}\LICENSE
 SetupIconFile={#Root}\crates\wyndow\assets\wyndow.ico
 UninstallDisplayIcon={app}\wyndow.exe
