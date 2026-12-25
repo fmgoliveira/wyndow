@@ -72,7 +72,7 @@ impl Model {
 
     /// The workspace of the scratchpad `name`, created on first use. `None` if
     /// the config has no such scratchpad.
-    fn ensure_scratchpad(&mut self, name: &str) -> Option<WorkspaceId> {
+    pub(super) fn ensure_scratchpad(&mut self, name: &str) -> Option<WorkspaceId> {
         if let Some(id) = self.scratchpad_by_name(name) {
             return Some(id);
         }

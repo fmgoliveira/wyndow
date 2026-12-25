@@ -30,7 +30,23 @@ jobs:
 
       - name: Budgets
         shell: pwsh
-        run: ./target/release/wyndow-bench.exe all
+        run: ./target/release/wyndow-bench.exe all --ci
+
+      # Every check, the ones that do not gate here included (D55).
+      - name: Table of checks
+        if: always()
+        shell: pwsh
+        run: |
+          $lines = @('| Metric | Measured | Budget | |', '|---|---|---|---|')
+          foreach ($file in Get-ChildItem target/bench/*.json -ErrorAction SilentlyContinue) {
+              foreach ($check in Get-Content $file -Raw | ConvertFrom-Json) {
+                  $mark = if (-not $check.gated) { 'info' } elseif ($check.passed) { 'ok' } else { 'OVER' }
+                  $budget = if ($null -eq $check.budget) { '-' } else { "$($check.budget) $($check.unit)" }
+                  $lines += '| {0} | {1:0.###} {2} | {3} | {4} |' -f $check.name, $check.value, $check.unit, $budget, $mark
+              }
+          }
+          $lines | Add-Content $env:GITHUB_STEP_SUMMARY
+          $lines
 
       - uses: actions/upload-artifact@v7
         if: always()

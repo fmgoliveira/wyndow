@@ -8,7 +8,7 @@ Wyndow is one process with three blocking threads at idle (four while animating)
 |---|---|---|---|
 | `crates/wyndow` | bin `wyndow.exe` | `main`, thread wiring, CLI client (`wyndow command ...`, `wyndow query ...`, `wyndow debug window`) | No |
 | `crates/wyndow-core` | lib | Pure logic, no Win32: `model` (monitors, workspaces, windows, states), `layout` (tree and scroll strip to rects), `config` (types, YAML, GlazeWM shim, validation, schema), `command` (parser and AST), `rules` (window matching), `anim` (curves, springs, timelines), `ipc::proto` (message types) | No |
-| `crates/wyndow-platform` | lib | Every Win32/DWM/COM call behind safe wrappers: `window`, `monitor`, `cursor`, `place`, `cloak`, `restore`, `taskbar`, `hooks`, `wait`, `input`, `shell`, `pipe`, `process`, `trace`, `dwm`, `fs_watch`, `timer`, `composition`, `overlay`, `thumbnail`, `preview`, `overview`, `sign`, `border`, `tray`, `autostart` | Yes, only here |
+| `crates/wyndow-platform` | lib | Every Win32/DWM/COM call behind safe wrappers: `window`, `monitor`, `cursor`, `place`, `cloak`, `restore`, `session`, `taskbar`, `hooks`, `wait`, `input`, `shell`, `pipe`, `process`, `trace`, `dwm`, `fs_watch`, `timer`, `composition`, `overlay`, `thumbnail`, `preview`, `overview`, `sign`, `border`, `tray`, `autostart` | Yes, only here |
 | `crates/wyndow-bench` | bin | Perf harness (T15): spawns test windows, scripts input, writes JSON | Minimal, for test windows |
 
 `wyndow-core` builds and tests on any OS; CI runs everything on `windows-latest`.
@@ -57,11 +57,11 @@ Moves Wyndow caused are recorded (hwnd + target rect + deadline) so their `EVENT
 | Frame clock | `DCompositionWaitForCompositorClock`, `DCompositionGetFrameStatistics` |
 | Config watch | `ReadDirectoryChangesW` (overlapped) on the config's folder |
 | IPC | Named pipe `\\.\pipe\wyndow` (overlapped), WebSocket on `127.0.0.1:6123` via `tungstenite` over a non-blocking socket registered with `WSAEventSelect` |
-| Crash recovery | A 4 KB memory-mapped file `%LOCALAPPDATA%\wyndow\restore.bin` with every cloaked/moved hwnd and its original rect |
+| Crash recovery | A 4 KB memory-mapped file `%LOCALAPPDATA%\wyndow\restore.bin` with every cloaked/moved hwnd and its original rect. A second, 16 KB one, `session.bin`, holds each window's workspace, so a restart puts it back (T42): workspaces and monitors by name hash, windows by handle, process id and start time |
 
 ## Budgets
 
-Every budget is a CI gate from T15 on. Numbers are starting targets: T02/T03 measure the real floor, and budgets are tightened from there, never loosened without an entry in `DECISIONS.md`.
+Every budget is a CI gate from T15 on, except where its row says otherwise (`wyndow-bench --ci`). Numbers are starting targets: T02/T03 measure the real floor, and budgets are tightened from there, never loosened without an entry in `DECISIONS.md`.
 
 | Metric | Budget | How it's measured |
 |---|---|---|
@@ -70,7 +70,8 @@ Every budget is a CI gate from T15 on. Numbers are starting targets: T02/T03 mea
 | Idle RAM | Private working set ≤ 12 MB, commit ≤ 20 MB, with 30 managed windows, no animation devices alive | `GetProcessMemoryInfo` after 60 s idle |
 | RAM while animating | ≤ +25 MB over idle; back to idle ≤ `device_idle_release` + 5 s after the last animation | Same, during and after a scripted burst |
 | Hotkey → first `SetWindowPos` | p99 ≤ 2 ms | Internal trace spans (hook timestamp → issue), 1,000 scripted presses |
-| Window shown → tiled (`settle_ms: 0`) | p99 ≤ 5 ms | Trace spans, a test app opening 200 windows |
+| Window shown → tiled (`settle_ms: 0`) | p99 ≤ 5 ms, on real hardware (`tools/perf.ps1`) | Trace spans, a test app opening 200 windows. CI reports it and does not fail on it: shared runners are too noisy (D55) |
+| Window shown → tiled, median | ≤ 1.5 ms, in CI and on real hardware | The same run (`wyndow-bench open-close`) |
 | Layout compute | ≤ 50 µs for 50 windows | `criterion` bench in `wyndow-core` |
 | Animation frames | ≤ 1 missed frame per 300 at 144 Hz; Animator ≤ 3 % of one core | `DCompositionGetFrameStatistics` + thread CPU time over a scripted 10 s burst (manual run on real hardware) |
 | Startup | All existing windows managed ≤ 150 ms | Trace span `main` → first layout applied |

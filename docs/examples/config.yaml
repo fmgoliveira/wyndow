@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/fmgoliveira/wyndow/main/docs/config.schema.json
 #
-# An example Wyndow config. Copy it to %USERPROFILE%\.config\wyndow\config.yaml
-# and edit it; it is read again when you save. Every key is described in
-# docs/CONFIG_REFERENCE.md.
+# An example Wyndow config. At the first start, with no Wyndow or GlazeWM config,
+# it is written to %USERPROFILE%\.config\wyndow\config.yaml. Edit that file; it
+# is read again when you save. Every key is described in docs/CONFIG_REFERENCE.md.
 #
 # Wyndow has no built-in keybindings: only the ones in this file exist.
 # `lwin` is the left Windows key.

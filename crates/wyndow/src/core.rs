@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Receiver;
 use wyndow_core::bindings::active_table;
 use wyndow_core::command::Command;
+use wyndow_core::config::fallback::{self, Fallback, Notice, summary};
+use wyndow_core::config::path::FirstRun;
 use wyndow_core::config::raw::Toasts;
 use wyndow_core::config::{Commands, Config};
 
@@ -21,6 +23,7 @@ use wyndow_core::model::{
 };
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
+use wyndow_core::session::{self, Session};
 use wyndow_platform::border::Border;
 use wyndow_platform::hooks::Filter;
 use wyndow_platform::input::Input;
@@ -30,6 +33,7 @@ use wyndow_platform::place::Batch;
 use wyndow_platform::preview::{self, Backdrop, Preview, Previews};
 
 use wyndow_platform::restore::Guard;
+use wyndow_platform::session::Record;
 use wyndow_platform::sign::Sign;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::tray::Tray;
@@ -76,6 +80,14 @@ pub struct Core {
     model: Model,
     config_path: PathBuf,
     guard: Guard,
+    /// Which window is on which workspace, for the next start (T42).
+    session: Option<Record>,
+    /// Set once the windows of an earlier run are adopted: not before.
+    recording: bool,
+    /// The last snapshot, its buffers reused.
+    saved: Session,
+    /// The process id and start time of each recorded window.
+    identities: HashMap<Hwnd, Option<(u32, u64)>>,
     effects: Effects,
     motion: Motions,
     /// The next changes happen at once, without animation.
@@ -109,6 +121,12 @@ pub struct Core {
     /// The overlays on screen, and a toast with the time it goes.
     signs: Vec<Sign>,
     toast: Option<(Toast, u64)>,
+    /// Why Wyndow is not running the config file, and the toast saying so,
+    /// which stays under any timed one (T43).
+    notice: Notice,
+    lasting: Option<Toast>,
+    /// Where the last good config is kept.
+    last_good: Option<PathBuf>,
     /// The monitor whose workspaces are previewed, and what is shown of them.
     overview: Option<MonitorId>,
     /// A hold opened it, so its release closes it.
@@ -145,6 +163,7 @@ impl Core {
         config: Arc<Config>,
         config_path: PathBuf,
         guard: Guard,
+        session: Option<Record>,
         filter: Filter,
         outbox: Option<Outbox>,
         timer: Timer,
@@ -159,6 +178,10 @@ impl Core {
             model,
             config_path,
             guard,
+            session,
+            recording: false,
+            saved: Session::default(),
+            identities: HashMap::with_capacity(512),
             effects: Effects::default(),
             motion: Motions::new(),
             instant: false,
@@ -186,6 +209,9 @@ impl Core {
             overview_held: false,
             shown_overview: None,
             toast: None,
+            notice: Notice::default(),
+            lasting: None,
+            last_good: None,
             borders: Vec::new(),
             bordered_focus: None,
             backdrop: None,
@@ -215,28 +241,163 @@ impl Core {
         self.glazewm = Some(outbox);
     }
 
-    /// Manages every window already open, bottom of the z-order first, and lays
-    /// out once.
+    /// How the config loaded at the start, and where to keep the good ones.
+    pub fn started(&mut self, copy: PathBuf, fallback: Option<&(Fallback, Vec<String>)>) {
+        self.last_good = Some(copy);
+        self.notice = Notice::new(fallback);
+        self.sync_lasting();
+    }
+
+    /// What the first run did, in a toast that `overlays.toasts` cannot hide
+    /// (D54). One about a config that could not be written or read stays.
+    pub fn first_run(&mut self, done: &FirstRun, text: String) {
+        let instead = match done {
+            // A config error says more than a failed write (T43).
+            FirstRun::NotCreated { .. } if self.notice.text().is_some() => return,
+            FirstRun::NotCreated { .. } => None,
+            FirstRun::Unreadable { .. } => Some(Fallback::Defaults),
+            _ => return self.time_toast(text, false),
+        };
+        self.notice = Notice::saying(instead, text);
+        self.sync_lasting();
+    }
+
+    /// Running on the built-in defaults because the config is no use.
+    pub fn on_defaults(&self) -> bool {
+        self.notice.on_defaults()
+    }
+
+    pub fn keep_config(&self, text: &str) {
+        if let Some(copy) = &self.last_good
+            && let Err(error) = fallback::keep(copy, text)
+        {
+            log::warn!("{}: {error}", copy.display());
+        }
+    }
+
+    fn sync_lasting(&mut self) {
+        self.lasting = self.notice.text().map(|text| Toast {
+            text: text.to_owned(),
+            error: true,
+        });
+    }
+
+    /// Manages every window already open and lays out once: those of an earlier
+    /// run back on their workspaces, then the rest, bottom of the z-order first.
     pub fn adopt_existing(&mut self) {
         let foreground = window::foreground();
         self.read_cursor();
-        for hwnd in window::enum_top_level().into_iter().rev() {
-            self.try_manage(hwnd, Neighbourhood::Startup);
+        let open = window::enum_top_level();
+        let saved = self.read_session();
+        let restored_focus = saved
+            .as_ref()
+            .is_some_and(|saved| self.model.restore_workspaces(saved));
+        if let Some(saved) = &saved {
+            self.restore_windows(saved);
         }
-        if let Some(id) = self.model.window_by_hwnd(foreground) {
+        for hwnd in open.iter().rev() {
+            self.try_manage(*hwnd, Neighbourhood::Startup);
+        }
+        if saved.is_some() {
+            self.model.order_focus(&open);
+            self.model.finish_restore();
+        }
+        if let Some(id) = self.model.window_by_hwnd(foreground)
+            // The recorded focus wins over a window of another workspace.
+            && (!restored_focus
+                || self.model.windows[id].workspace == self.model.focused_workspace())
+        {
             self.model.focused(id);
+        }
+        if restored_focus && self.model.focused_window().is_some() {
+            self.model.request_focus();
         }
         self.instant = true;
         self.apply();
+        self.recording = true;
+        self.record_session();
         log::info!("managing {} window(s)", self.model.windows.len());
+    }
+
+    /// What an earlier run recorded, unless it is turned off.
+    fn read_session(&mut self) -> Option<Session> {
+        if !self.model.config().general.restore_workspaces {
+            return None;
+        }
+        let saved = self.session.as_mut()?.read();
+        (!saved.is_empty()).then_some(saved)
+    }
+
+    /// Manages the recorded windows that are still the same ones.
+    fn restore_windows(&mut self, saved: &Session) {
+        let identities = &mut self.identities;
+        let found = session::adoptions(&self.model, saved, |hwnd| {
+            if !window::exists(hwnd) {
+                return None;
+            }
+            *identities.entry(hwnd).or_insert_with(|| identity(hwnd))
+        });
+        for adoption in found {
+            self.try_manage(
+                adoption.hwnd,
+                Neighbourhood::Restored {
+                    workspace: adoption.workspace,
+                    floating: adoption.floating,
+                },
+            );
+        }
+    }
+
+    /// Writes what has changed of the record.
+    fn record_session(&mut self) {
+        if !self.recording || self.on_defaults() {
+            return;
+        }
+        let Some(record) = &mut self.session else {
+            return;
+        };
+        if !self.model.config().general.restore_workspaces {
+            record.clear();
+            return;
+        }
+        session::snapshot(&self.model, &mut self.saved);
+        for entry in &mut self.saved.windows {
+            let known = match self.identities.get(&entry.hwnd) {
+                Some(known) => *known,
+                // Asked for after its first placement, not to delay that.
+                None => {
+                    let pending = self
+                        .model
+                        .window_by_hwnd(entry.hwnd)
+                        .is_some_and(|id| self.model.is_pending(id));
+                    if pending {
+                        None
+                    } else {
+                        let found = identity(entry.hwnd);
+                        self.identities.insert(entry.hwnd, found);
+                        found
+                    }
+                }
+            };
+            (entry.pid, entry.started) = known.unwrap_or_default();
+        }
+        record.write(&self.saved);
     }
 
     pub fn run(mut self, messages: &Receiver<Message>) {
         let startup = self.model.config().general.startup_commands.clone();
         self.run_commands(&startup, None);
         self.apply();
+        // For the first run's toast, shown before any message.
+        self.arm_timer();
         while !self.exit {
             let Ok(message) = messages.recv() else { break };
+            if let Message::Event(
+                Event::Shown(hwnd) | Event::Uncloaked(hwnd) | Event::Foreground(hwnd),
+            ) = &message
+            {
+                trace::record(trace::Kind::Received, hwnd.0 as u64);
+            }
             match message {
                 Message::Event(Event::EndSession) => break,
                 Message::Event(event) => self.event(event),
@@ -349,6 +510,11 @@ impl Core {
     }
 
     fn try_manage(&mut self, hwnd: Hwnd, at: Neighbourhood) {
+        self.manage_if_wanted(hwnd, at);
+        trace::record(trace::Kind::Managed, hwnd.0 as u64);
+    }
+
+    fn manage_if_wanted(&mut self, hwnd: Hwnd, at: Neighbourhood) {
         if self.model.paused || self.model.window_by_hwnd(hwnd).is_some() {
             return;
         }
@@ -390,7 +556,7 @@ impl Core {
             class: &new.class,
             title: &new.title,
         };
-        let rules = matching_commands(&config.window_rules, facts);
+        let mut rules = matching_commands(&config.window_rules, facts);
         // Watched either way, so its end is reported.
         self.filter.watch(hwnd);
         let new_to_us = self.seen.insert(hwnd);
@@ -418,6 +584,20 @@ impl Core {
         }
         if !self.guard.manage(hwnd, rect) {
             log::warn!("the restore record is full");
+        }
+        // Back where the user left it: of its rules, only those that do not
+        // move it run, and none runs again later.
+        if matches!(at, Neighbourhood::Restored { .. }) {
+            rules.retain(|(rule, command)| {
+                let runs = matches!(
+                    command,
+                    Command::Ignore | Command::Settle(_) | Command::SetAnimation(_)
+                );
+                if !runs && let Some(window) = self.model.windows.get_mut(id) {
+                    window.done_rules.push(*rule as u16);
+                }
+                runs
+            });
         }
         for (rule, command) in rules {
             self.run_rule(id, rule, command);
@@ -495,6 +675,7 @@ impl Core {
         self.effects.forget(hwnd);
         self.filter.unwatch(hwnd);
         self.placed_at.remove(&hwnd);
+        self.identities.remove(&hwnd);
         self.history.forget(hwnd);
         self.model.unmanage(id);
         self.removed_at = Some(Instant::now());
@@ -1005,14 +1186,19 @@ impl Core {
 
     /// Parses and validates the whole file before swapping it in.
     pub fn reload_config(&mut self) -> Result<(), String> {
-        let loaded = match reload::load(&self.config_path) {
+        let (loaded, text) = match reload::load(&self.config_path) {
             Ok(loaded) => loaded,
             Err(errors) => {
                 self.publish(
                     wyndow_core::ipc::proto::EventName::ConfigReloaded,
                     serde_json::json!({ "ok": false, "errors": errors }),
                 );
-                self.show_toast(summary("Config not reloaded", &errors), true);
+                if self.notice.failed(&errors) {
+                    self.toast = None;
+                    self.sync_lasting();
+                } else {
+                    self.show_toast(summary("Config not reloaded", &errors), true);
+                }
                 return Err(format!(
                     "the config was not reloaded: {}",
                     errors.join("; ")
@@ -1035,6 +1221,11 @@ impl Core {
             serde_json::json!({ "ok": true, "warnings": loaded.warnings }),
         );
         log::info!("config reloaded");
+        self.notice.clear();
+        self.sync_lasting();
+        // A toast about the error must not outlive it, whatever follows.
+        self.toast = None;
+        self.keep_config(&text);
         if loaded.warnings.is_empty() {
             self.show_toast("Config reloaded".into(), false);
         } else {
@@ -1203,6 +1394,7 @@ impl Core {
             self.tray_paused = self.model.paused;
             self.tray.set_paused(self.tray_paused);
         }
+        self.record_session();
     }
 
     /// Brings the thick borders up to date (T35). Nothing at all with the
@@ -1238,7 +1430,8 @@ impl Core {
 
     /// Brings the presel indicator, resize guide, pill and toast up to date.
     fn sync_signs(&mut self) {
-        let toast = self.toast.as_ref().map(|(toast, _)| toast);
+        let timed = self.toast.as_ref().map(|(toast, _)| toast);
+        let toast = timed.or(self.lasting.as_ref());
         let wanted = overlays::wanted(&self.model, &self.binding_modes, toast, self.insert_preview);
         if wanted != self.signs {
             self.previews.signs(wanted.clone());
@@ -1254,9 +1447,13 @@ impl Core {
             Toasts::Errors => error,
             Toasts::None => false,
         };
-        if !wanted {
-            return;
+        if wanted {
+            self.time_toast(text, error);
         }
+    }
+
+    /// Shows a message for the toast's time, whatever `overlays.toasts` says.
+    fn time_toast(&mut self, text: String, error: bool) {
         let timeout = self.model.config().theme.toast_timeout;
         let until = self.now() + u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
         self.toast = Some((Toast { text, error }, until));
@@ -1421,15 +1618,6 @@ impl Core {
     }
 }
 
-/// A toast's one line: the first of the messages, and how many more.
-fn summary(what: &str, messages: &[String]) -> String {
-    match messages {
-        [] => what.to_owned(),
-        [only] => format!("{what}: {only}"),
-        [first, rest @ ..] => format!("{what}: {first} (+{} more)", rest.len()),
-    }
-}
-
 /// Applies the batch, noting the moves it had to correct.
 fn flush(batch: &mut Batch, filter: &Filter, placed: &mut [(Hwnd, Rect, Rect)]) {
     batch.apply(|corrected| {
@@ -1449,6 +1637,11 @@ fn open_file(path: &std::path::Path) {
     {
         log::warn!("cannot open {file}: {error}");
     }
+}
+
+fn identity(hwnd: Hwnd) -> Option<(u32, u64)> {
+    let pid = window::process_id(hwnd);
+    Some((pid, window::process_start_time(pid)?))
 }
 
 pub fn shell_exec(line: &str) {

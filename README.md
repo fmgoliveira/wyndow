@@ -81,12 +81,7 @@ Wyndow reads `%USERPROFILE%\.config\wyndow\config.yaml`.
 
 **Coming from GlazeWM:** quit GlazeWM and start Wyndow. On the first start it copies `%USERPROFILE%\.glzr\glazewm\config.yaml` to its own path. GlazeWM's file is never written to.
 
-**Starting fresh:** there are **no built-in keybindings**, so put a config in place first. This fetches the [example config](docs/examples/config.yaml):
-
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\wyndow" | Out-Null
-Invoke-WebRequest https://raw.githubusercontent.com/fmgoliveira/wyndow/main/docs/examples/config.yaml -OutFile "$env:USERPROFILE\.config\wyndow\config.yaml"
-```
+**Starting fresh:** just run Wyndow. With no config it writes the [example config](docs/examples/config.yaml) to `%USERPROFILE%\.config\wyndow\config.yaml`, keybindings included, and says so in a toast. Edit that file; it is read again when you save.
 
 ### 3. Run
 
@@ -122,6 +117,7 @@ These come from the [example config](docs/examples/config.yaml). Change them as 
 - [Configuration reference](docs/CONFIG_REFERENCE.md): every key, its default and an example, and every command.
 - [JSON Schema](docs/config.schema.json): for completion in your editor. The example config already points to it.
 - `--config <path>` or the `WYNDOW_CONFIG` variable use another file.
+- [The 1.x promise](docs/STABILITY.md): what will not break between 1.0.0 and 2.0.
 
 ## Command line
 
@@ -133,6 +129,7 @@ wyndow subscribe <event...>
 wyndow debug window [--hwnd <n>] # why a window is or is not managed
 wyndow recover                   # show windows left hidden by a killed instance
 wyndow schema                    # print the config's JSON Schema
+wyndow --version                 # or -V
 ```
 
 `wyndow.exe` has no console of its own, so PowerShell only waits for its output when it is used: `wyndow query windows | Out-String`. The protocol is in [docs/IPC.md](docs/IPC.md).
@@ -143,6 +140,7 @@ The log is `%LOCALAPPDATA%\wyndow\wyndow.log`. Start with `--verbose` for more.
 
 | Problem | What to do |
 |---|---|
+| Wyndow starts with a config error | It runs on the last config that loaded, or on the defaults (no keybindings; the tray menu works). The toast and the log name the mistake. Save a fixed file and the toast goes. |
 | A window is not tiled, or tiles badly | Put the cursor over it and run `wyndow debug window \| Out-String`. The reply names the rule or reason. |
 | Windows are missing after Wyndow was killed | Run `wyndow recover`. Starting Wyndow again does the same. |
 | A launcher bound to the Windows key misbehaves (for example `Win` + arrow opens it) | Start it after Wyndow, for example from `general.startup_commands`, so that Wyndow's keyboard hook comes first. |
@@ -150,8 +148,8 @@ The log is `%LOCALAPPDATA%\wyndow\wyndow.log`. Start with `--verbose` for more.
 
 ## Known limitations
 
-- **Windows running as administrator are not managed.** Wyndow runs without elevation and Windows does not let it move them. They are left alone and logged once. Whether to offer an elevated start is not decided.
-- **One performance budget is not met reliably:** the 99th percentile of the time from a window appearing to it being tiled has measured 4.5 to 8.5 ms against a budget of 5 ms, so the *Perf budgets* workflow sometimes fails.
+- **Windows running as administrator are not managed.** Wyndow runs without elevation and Windows does not let it move them. They are left alone and logged once, and shortcuts may not work while one of them has the focus. Whether to offer an elevated start is not decided.
+- **One performance budget is not met reliably:** the 99th percentile of the time from a window appearing to it being tiled has a budget of 5 ms. On the development laptop three runs gave 14.8, 3.4 and 0.7 ms, while the median stayed near 0.5 ms. A busy PC can delay the odd window by a frame.
 - **Limited hardware testing.** Wyndow is developed and measured mainly on one laptop. Unusual multi-monitor and mixed-scaling setups are the likeliest place for bugs.
 - **The GlazeWM IPC is a subset.** Only what Nutch uses is served; other GlazeWM clients, such as full-featured bars, may not work.
 - **Config differences from GlazeWM:** windows are always hidden by cloaking (`hide_method: hide` is treated as `cloak`), and a `regex` that is not a valid regular expression never matches. Regexes are ASCII-only for classes such as `\w`.

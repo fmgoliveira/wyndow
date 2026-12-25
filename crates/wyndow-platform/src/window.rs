@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+    GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -74,6 +74,17 @@ pub fn process_id(hwnd: Hwnd) -> u32 {
     // SAFETY: the out pointer is a local.
     unsafe { GetWindowThreadProcessId(raw(hwnd), Some(&mut pid)) };
     pid
+}
+
+/// When a process began, to tell it from a later one with its id.
+pub fn process_start_time(pid: u32) -> Option<u64> {
+    let process = Process::open(pid)?;
+    let mut created = FILETIME::default();
+    let (mut exited, mut kernel, mut user) = Default::default();
+    // SAFETY: a valid handle and four local out pointers.
+    unsafe { GetProcessTimes(process.0, &mut created, &mut exited, &mut kernel, &mut user) }
+        .ok()?;
+    Some(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
 }
 
 struct Process(HANDLE);

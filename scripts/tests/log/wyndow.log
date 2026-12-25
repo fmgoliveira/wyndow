@@ -1,0 +1,5 @@
+2026-12-02 08:00:00.000 INFO  wyndow: wyndow 1.0.0-rc.1 starting
+2026-12-02 08:00:00.100 WARN  wyndow_platform::restore: restored 2 window(s) left hidden by an earlier run
+2026-12-02 08:00:01.000 WARN  wyndow::core: window 0x3c4d did not move
+2026-12-02 08:00:02.000 DEBUG wyndow::core: managed "My secret title"
+2026-12-02 08:00:03.000 INFO  wyndow::core: config reloaded

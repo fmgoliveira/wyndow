@@ -14,6 +14,7 @@ mod monitors;
 mod pending;
 mod scratchpad;
 mod scroll;
+mod session;
 mod sync;
 mod tree_ops;
 mod workspaces;

@@ -153,7 +153,7 @@ impl Model {
         self.set_layout(workspace, layout);
     }
 
-    fn set_layout(&mut self, workspace: WorkspaceId, layout: WorkspaceLayout) {
+    pub(super) fn set_layout(&mut self, workspace: WorkspaceId, layout: WorkspaceLayout) {
         if self.workspaces[workspace].tiling.kind() == layout {
             return;
         }

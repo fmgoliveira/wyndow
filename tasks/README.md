@@ -40,5 +40,13 @@ Each `Txx.md` has a matching GitHub issue titled `Txx · <title>`. Work them in 
 | T34 | `wyndow debug window` | 6 | cli | T13, T16 |
 | T35 | Thick borders (opt-in) | 6 | render | T32 |
 | T36 | Mouse drag to re-insert tiled windows | 6 | core | T32 |
+| T37–T41 | Niri-style workspaces | 7 | core, render | see each file |
+| T42–T47 | The 1.0.0 fixes, see [RELEASE_1_0.md](RELEASE_1_0.md) | 1.0.0 | several | see the plan |
+| T48 | Interactive overview | later | core, render | T40, T41 |
+| T49 | Sticky floating windows | later | core | T12, T27 |
+| T50 | Bind workspaces to monitors by name | later | core, platform | T18 |
+| T51 | Touchpad gestures that follow the fingers | later | platform, render | T24, T27, T31 |
 
-Not scheduled: settings app (P6), tray icon (P5), elevated launch (P3).
+T42 to T47 have no issues: they land together in one pull request.
+
+Not scheduled: settings app (P6), elevated launch (P3).

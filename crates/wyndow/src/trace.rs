@@ -38,6 +38,8 @@ mod disabled {
         Place,
         Event,
         Go,
+        Received,
+        Managed,
     }
 
     #[inline(always)]

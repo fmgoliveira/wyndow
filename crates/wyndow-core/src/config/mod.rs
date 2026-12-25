@@ -1,6 +1,7 @@
 //! Loading `config.yaml`: parse the whole file, validate it, and only then hand
 //! out a [`Config`] (D12). The raw key types are in [`raw`].
 
+pub mod fallback;
 pub mod path;
 pub mod raw;
 pub mod schema;
@@ -61,6 +62,7 @@ pub struct General {
     pub cursor_jump_trigger: raw::CursorJumpTrigger,
     pub show_all_in_taskbar: bool,
     pub hold_duration_ms: u32,
+    pub restore_workspaces: bool,
 }
 
 #[derive(Debug)]
@@ -418,6 +420,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         cursor_jump_trigger: raw.general.cursor_jump.trigger,
         show_all_in_taskbar: raw.general.show_all_in_taskbar,
         hold_duration_ms: raw.general.hold_duration_ms,
+        restore_workspaces: raw.general.restore_workspaces,
     };
 
     compiler.unique("workspaces", raw.workspaces.iter().map(|w| w.name.as_str()));
