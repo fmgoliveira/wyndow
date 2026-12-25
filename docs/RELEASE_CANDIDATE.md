@@ -2,11 +2,11 @@
 
 ## Before the first candidate: the owner's part
 
-1. **winget token.** [Fork winget-pkgs](https://github.com/microsoft/winget-pkgs/fork). [Create a classic token](https://github.com/settings/tokens/new?scopes=public_repo&description=wyndow-winget) with only `public_repo`, expiring in 90 days or more. [Add it as an Actions secret](https://github.com/fmgoliveira/wyndow/settings/secrets/actions/new) named `WINGET_TOKEN`.
+1. **komac**, for submitting 1.0.0 to winget from your PC. Run `winget install RussellBanks.Komac`. [Create a classic token](https://github.com/settings/tokens/new?scopes=public_repo&description=komac) with only `public_repo`, then store it on the PC with `komac token update`. Nothing goes into the repository.
 2. **Security reports.** [Security settings](https://github.com/fmgoliveira/wyndow/settings/security_analysis): enable **Private vulnerability reporting**.
 3. **One measurement**, about 5 minutes with GlazeWM and Wyndow closed and hands off the keyboard and mouse. In the checkout: `pwsh tools/perf.ps1 -Only open-close`.
 
-Candidates do not need the token; 1.0.0 does.
+Candidates do not go to winget, so step 1 can wait until 1.0.0.
 
 ## Cut a candidate
 
@@ -48,4 +48,4 @@ Once a week run `pwsh scripts/rc-report.ps1` and post its output. It reads the l
 
 - A fix that changes the program means `rc.2`, and **one more week** from there. A fix in the documents does not.
 - Release 1.0.0 when two weeks have passed since `rc.1`, one week since the last candidate, nothing in the table stops it, and the measurement above is within 5 ms.
-- Then set the version to `1.0.0`, date the changelog, tag `v1.0.0`, and follow the winget pull request: the first one is reviewed by hand and asks for Microsoft's contributor agreement. Add `winget install fmgoliveira.Wyndow` to the README once it is merged.
+- Then set the version to `1.0.0`, date the changelog, tag `v1.0.0`, wait for the Release workflow, and run `.\scripts\winget-submit.ps1`. Follow the pull request it opens: the first one is reviewed by hand and asks for Microsoft's contributor agreement. Add `winget install fmgoliveira.Wyndow` to the README once it is merged.
