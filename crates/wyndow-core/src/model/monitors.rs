@@ -187,7 +187,7 @@ impl Model {
         true
     }
 
-    fn primary_monitor(&self) -> Option<MonitorId> {
+    pub(super) fn primary_monitor(&self) -> Option<MonitorId> {
         self.monitor_order
             .iter()
             .copied()

@@ -19,6 +19,7 @@ pub mod place;
 pub mod preview;
 pub mod process;
 pub mod restore;
+pub mod session;
 pub mod shell;
 pub mod sign;
 pub mod socket;

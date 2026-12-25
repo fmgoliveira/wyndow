@@ -35,7 +35,7 @@ use wyndow_platform::input::{Fired, Input};
 use wyndow_platform::preview::Previews;
 use wyndow_platform::timer::Timer;
 use wyndow_platform::tray::Tray;
-use wyndow_platform::{fs_watch, monitor, pipe, process, restore, socket, wait, window};
+use wyndow_platform::{fs_watch, monitor, pipe, process, restore, session, socket, wait, window};
 
 use crate::animator::Animator;
 use crate::core::{Core, Message};
@@ -315,6 +315,9 @@ fn run(options: Options) -> ExitCode {
         let _ = restore::restore_all(&for_interrupt);
     });
 
+    // Which window was on which workspace (T42). Mapped when first used.
+    let session = session::default_path().map(session::Record::new);
+
     let (config, config_path) = match load_config(options.config) {
         Ok(loaded) => loaded,
         Err(error) => return fail(&error),
@@ -359,6 +362,7 @@ fn run(options: Options) -> ExitCode {
         config.clone(),
         config_path,
         guard,
+        session,
         filter,
         outbox,
         timer,

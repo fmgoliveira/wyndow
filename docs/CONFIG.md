@@ -18,6 +18,7 @@ Everything in `docs/reference/glazewm-config.yaml` must load and behave as in Gl
 | `general.focus_follows_cursor` | Supported | Uses the Events thread's existing hooks; no polling (T12) |
 | `general.toggle_workspace_on_refocus` | Supported | |
 | `general.cursor_jump.enabled`, `.trigger` | Supported | `monitor_focus` / `window_focus` |
+| `general.restore_workspaces` | Supported (Wyndow key) | Default `true`: after any restart, open windows go back to their workspaces (T42, D52). `false` turns it off and clears the record |
 | `general.hide_method` | Supported | `cloak`; `hide` accepted, treated as `cloak`, warning |
 | `general.show_all_in_taskbar` | Supported | `true`: cloaked windows stay in the taskbar; `false`: their buttons are removed with `ITaskbarList` while hidden (D29) |
 | `gaps.scale_with_dpi`, `inner_gap`, `outer_gap` | Supported | Feed `gap.*` tokens |
