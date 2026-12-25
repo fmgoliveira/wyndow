@@ -46,18 +46,6 @@ jobs:
       - name: Startup failures on the desktop
         run: cargo test --release -p wyndow --test startup -- --ignored --nocapture
 
-      - name: TEMPORARY dump of the first-run toast
-        if: always()
-        shell: powershell
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          $all = [System.Drawing.Bitmap]::new("$PWD/target/startup/toast-first-run.png")
-          $w = [Math]::Min(900, $all.Width); $h = [Math]::Min(220, $all.Height)
-          $part = $all.Clone([System.Drawing.Rectangle]::new($all.Width - $w, $all.Height - $h, $w, $h), $all.PixelFormat)
-          $stream = [System.IO.MemoryStream]::new()
-          $part.Save($stream, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-          "SHOT:" + [Convert]::ToBase64String($stream.ToArray())
-
       - uses: actions/upload-artifact@v7
         if: always()
         with:
