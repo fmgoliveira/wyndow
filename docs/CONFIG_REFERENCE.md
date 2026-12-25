@@ -27,7 +27,7 @@ The format is YAML. Every key is optional unless it says otherwise, and an empty
 
 - The file is read again when you save it, with `wm-reload-config`, or from the tray menu. `ipc` changes need a restart.
 - An unknown key is ignored with a warning, shown in a toast.
-- An invalid value rejects the whole file: at startup Wyndow exits with the error, and on a reload it keeps the old config and shows a toast.
+- An invalid value rejects the whole file. On a reload Wyndow keeps the old config and shows a toast. At startup it uses the last config that loaded, or the built-in defaults if there is none, and a toast stays until you save a config that loads. The defaults have no keybindings, but the tray menu works.
 
 Value syntaxes used below:
 
@@ -52,6 +52,9 @@ Value syntaxes used below:
 | `hide_method` | `cloak` | How windows of other workspaces are hidden. `hide` is accepted and treated as `cloak`, with a warning |
 | `show_all_in_taskbar` | `false` | `true` keeps the taskbar buttons of hidden windows |
 | `hold_duration_ms` | `300` | How long a `..` binding is held when it names no duration |
+| `restore_workspaces` | `true` | After any restart, windows that are still open go back to their workspaces |
+
+With `restore_workspaces`, each monitor shows the workspace it showed before, with the layout kind `toggle-layout` gave it (otherwise the config's), and tiles return in the same order. Split directions, ratios, stacked columns and column widths are not kept. Floating windows stay where they are, and scratchpad windows go back into their scratchpad. `false` turns this off and clears what was recorded.
 
 ```yaml
 general:

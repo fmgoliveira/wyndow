@@ -3,8 +3,7 @@
 ## Before the first candidate: the owner's part
 
 1. **komac**, for submitting 1.0.0 to winget from your PC. Run `winget install RussellBanks.Komac`. [Create a classic token](https://github.com/settings/tokens/new?scopes=public_repo&description=komac) with only `public_repo`, then store it on the PC with `komac token update`. Nothing goes into the repository.
-2. **Security reports.** [Security settings](https://github.com/fmgoliveira/wyndow/settings/security_analysis): enable **Private vulnerability reporting**.
-3. **One measurement**, about 5 minutes with GlazeWM and Wyndow closed and hands off the keyboard and mouse. In the checkout: `pwsh tools/perf.ps1 -Only open-close`.
+2. **One measurement**, about 5 minutes with GlazeWM and Wyndow closed and hands off the keyboard and mouse. In the checkout: `pwsh tools/perf.ps1 -Only open-close`.
 
 Candidates do not go to winget, so step 1 can wait until 1.0.0.
 

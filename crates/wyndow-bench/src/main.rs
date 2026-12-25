@@ -8,6 +8,7 @@
 mod anim;
 mod daily;
 mod m5;
+mod restart;
 mod screen;
 mod system;
 mod windows;
@@ -24,7 +25,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|startup|layout|all] [--idle-seconds <n>] [--ci]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|startup|layout|all] [--idle-seconds <n>] [--ci]";
 
 const CONFIG: &str = r#"
 general:
@@ -142,7 +143,21 @@ impl Wm {
         Wm::start_with(CONFIG)
     }
 
+    /// With nothing recorded by an earlier run (T42): a scenario must not get
+    /// the workspaces and layouts another one left.
     fn start_with(yaml: &str) -> Result<Wm, String> {
+        if let Some(record) = wyndow_platform::session::default_path() {
+            match fs::remove_file(&record) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", record.display())),
+            }
+        }
+        Wm::resume_with(yaml)
+    }
+
+    /// As [`Wm::start_with`], keeping what the last run recorded.
+    fn resume_with(yaml: &str) -> Result<Wm, String> {
         let exe = exe_dir()?.join("wyndow.exe");
         if !exe.is_file() {
             return Err(format!(
@@ -680,7 +695,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .ok_or(USAGE)?;
             }
             name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle"
-            | "daily" | "anim" | "m5" | "all") => {
+            | "daily" | "anim" | "m5" | "restart" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -697,6 +712,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
         "daily",
         "anim",
         "m5",
+        "restart",
         "idle",
     ] {
         if what != "all" && what != name {
@@ -712,6 +728,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "daily" => daily::run()?,
             "anim" => anim::run()?,
             "m5" => m5::run()?,
+            "restart" => restart::run()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks, ci)?;

@@ -6,7 +6,8 @@ Submits a published Wyndow release to winget with komac.
 Fills the manifests in packaging/winget for the release, validates them and
 hands them to `komac submit`, which shows them and asks before opening the pull
 request on microsoft/winget-pkgs. Needs komac with a GitHub token
-(`komac token update`, a classic token with the public_repo scope).
+(`komac token update`, a classic token with the public_repo scope), or in
+GITHUB_TOKEN. Pre-releases (a version with a "-") do not go to winget (D39).
 
 .EXAMPLE
 .\scripts\winget-submit.ps1
@@ -22,14 +23,25 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
+function Assert-NotPreRelease([string]$Value) {
+    if ($Value.Contains('-')) { throw "$Value is a pre-release, which does not go to winget" }
+}
+Assert-NotPreRelease $Version
+
 if (-not (Get-Command komac -ErrorAction SilentlyContinue)) {
     throw 'komac is not installed: winget install RussellBanks.Komac'
+}
+# `komac token update` keeps it in the Windows Credential Manager.
+if (-not $env:GITHUB_TOKEN -and
+    -not (cmdkey /list | Select-String -SimpleMatch 'target=github-access-token.komac')) {
+    throw 'komac has no GitHub token: run `komac token update` (a classic token with the public_repo scope)'
 }
 
 $api = 'https://api.github.com/repos/fmgoliveira/wyndow/releases'
 $which = if ($Version) { "tags/v$Version" } else { 'latest' }
 $release = Invoke-RestMethod "$api/$which"
 $Version = $release.tag_name -replace '^v'
+Assert-NotPreRelease $Version
 
 $name = "wyndow-$Version-x64-setup.exe"
 $asset = $release.assets | Where-Object name -eq $name

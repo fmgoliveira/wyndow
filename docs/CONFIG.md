@@ -6,7 +6,7 @@ Path: D13. Format: YAML. The JSON Schema is generated from the Rust types (`carg
 
 The file is read again about 100 ms after it is saved (also by editors that save by renaming), and on `wm-reload-config`; `config_reload_commands` run after each successful reload. `ipc` changes need a restart.
 
-Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, a toast) and ignored. Invalid values → the whole load fails; at startup Wyndow exits with the error, on hot reload it keeps the old config.
+Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, a toast) and ignored. Invalid values → the whole load fails; at startup Wyndow runs on the last config that loaded, or on the built-in defaults if there is none (no keybindings; the tray menu works), and a toast says so until a config loads, whatever `overlays.toasts` says. On hot reload it keeps the old config. The last good copy is `%LOCALAPPDATA%\wyndow\last-good-<hash of the config's path>.yaml`. A failure with nothing to fall back to is logged, and shown in a message box when nothing reads stderr.
 
 ## GlazeWM keys
 
@@ -18,6 +18,7 @@ Everything in `docs/reference/glazewm-config.yaml` must load and behave as in Gl
 | `general.focus_follows_cursor` | Supported | Uses the Events thread's existing hooks; no polling (T12) |
 | `general.toggle_workspace_on_refocus` | Supported | |
 | `general.cursor_jump.enabled`, `.trigger` | Supported | `monitor_focus` / `window_focus` |
+| `general.restore_workspaces` | Supported (Wyndow key) | Default `true`: after any restart, open windows go back to their workspaces (T42, D52). `false` turns it off and clears the record |
 | `general.hide_method` | Supported | `cloak`; `hide` accepted, treated as `cloak`, warning |
 | `general.show_all_in_taskbar` | Supported | `true`: cloaked windows stay in the taskbar; `false`: their buttons are removed with `ITaskbarList` while hidden (D29) |
 | `gaps.scale_with_dpi`, `inner_gap`, `outer_gap` | Supported | Feed `gap.*` tokens |

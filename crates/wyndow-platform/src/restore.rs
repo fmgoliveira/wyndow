@@ -87,13 +87,14 @@ pub fn default_path() -> Option<PathBuf> {
         .map(|folder| PathBuf::from(folder).join("wyndow").join("restore.bin"))
 }
 
-struct Mapping {
+pub(crate) struct Mapping {
     mapping: HANDLE,
-    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    pub(crate) view: MEMORY_MAPPED_VIEW_ADDRESS,
 }
 
 impl Mapping {
-    fn open(path: &Path) -> io::Result<Mapping> {
+    /// Maps `size` bytes of the file, zeroed unless it starts with `magic`.
+    pub(crate) fn open(path: &Path, size: usize, magic: u32) -> io::Result<Mapping> {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -103,8 +104,8 @@ impl Mapping {
             .create(true)
             .truncate(false)
             .open(path)?;
-        if file.metadata()?.len() < SIZE as u64 {
-            file.set_len(SIZE as u64)?;
+        if file.metadata()?.len() < size as u64 {
+            file.set_len(size as u64)?;
         }
         // SAFETY: the file handle is valid; the mapping keeps the file open
         // after `file` is dropped.
@@ -114,19 +115,19 @@ impl Mapping {
                 None,
                 PAGE_READWRITE,
                 0,
-                SIZE as u32,
+                size as u32,
                 None,
             )?;
-            let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, SIZE);
+            let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size);
             if view.Value.is_null() {
                 let error = io::Error::last_os_error();
                 let _ = CloseHandle(mapping);
                 return Err(error);
             }
             let this = Mapping { mapping, view };
-            if this.magic().load(Ordering::Relaxed) != MAGIC {
-                std::ptr::write_bytes(view.Value.cast::<u8>(), 0, SIZE);
-                this.magic().store(MAGIC, Ordering::Release);
+            if this.magic().load(Ordering::Relaxed) != magic {
+                std::ptr::write_bytes(view.Value.cast::<u8>(), 0, size);
+                this.magic().store(magic, Ordering::Release);
             }
             Ok(this)
         }
@@ -220,7 +221,7 @@ impl Guard {
             log::warn!("restored {recovered} window(s) left hidden by an earlier run");
         }
         Ok(Guard {
-            mapping: Mapping::open(path)?,
+            mapping: Mapping::open(path, SIZE, MAGIC)?,
             slots: HashMap::new(),
             hide_from_taskbar: false,
         })
@@ -421,7 +422,7 @@ impl Guard {
 
 /// Every entry of the record at `path`.
 pub fn entries(path: &Path) -> io::Result<Vec<Entry>> {
-    Ok(Mapping::open(path)?
+    Ok(Mapping::open(path, SIZE, MAGIC)?
         .entries()
         .map(|(_, entry)| entry)
         .collect())
@@ -431,7 +432,7 @@ pub fn entries(path: &Path) -> io::Result<Vec<Entry>> {
 /// clears the record. Safe to call from a panic hook, on any thread. Returns how
 /// many windows were shown.
 pub fn restore_all(path: &Path) -> io::Result<usize> {
-    let mapping = Mapping::open(path)?;
+    let mapping = Mapping::open(path, SIZE, MAGIC)?;
     let mut restored = 0;
     for (index, entry) in mapping.entries() {
         // A handle can be reused: the process must still be the same.
