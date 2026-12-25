@@ -149,7 +149,7 @@ The log is `%LOCALAPPDATA%\wyndow\wyndow.log`. Start with `--verbose` for more.
 ## Known limitations
 
 - **Windows running as administrator are not managed.** Wyndow runs without elevation and Windows does not let it move them. They are left alone and logged once, and shortcuts may not work while one of them has the focus. Whether to offer an elevated start is not decided.
-- **One performance budget is not met reliably:** the 99th percentile of the time from a window appearing to it being tiled has measured 4.5 to 8.5 ms against a budget of 5 ms, so the *Perf budgets* workflow sometimes fails.
+- **One performance budget is not met reliably:** the 99th percentile of the time from a window appearing to it being tiled has a budget of 5 ms. On the development laptop three runs gave 14.8, 3.4 and 0.7 ms, while the median stayed near 0.5 ms. A busy PC can delay the odd window by a frame.
 - **Limited hardware testing.** Wyndow is developed and measured mainly on one laptop. Unusual multi-monitor and mixed-scaling setups are the likeliest place for bugs.
 - **The GlazeWM IPC is a subset.** Only what Nutch uses is served; other GlazeWM clients, such as full-featured bars, may not work.
 - **Config differences from GlazeWM:** windows are always hidden by cloaking (`hide_method: hide` is treated as `cloak`), and a `regex` that is not a valid regular expression never matches. Regexes are ASCII-only for classes such as `\w`.

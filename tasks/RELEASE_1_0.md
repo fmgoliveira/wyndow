@@ -43,7 +43,7 @@ Six fixes (T42 to T47), one pull request, then a release candidate ([docs/RELEAS
 | Shown-to-tiled p99 on real hardware (T46) | no | no, too noisy | yes, once, about 5 minutes |
 | How the startup toast and first run look | no | screenshot only | glance during the release candidate |
 
-CI normally runs only on `main` and on pull requests. On the integration branch `ci.yml` and `perf.yml` also run on `claude/**` pushes, so each task branch gets Windows CI. The owner removes that before the pull request is merged.
+CI normally runs only on `main` and on pull requests. On the integration branch `ci.yml` and `perf.yml` also ran on `claude/**` pushes, so each task branch got Windows CI. The owner removed that when opening the pull request.
 
 No task may ask Francisco to test anything by hand. If something cannot be automated, say so in the report.
 

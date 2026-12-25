@@ -14,7 +14,7 @@ For 1.0.0, follow [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md): release candidat
 ## Each release
 
 1. Set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and give the version's heading in `CHANGELOG.md` its date.
-2. Merge to `main` and wait for CI.
+2. Merge to `main` and wait for CI. If the program changed, also run `pwsh tools/perf.ps1 -Only open-close` on a real PC with Wyndow closed: CI only reports the 99th percentile it checks (D55).
 3. Optionally, run the **Release** workflow by hand: it builds and tests the installer without publishing.
 4. Tag and push:
 
