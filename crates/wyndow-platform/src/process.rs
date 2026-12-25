@@ -8,15 +8,17 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, SYSTEMTIME, WPARAM,
 };
 use windows::Win32::System::Console::{
-    ATTACH_PARENT_PROCESS, AttachConsole, SetConsoleCtrlHandler,
+    ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, SetConsoleCtrlHandler,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
     THREAD_PRIORITY_ABOVE_NORMAL,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
-use windows::core::{BOOL, w};
+use windows::Win32::UI::WindowsAndMessaging::{
+    MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW, PostThreadMessageW, WM_QUIT,
+};
+use windows::core::{BOOL, HSTRING, w};
 
 /// Holds the named mutex that marks the running instance (D23).
 pub struct Instance(HANDLE);
@@ -45,6 +47,20 @@ pub fn single_instance() -> Option<Instance> {
 pub fn attach_parent_console() {
     // SAFETY: no pointers. Failure means there is no parent console.
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// Whether anything can read stderr: a console, a pipe, a file or the null
+/// device. A GUI process started from Explorer or at login has none.
+pub fn has_stderr() -> bool {
+    // SAFETY: no pointers; the handle is only compared.
+    unsafe { GetStdHandle(STD_ERROR_HANDLE) }.is_ok_and(|handle| !handle.is_invalid())
+}
+
+/// An error box titled `Wyndow`. Returns when it is closed.
+pub fn error_box(text: &str) {
+    let text = HSTRING::from(text);
+    // SAFETY: both strings outlive the call; there is no owner window.
+    unsafe { MessageBoxW(None, &text, w!("Wyndow"), MB_ICONERROR | MB_SETFOREGROUND) };
 }
 
 static ON_INTERRUPT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();

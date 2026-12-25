@@ -6,8 +6,12 @@ use std::path::Path;
 use wyndow_core::config::{self, Loaded};
 
 /// One message per problem, each naming its key path.
-pub fn load(path: &Path) -> Result<Loaded, Vec<String>> {
+/// Also returns the text, to keep as the last good copy (T43).
+pub fn load(path: &Path) -> Result<(Loaded, String), Vec<String>> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| vec![format!("{}: {error}", path.display())])?;
-    config::load(&text).map_err(|error| error.errors.iter().map(ToString::to_string).collect())
+    match config::load(&text) {
+        Ok(loaded) => Ok((loaded, text)),
+        Err(error) => Err(error.errors.iter().map(ToString::to_string).collect()),
+    }
 }
