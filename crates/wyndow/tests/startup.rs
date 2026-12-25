@@ -1,5 +1,5 @@
-//! T43 on a real desktop: a broken config at start, the toast, the fix, and the
-//! message box. Run with `--ignored`, with no other window manager running.
+//! T43 and T44 on a real desktop: the first run, a broken config at start, the
+//! toast, the fix, and the message box. Run with `--ignored`, with no other window manager running.
 //! Pictures go to `target/startup`.
 
 #![cfg(windows)]
@@ -160,10 +160,37 @@ fn message_box() -> Option<Hwnd> {
     })
 }
 
+/// An empty user folder gets the example config, and a toast says so.
+fn first_run() {
+    let home = Home {
+        root: std::env::temp_dir().join(format!("wyndow-first-{}", std::process::id())),
+    };
+    let _ = fs::remove_dir_all(&home.root);
+    fs::create_dir_all(&home.root).unwrap();
+    let running = home.start();
+    let written = fs::read_to_string(home.config()).unwrap();
+    assert_eq!(written, wyndow_core::config::path::EXAMPLE);
+    within("first-run toast", || running.toasts() == 1);
+    shot("toast-first-run");
+    // Only the example has a workspace 9.
+    let status = home
+        .command()
+        .args(["command", "focus", "--workspace", "9"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(home.has_workspace("9"));
+    // The timed toast goes by itself.
+    within("toast to go", || running.toasts() == 0);
+    running.exit();
+    fs::remove_dir_all(&home.root).unwrap();
+}
+
 /// One test: the manager is single-instance and its pipe has one name.
 #[test]
 #[ignore = "starts the window manager on the desktop"]
-fn broken_config_and_message_box() {
+fn first_run_broken_config_and_message_box() {
+    first_run();
     let home = Home {
         root: std::env::temp_dir().join(format!("wyndow-startup-{}", std::process::id())),
     };

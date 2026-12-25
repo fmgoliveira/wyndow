@@ -80,23 +80,29 @@ pub fn summary(what: &str, messages: &[String]) -> String {
     }
 }
 
-/// The toast that stands from a failed start until a config loads.
+/// The toast that stands from a failed start until a config loads. It has no
+/// `Fallback` when what runs is a text that could not be written (T44).
 #[derive(Debug, Default)]
-pub struct Notice(Option<(Fallback, String)>);
+pub struct Notice(Option<(Option<Fallback>, String)>);
 
 impl Notice {
     pub fn new(fallback: Option<&(Fallback, Vec<String>)>) -> Notice {
-        Notice(fallback.map(|(fallback, errors)| (*fallback, text(*fallback, errors))))
+        Notice(fallback.map(|(fallback, errors)| (Some(*fallback), text(*fallback, errors))))
+    }
+
+    /// A notice with its own text. `instead` is what runs, if it is a fallback.
+    pub fn saying(instead: Option<Fallback>, text: String) -> Notice {
+        Notice(Some((instead, text)))
     }
 
     /// A reload failed. True if this notice stands and now says why.
     pub fn failed(&mut self, errors: &[String]) -> bool {
         match &mut self.0 {
-            Some((fallback, line)) => {
+            Some((Some(fallback), line)) => {
                 *line = text(*fallback, errors);
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
@@ -110,7 +116,7 @@ impl Notice {
     }
 
     pub fn on_defaults(&self) -> bool {
-        matches!(self.0, Some((Fallback::Defaults, _)))
+        matches!(self.0, Some((Some(Fallback::Defaults), _)))
     }
 }
 
@@ -243,6 +249,18 @@ mod tests {
         // After a good start a failed reload is not this notice's business.
         assert!(!notice.failed(&["later".into()]));
         assert_eq!(notice.text(), None);
+    }
+
+    #[test]
+    fn a_plain_notice_stands_until_a_config_loads() {
+        let mut notice = Notice::saying(None, "Could not create x".into());
+        assert!(!notice.on_defaults());
+        assert!(!notice.failed(&["new".into()]));
+        assert_eq!(notice.text(), Some("Could not create x"));
+        notice.clear();
+        assert_eq!(notice.text(), None);
+        let notice = Notice::saying(Some(Fallback::Defaults), "Could not read y".into());
+        assert!(notice.on_defaults());
     }
 
     #[test]
