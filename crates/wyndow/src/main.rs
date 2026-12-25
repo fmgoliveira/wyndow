@@ -21,14 +21,15 @@ mod trace;
 
 use std::io::Write;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use wyndow_core::bindings::active_table;
-use wyndow_core::config::{self, Config};
+use wyndow_core::config;
+use wyndow_core::config::fallback::{self, Source, Startup};
 use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::{Fired, Input};
@@ -78,10 +79,20 @@ fn print(text: &str) -> ExitCode {
     }
 }
 
-fn fail(message: &str) -> ExitCode {
+fn report(message: &str) -> ExitCode {
     log::error!("{message}");
     let _ = writeln!(std::io::stderr(), "{message}");
     ExitCode::FAILURE
+}
+
+/// A start that cannot go on: a message box says why when nothing reads stderr
+/// (T43). CLI subcommands use `report`.
+fn fail(message: &str) -> ExitCode {
+    let code = report(message);
+    if !process::has_stderr() {
+        process::error_box(message);
+    }
+    code
 }
 
 #[derive(Default)]
@@ -108,18 +119,23 @@ impl Options {
 /// Shows the windows a killed instance left hidden, without starting.
 fn recover() -> ExitCode {
     let Some(_instance) = process::single_instance() else {
-        return fail("wyndow is running; use `wyndow command wm-exit` instead");
+        return report("wyndow is running; use `wyndow command wm-exit` instead");
     };
     let Some(path) = restore::default_path() else {
-        return fail("LOCALAPPDATA is not set");
+        return report("LOCALAPPDATA is not set");
     };
     match restore::restore_all(&path) {
         Ok(count) => print(&format!("restored {count} window(s)\n")),
-        Err(error) => fail(&format!("{}: {error}", path.display())),
+        Err(error) => report(&format!("{}: {error}", path.display())),
     }
 }
 
-fn load_config(argument: Option<PathBuf>) -> Result<(Arc<Config>, PathBuf), String> {
+/// Reads the config. One that cannot be used gives way to its last good copy
+/// in `data`, or to the defaults (T43).
+fn load_config(
+    argument: Option<PathBuf>,
+    data: &Path,
+) -> Result<(Startup, PathBuf, PathBuf), String> {
     let home = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .ok_or("USERPROFILE is not set")?;
@@ -133,21 +149,29 @@ fn load_config(argument: Option<PathBuf>) -> Result<(Arc<Config>, PathBuf), Stri
         Ok(None) => {}
         Err(error) => log::warn!("first-run copy: {error}"),
     }
-    let text = match std::fs::read_to_string(&found.path) {
-        Ok(text) => text,
+    let source = match std::fs::read_to_string(&found.path) {
+        Ok(text) => Source::Text(text),
         // Nothing to copy either: all defaults.
         Err(error) if found.is_default && error.kind() == std::io::ErrorKind::NotFound => {
             log::warn!("{} does not exist; using defaults", found.path.display());
-            String::new()
+            Source::NoFile
         }
-        Err(error) => return Err(format!("{}: {error}", found.path.display())),
+        Err(error) => Source::Unreadable(format!("{}: {error}", found.path.display())),
     };
-    let loaded =
-        config::load(&text).map_err(|error| format!("{}:\n{error}", found.path.display()))?;
-    for warning in &loaded.warnings {
+    let full = std::path::absolute(&found.path).unwrap_or_else(|_| found.path.clone());
+    let copy = fallback::copy_path(data, &full);
+    let startup = fallback::choose(source, || std::fs::read_to_string(&copy).ok());
+    if let Some((instead, errors)) = &startup.fallback {
+        log::error!(
+            "{}: {}; using {instead:?}",
+            found.path.display(),
+            errors.join("; ")
+        );
+    }
+    for warning in &startup.loaded.warnings {
         log::warn!("config: {warning}");
     }
-    Ok((Arc::new(loaded.config), found.path))
+    Ok((startup, found.path, copy))
 }
 
 /// The Events thread: hooks, broadcast messages and IPC on one wait.
@@ -288,7 +312,7 @@ fn channel(wanted: bool, what: &str) -> (Option<pipe::Outbox>, Option<pipe::Setu
 
 fn run(options: Options) -> ExitCode {
     let Some(_instance) = process::single_instance() else {
-        return fail("wyndow is already running");
+        return fail("Wyndow is already running. Use its icon in the notification area.");
     };
     trace::record(trace::Kind::Main, 0);
     logger::init(options.verbose);
@@ -315,10 +339,13 @@ fn run(options: Options) -> ExitCode {
         let _ = restore::restore_all(&for_interrupt);
     });
 
-    let (config, config_path) = match load_config(options.config) {
+    // The restore record's folder, which also holds the last good config.
+    let data = record.parent().map(Path::to_path_buf).unwrap_or_default();
+    let (startup, config_path, copy) = match load_config(options.config, &data) {
         Ok(loaded) => loaded,
         Err(error) => return fail(&error),
     };
+    let config = Arc::new(startup.loaded.config);
 
     let (messages, receiver): (Sender<Message>, Receiver<Message>) =
         crossbeam_channel::bounded(4096);
@@ -366,6 +393,7 @@ fn run(options: Options) -> ExitCode {
         tray,
     );
     core.attach_animator(animator);
+    core.started(copy, startup.fallback.as_ref());
     if let Some(outbox) = glazewm_outbox {
         core.attach_glazewm(outbox);
     }
@@ -386,12 +414,22 @@ fn run(options: Options) -> ExitCode {
     );
     match input {
         Ok(input) => core.attach_input(input),
-        Err(error) => return fail(&format!("cannot install the keyboard hook: {error}")),
+        Err(error) => {
+            // Nobody will read the queue: let the Events thread end before
+            // a message box waits for the user.
+            drop(receiver);
+            drop(events);
+            return fail(&format!("cannot install the keyboard hook: {error}"));
+        }
     }
     // This is the Core thread; the startup commands' processes do not inherit it.
     process::raise_thread_priority();
     core.adopt_existing();
     trace::record(trace::Kind::LaidOut, 0);
+    // After the first layout, so that it costs the start nothing.
+    if let Some(text) = &startup.keep {
+        core.keep_config(text);
+    }
     core.run(&receiver);
     drop(events);
     ExitCode::SUCCESS

@@ -27,7 +27,7 @@ The format is YAML. Every key is optional unless it says otherwise, and an empty
 
 - The file is read again when you save it, with `wm-reload-config`, or from the tray menu. `ipc` changes need a restart.
 - An unknown key is ignored with a warning, shown in a toast.
-- An invalid value rejects the whole file: at startup Wyndow exits with the error, and on a reload it keeps the old config and shows a toast.
+- An invalid value rejects the whole file. On a reload Wyndow keeps the old config and shows a toast. At startup it uses the last config that loaded, or the built-in defaults if there is none, and a toast stays until you save a config that loads. The defaults have no keybindings, but the tray menu works.
 
 Value syntaxes used below:
 

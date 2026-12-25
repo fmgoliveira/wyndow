@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::Receiver;
 use wyndow_core::bindings::active_table;
 use wyndow_core::command::Command;
+use wyndow_core::config::fallback::{self, Fallback, Notice, summary};
 use wyndow_core::config::raw::Toasts;
 use wyndow_core::config::{Commands, Config};
 
@@ -109,6 +110,12 @@ pub struct Core {
     /// The overlays on screen, and a toast with the time it goes.
     signs: Vec<Sign>,
     toast: Option<(Toast, u64)>,
+    /// Why Wyndow is not running the config file, and the toast saying so,
+    /// which stays under any timed one (T43).
+    notice: Notice,
+    lasting: Option<Toast>,
+    /// Where the last good config is kept.
+    last_good: Option<PathBuf>,
     /// The monitor whose workspaces are previewed, and what is shown of them.
     overview: Option<MonitorId>,
     /// A hold opened it, so its release closes it.
@@ -186,6 +193,9 @@ impl Core {
             overview_held: false,
             shown_overview: None,
             toast: None,
+            notice: Notice::default(),
+            lasting: None,
+            last_good: None,
             borders: Vec::new(),
             bordered_focus: None,
             backdrop: None,
@@ -213,6 +223,34 @@ impl Core {
 
     pub fn attach_glazewm(&mut self, outbox: Outbox) {
         self.glazewm = Some(outbox);
+    }
+
+    /// How the config loaded at the start, and where to keep the good ones.
+    pub fn started(&mut self, copy: PathBuf, fallback: Option<&(Fallback, Vec<String>)>) {
+        self.last_good = Some(copy);
+        self.notice = Notice::new(fallback);
+        self.sync_lasting();
+    }
+
+    /// Running on the built-in defaults because the config is no use.
+    #[allow(dead_code)] // For T42.
+    pub fn on_defaults(&self) -> bool {
+        self.notice.on_defaults()
+    }
+
+    pub fn keep_config(&self, text: &str) {
+        if let Some(copy) = &self.last_good
+            && let Err(error) = fallback::keep(copy, text)
+        {
+            log::warn!("{}: {error}", copy.display());
+        }
+    }
+
+    fn sync_lasting(&mut self) {
+        self.lasting = self.notice.text().map(|text| Toast {
+            text: text.to_owned(),
+            error: true,
+        });
     }
 
     /// Manages every window already open, bottom of the z-order first, and lays
@@ -1005,14 +1043,19 @@ impl Core {
 
     /// Parses and validates the whole file before swapping it in.
     pub fn reload_config(&mut self) -> Result<(), String> {
-        let loaded = match reload::load(&self.config_path) {
+        let (loaded, text) = match reload::load(&self.config_path) {
             Ok(loaded) => loaded,
             Err(errors) => {
                 self.publish(
                     wyndow_core::ipc::proto::EventName::ConfigReloaded,
                     serde_json::json!({ "ok": false, "errors": errors }),
                 );
-                self.show_toast(summary("Config not reloaded", &errors), true);
+                if self.notice.failed(&errors) {
+                    self.toast = None;
+                    self.sync_lasting();
+                } else {
+                    self.show_toast(summary("Config not reloaded", &errors), true);
+                }
                 return Err(format!(
                     "the config was not reloaded: {}",
                     errors.join("; ")
@@ -1035,6 +1078,11 @@ impl Core {
             serde_json::json!({ "ok": true, "warnings": loaded.warnings }),
         );
         log::info!("config reloaded");
+        self.notice.clear();
+        self.sync_lasting();
+        // A toast about the error must not outlive it, whatever follows.
+        self.toast = None;
+        self.keep_config(&text);
         if loaded.warnings.is_empty() {
             self.show_toast("Config reloaded".into(), false);
         } else {
@@ -1238,7 +1286,8 @@ impl Core {
 
     /// Brings the presel indicator, resize guide, pill and toast up to date.
     fn sync_signs(&mut self) {
-        let toast = self.toast.as_ref().map(|(toast, _)| toast);
+        let timed = self.toast.as_ref().map(|(toast, _)| toast);
+        let toast = timed.or(self.lasting.as_ref());
         let wanted = overlays::wanted(&self.model, &self.binding_modes, toast, self.insert_preview);
         if wanted != self.signs {
             self.previews.signs(wanted.clone());
@@ -1418,15 +1467,6 @@ impl Core {
             }
         }
         refused
-    }
-}
-
-/// A toast's one line: the first of the messages, and how many more.
-fn summary(what: &str, messages: &[String]) -> String {
-    match messages {
-        [] => what.to_owned(),
-        [only] => format!("{what}: {only}"),
-        [first, rest @ ..] => format!("{what}: {first} (+{} more)", rest.len()),
     }
 }
 
