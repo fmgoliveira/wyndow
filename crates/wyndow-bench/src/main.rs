@@ -116,7 +116,21 @@ impl Wm {
         Wm::start_with(CONFIG)
     }
 
+    /// With nothing recorded by an earlier run (T42): a scenario must not get
+    /// the workspaces and layouts another one left.
     fn start_with(yaml: &str) -> Result<Wm, String> {
+        if let Some(record) = wyndow_platform::session::default_path() {
+            match fs::remove_file(&record) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", record.display())),
+            }
+        }
+        Wm::resume_with(yaml)
+    }
+
+    /// As [`Wm::start_with`], keeping what the last run recorded.
+    fn resume_with(yaml: &str) -> Result<Wm, String> {
         let exe = exe_dir()?.join("wyndow.exe");
         if !exe.is_file() {
             return Err(format!(

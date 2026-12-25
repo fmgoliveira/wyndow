@@ -10,11 +10,6 @@ use wyndow_platform::window::{self, Hwnd};
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Wm, open_windows};
 
-/// The harness's config with the record turned off, which also clears it.
-fn forgetting() -> String {
-    CONFIG.replace("general:\n", "general:\n  restore_workspaces: false\n")
-}
-
 /// Per workspace: whether it is shown and focused, its layout, and its windows
 /// with their states.
 type Picture = BTreeSet<(String, bool, bool, String, BTreeSet<(i64, String)>)>;
@@ -68,7 +63,6 @@ fn pause() {
 
 pub fn run() -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
-    drop(Wm::start_with(&forgetting())?);
     let mut failures = 0;
     let mut check = |name: &str, passed: bool| {
         if !passed {
@@ -99,7 +93,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     );
     drop(wm);
 
-    let mut wm = Wm::start_with(CONFIG)?;
+    let mut wm = Wm::resume_with(CONFIG)?;
     pause();
     let after = picture(&wm)?;
     println!("  before {before:?}\n  after  {after:?}");
@@ -109,7 +103,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     wm.child.kill().map_err(|error| error.to_string())?;
     wm.child.wait().map_err(|error| error.to_string())?;
     drop(wm);
-    let wm = Wm::start_with(CONFIG)?;
+    let wm = Wm::resume_with(CONFIG)?;
     pause();
     let after = picture(&wm)?;
     check("the same after a kill", after == before);
@@ -117,7 +111,6 @@ pub fn run() -> Result<Vec<Check>, String> {
     drop(wm);
 
     // Leave nothing for the scenarios that follow.
-    drop(Wm::start_with(&forgetting())?);
     test.close_all()?;
 
     Ok(vec![Check {
