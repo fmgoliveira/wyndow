@@ -1,6 +1,7 @@
 //! Loading `config.yaml`: parse the whole file, validate it, and only then hand
 //! out a [`Config`] (D12). The raw key types are in [`raw`].
 
+pub mod fallback;
 pub mod path;
 pub mod raw;
 pub mod schema;

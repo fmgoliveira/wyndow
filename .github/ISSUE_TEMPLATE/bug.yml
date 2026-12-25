@@ -11,6 +11,7 @@ body:
   - type: input
     attributes:
       label: Wyndow and Windows versions
+      description: '`wyndow --version | Out-String` prints the first, `winver` shows the second.'
     validations:
       required: true
   - type: input

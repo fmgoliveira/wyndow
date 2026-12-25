@@ -3,6 +3,7 @@
 
 use smallvec::SmallVec;
 
+use crate::config::fallback::fnv1a;
 use crate::layout::{Tiling, WindowId};
 use crate::model::{Hwnd, Model, Restored, WindowState, Workspace, WorkspaceId};
 
@@ -46,27 +47,18 @@ impl Session {
     }
 }
 
-/// 64-bit FNV-1a. Never zero, which marks a free slot.
-fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
-    bytes
-        .into_iter()
-        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
-        .max(1)
-}
-
+/// Never zero, which marks a free slot.
 pub fn hash(text: &str) -> u64 {
-    fnv(text.bytes())
+    fnv1a(text.as_bytes()).max(1)
 }
 
 pub fn workspace_hash(name: &str) -> u64 {
     hash(name)
 }
 
-/// A scratchpad may have the name of a workspace: 0xff is in no UTF-8 text.
+/// A scratchpad may have the name of a workspace, so its hash is another one.
 pub fn scratchpad_hash(name: &str) -> u64 {
-    fnv(std::iter::once(0xff).chain(name.bytes()))
+    (!fnv1a(name.as_bytes())).max(1)
 }
 
 fn name_hash(workspace: &Workspace) -> u64 {

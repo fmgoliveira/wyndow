@@ -6,7 +6,7 @@ Path: D13. Format: YAML. The JSON Schema is generated from the Rust types (`carg
 
 The file is read again about 100 ms after it is saved (also by editors that save by renaming), and on `wm-reload-config`; `config_reload_commands` run after each successful reload. `ipc` changes need a restart.
 
-Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, a toast) and ignored. Invalid values → the whole load fails; at startup Wyndow exits with the error, on hot reload it keeps the old config.
+Loading: unknown keys → warning (logged, `config_reloaded` IPC event carries it, a toast) and ignored. Invalid values → the whole load fails; at startup Wyndow runs on the last config that loaded, or on the built-in defaults if there is none (no keybindings; the tray menu works), and a toast says so until a config loads, whatever `overlays.toasts` says. On hot reload it keeps the old config. The last good copy is `%LOCALAPPDATA%\wyndow\last-good-<hash of the config's path>.yaml`. A failure with nothing to fall back to is logged, and shown in a message box when nothing reads stderr.
 
 ## GlazeWM keys
 
