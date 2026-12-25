@@ -46,11 +46,6 @@ jobs:
       - name: Startup failures on the desktop
         run: cargo test --release -p wyndow --test startup -- --ignored --nocapture
 
-      - name: TEMPORARY print screenshots
-        if: always()
-        shell: pwsh
-        run: Get-ChildItem target/startup/*.png | ForEach-Object { "SHOT $($_.BaseName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" }
-
       - uses: actions/upload-artifact@v7
         if: always()
         with:
