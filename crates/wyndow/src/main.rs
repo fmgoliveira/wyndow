@@ -52,11 +52,22 @@ const USAGE: &str = "usage: wyndow [--config <path>] [--verbose]
        wyndow subscribe <event...>
        wyndow debug window [--hwnd <n>]
        wyndow recover
-       wyndow schema";
+       wyndow schema
+       wyndow --version | -V";
+
+const VERSION: &str = concat!("wyndow ", env!("CARGO_PKG_VERSION"), "\n");
+
+fn asks_for_version(arguments: &[String]) -> bool {
+    matches!(arguments, [only] if only == "--version" || only == "-V")
+}
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     process::attach_parent_console();
+    // Before anything else: it must answer whether or not Wyndow is running.
+    if asks_for_version(&arguments) {
+        return print(VERSION);
+    }
     match arguments.first().map(String::as_str) {
         Some("command") => cli::command(&arguments[1..]),
         Some("query") => cli::query(&arguments[1..]),
@@ -395,4 +406,28 @@ fn run(options: Options) -> ExitCode {
     core.run(&receiver);
     drop(events);
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arguments(words: &[&str]) -> Vec<String> {
+        words.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn only_a_lone_version_flag_asks_for_the_version() {
+        assert!(asks_for_version(&arguments(&["--version"])));
+        assert!(asks_for_version(&arguments(&["-V"])));
+        for other in [
+            &[][..],
+            &["-v"],
+            &["--verbose"],
+            &["--version", "--verbose"],
+            &["command", "--version"],
+        ] {
+            assert!(!asks_for_version(&arguments(other)), "{other:?}");
+        }
+    }
 }

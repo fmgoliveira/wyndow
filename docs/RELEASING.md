@@ -1,19 +1,21 @@
 # Releasing
 
-A release is an unsigned Inno Setup installer, built from `packaging/installer/wyndow.iss` (D39, D40). `.github/workflows/release.yml` builds it, publishes the GitHub release and submits it to [winget](https://github.com/microsoft/winget-pkgs).
+A release is an unsigned Inno Setup installer, built from `packaging/installer/wyndow.iss` (D39, D40). `.github/workflows/release.yml` builds it, tests it and publishes the GitHub release. It goes to [winget](https://github.com/microsoft/winget-pkgs) by hand, from the maintainer's PC.
+
+For 1.0.0, follow [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md): release candidates first.
 
 ## Once, before the first release
 
 1. The repository must be public: winget downloads the installer from the release.
 2. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) to the maintainer's account.
-3. Create a **classic** personal access token with the `public_repo` scope and add it to this repository as the Actions secret `WINGET_TOKEN`. Without it the release is published and winget is skipped.
+3. Install [komac](https://github.com/russellbanks/Komac) with `winget install RussellBanks.Komac`. Create a **classic** personal access token with the `public_repo` scope and store it on the PC with `komac token update`. No token goes into the repository.
 4. Turn on **private vulnerability reporting** (Settings, Code security), which `SECURITY.md` points to.
 
 ## Each release
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and give the version's heading in `CHANGELOG.md` its date. For 0.1.0 the version is already set.
+1. Set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and give the version's heading in `CHANGELOG.md` its date.
 2. Merge to `main` and wait for CI.
-3. Optionally, run the **Release** workflow by hand: it builds the installer and validates the manifests without publishing.
+3. Optionally, run the **Release** workflow by hand: it builds and tests the installer without publishing.
 4. Tag and push:
 
    ```
@@ -21,20 +23,19 @@ A release is an unsigned Inno Setup installer, built from `packaging/installer/w
    git push origin v<version>
    ```
 
-5. Follow the pull request the workflow opens on `winget-pkgs`. The first one is reviewed by hand and asks you to accept Microsoft's contributor agreement.
-6. After the first one is merged, add `winget install fmgoliveira.Wyndow` to the README's Install section.
+5. When the workflow is green, submit the release to winget:
 
-The installer asks a running Wyndow to exit and starts it again, so `winget upgrade` needs nothing from the user. The restarted instance gets no arguments: someone who starts Wyndow with `--config` has to restart it themselves.
+   ```powershell
+   .\scripts\winget-submit.ps1
+   ```
 
-## Submitting by hand
+   It takes the latest release (`-Version` picks another), and `-DryRun` submits nothing.
+6. Follow the pull request it opens on `winget-pkgs`. The first one is reviewed by hand and asks you to accept Microsoft's contributor agreement.
+7. After the first one is merged, add `winget install fmgoliveira.Wyndow` to the README's Install section.
 
-Instead of the `WINGET_TOKEN` secret, a published release can be submitted from your PC with [komac](https://github.com/russellbanks/Komac). Store a token once with `komac token update`, then:
+## Release candidates
 
-```powershell
-.\scripts\winget-submit.ps1
-```
-
-It takes the latest release (`-Version` picks another), and `-DryRun` submits nothing. Do not use both routes for one version: that opens two pull requests.
+A version with a `-`, such as `1.0.0-rc.1` with the tag `v1.0.0-rc.1`, is published as a pre-release and never becomes the latest release. It does not go to winget: stop after step 4.
 
 ## Installer
 
@@ -42,10 +43,12 @@ To build it locally, with [Inno Setup 6](https://jrsoftware.org/isinfo.php) inst
 
 ```
 cargo build --release -p wyndow
-ISCC.exe /DVersion=0.1.0 packaging\installer\wyndow.iss
+ISCC.exe /DVersion=1.0.0 packaging\installer\wyndow.iss
 ```
 
-Before the first release, try on a real PC what CI cannot: install, upgrade over a running Wyndow, and uninstall.
+The installer asks a running Wyndow to exit and starts it again, so `winget upgrade` needs nothing from the user. The restarted instance gets no arguments: someone who starts Wyndow with `--config` has to restart it themselves.
+
+`packaging/installer/test.ps1 -Version <version>` installs, upgrades over a running Wyndow and uninstalls. The workflow runs it on every release build, and on pull requests that change `packaging/` or the workflow. It refuses to run outside CI without `-Force`, because it ends by uninstalling Wyndow for the current user.
 
 ## Manifests
 

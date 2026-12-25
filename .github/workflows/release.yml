@@ -1,5 +1,6 @@
-# Pushing a tag `v<version>` publishes a GitHub release and submits it to winget.
-# Run by hand, it only builds the installer and checks the manifests.
+# Pushing a tag `v<version>` publishes a GitHub release; a version with a `-` is a
+# pre-release. winget is submitted by hand (D39). Run by hand, or on a pull
+# request that touches the installer, it only builds and tests.
 # See docs/RELEASING.md.
 
 name: Release
@@ -8,6 +9,8 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/release.yml"]
 
 permissions:
   contents: read
@@ -70,6 +73,14 @@ jobs:
             "::warning::winget is not on this runner; the manifests were not validated"
           }
 
+      - name: Test the installer
+        shell: pwsh
+        run: ./packaging/installer/test.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Test the release scripts
+        shell: pwsh
+        run: ./scripts/tests/run.ps1
+
       - uses: actions/upload-artifact@v7
         with:
           name: release
@@ -93,29 +104,14 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
+          # A release candidate is a pre-release and never the latest one.
+          $candidate = $env:VERSION.Contains('-')
+          $flags = if ($candidate) { '--prerelease', '--latest=false' } else { @() }
           gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName `
-            --repo $env:GITHUB_REPOSITORY --title $env:GITHUB_REF_NAME --generate-notes --verify-tag
-
-  winget:
-    if: github.ref_type == 'tag'
-    needs: [package, release]
-    runs-on: windows-latest
-    env:
-      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: release
-
-      - name: Submit to winget
-        shell: pwsh
-        run: |
-          if (-not $env:WINGET_TOKEN) {
-            "::warning::no WINGET_TOKEN secret; nothing was submitted to winget"
-            exit 0
+            --repo $env:GITHUB_REPOSITORY --title $env:GITHUB_REF_NAME --generate-notes --verify-tag @flags
+          if ($LASTEXITCODE -ne 0) { throw "the release was not published" }
+          if (-not $candidate) {
+            'Now submit it to winget: `.\scripts\winget-submit.ps1`' >> $env:GITHUB_STEP_SUMMARY
           }
-          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          ./wingetcreate.exe submit --token $env:WINGET_TOKEN `
-            --prtitle "fmgoliveira.Wyndow ${{ needs.package.outputs.version }}" manifests
-          if ($LASTEXITCODE -ne 0) { throw "the submission failed" }
