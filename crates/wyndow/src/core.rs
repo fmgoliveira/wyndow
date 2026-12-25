@@ -392,6 +392,12 @@ impl Core {
         self.arm_timer();
         while !self.exit {
             let Ok(message) = messages.recv() else { break };
+            if let Message::Event(
+                Event::Shown(hwnd) | Event::Uncloaked(hwnd) | Event::Foreground(hwnd),
+            ) = &message
+            {
+                trace::record(trace::Kind::Received, hwnd.0 as u64);
+            }
             match message {
                 Message::Event(Event::EndSession) => break,
                 Message::Event(event) => self.event(event),
@@ -504,6 +510,11 @@ impl Core {
     }
 
     fn try_manage(&mut self, hwnd: Hwnd, at: Neighbourhood) {
+        self.manage_if_wanted(hwnd, at);
+        trace::record(trace::Kind::Managed, hwnd.0 as u64);
+    }
+
+    fn manage_if_wanted(&mut self, hwnd: Hwnd, at: Neighbourhood) {
         if self.model.paused || self.model.window_by_hwnd(hwnd).is_some() {
             return;
         }

@@ -25,7 +25,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|startup|layout|all] [--idle-seconds <n>]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|startup|layout|all] [--idle-seconds <n>] [--ci]";
 
 const CONFIG: &str = r#"
 general:
@@ -61,18 +61,45 @@ struct Check {
     unit: &'static str,
 }
 
+const SHOWN_TO_TILED_P99: &str = "window shown to tiled, p99";
+
+/// Where going over a check's budget fails the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    Always,
+    /// Real hardware only: shared CI runners are too noisy for it (D55).
+    LocalOnly,
+}
+
 impl Check {
     fn passed(&self) -> bool {
         self.value <= self.budget
     }
 
-    fn json(&self) -> Value {
+    fn gate(&self) -> Gate {
+        match self.name {
+            SHOWN_TO_TILED_P99 => Gate::LocalOnly,
+            _ => Gate::Always,
+        }
+    }
+
+    /// Whether going over the budget fails this run.
+    fn gated(&self, ci: bool) -> bool {
+        !ci || self.gate() == Gate::Always
+    }
+
+    fn fails(&self, ci: bool) -> bool {
+        self.gated(ci) && !self.passed()
+    }
+
+    fn json(&self, ci: bool) -> Value {
         json!({
             "name": self.name,
             "value": self.value,
             "budget": self.budget,
             "unit": self.unit,
             "passed": self.passed(),
+            "gated": self.gated(ci),
         })
     }
 }
@@ -379,6 +406,7 @@ fn open_close() -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
     let mut wm = Wm::start()?;
     let mut samples = Vec::with_capacity(200);
+    let mut slowest = Vec::with_capacity(200);
     let mut pipe = Pipe::open()?;
     for round in 0..200 {
         let before = wm.ring.count();
@@ -400,7 +428,13 @@ fn open_close() -> Result<Vec<Check>, String> {
             .iter()
             .find(|r| r.kind == Kind::Shown as u64 && r.argument == argument);
         if let (Some(shown), Some(place)) = (shown, place(&records)) {
-            samples.push(milliseconds(place.ticks - shown.ticks));
+            let total = milliseconds(place.ticks - shown.ticks);
+            samples.push(total);
+            slowest.push((
+                total,
+                round,
+                parts(&records, argument, shown.ticks, place.ticks),
+            ));
         }
         test.close_all()?;
         // Wait until the manager has heard of the close and is idle again: a
@@ -417,12 +451,51 @@ fn open_close() -> Result<Vec<Check>, String> {
         percentile(&mut samples, 90.0),
         percentile(&mut samples, 100.0)
     );
-    Ok(vec![Check {
-        name: "window shown to tiled, p99",
-        value: percentile(&mut samples, 99.0),
-        budget: 5.0,
-        unit: "ms",
-    }])
+    slowest.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("  ten slowest: total = queue + manage + layout and placement");
+    for (total, round, parts) in slowest.iter().take(10) {
+        match parts {
+            Some([queue, manage, place]) => println!(
+                "    window {round:3}: {total:.3} ms = {queue:.3} + {manage:.3} + {place:.3}"
+            ),
+            None => println!("    window {round:3}: {total:.3} ms, tiled by an earlier event"),
+        }
+    }
+    Ok(vec![
+        Check {
+            name: "window shown to tiled, median",
+            value: percentile(&mut samples, 50.0),
+            budget: 1.5,
+            unit: "ms",
+        },
+        Check {
+            name: SHOWN_TO_TILED_P99,
+            value: percentile(&mut samples, 99.0),
+            budget: 5.0,
+            unit: "ms",
+        },
+    ])
+}
+
+/// Splits the time from shown to placed into the wait for Core, managing the
+/// window, and layout and placement. None when the window was not placed by an
+/// event that Core took after it was shown, such as a focus event that arrived
+/// first.
+fn parts(records: &[Record], argument: u64, shown: i64, placed: i64) -> Option<[f64; 3]> {
+    let last = |kind: Kind, from: i64, to: i64| {
+        records
+            .iter()
+            .filter(|r| r.kind == kind as u64 && r.argument == argument)
+            .map(|r| r.ticks)
+            .rfind(|ticks| (from..=to).contains(ticks))
+    };
+    let managed = last(Kind::Managed, shown, placed)?;
+    let received = last(Kind::Received, shown, managed)?;
+    Some([
+        milliseconds(received - shown),
+        milliseconds(managed - received),
+        milliseconds(placed - managed),
+    ])
 }
 
 /// A window that resizes itself right after showing must still end up in its
@@ -467,7 +540,12 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
     let events_before = wm.ring.count();
     std::thread::sleep(Duration::from_secs(seconds));
     let after = system::process(pid).ok_or("wyndow is gone")?;
-    let events = wm.ring.since(events_before).len();
+    let events = wm
+        .ring
+        .since(events_before)
+        .iter()
+        .filter(|r| r.kind == Kind::Event as u64)
+        .count();
 
     let mut input = 0.0;
     // Wyndow names its threads; the system's pool and RPC threads have none.
@@ -571,11 +649,15 @@ fn layout() -> Vec<Check> {
     }]
 }
 
-fn report(name: &str, checks: &[Check]) -> Result<bool, String> {
+fn report(name: &str, checks: &[Check], ci: bool) -> Result<bool, String> {
     for check in checks {
         println!(
             "{} {}: {:.3} {} (budget {})",
-            if check.passed() { "ok  " } else { "OVER" },
+            match (check.gated(ci), check.passed()) {
+                (false, _) => "info",
+                (true, true) => "ok  ",
+                (true, false) => "OVER",
+            },
             check.name,
             check.value,
             check.unit,
@@ -588,21 +670,23 @@ fn report(name: &str, checks: &[Check]) -> Result<bool, String> {
         .map(|target| target.join("bench"))
         .ok_or("no target folder")?;
     fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    let body: Vec<Value> = checks.iter().map(Check::json).collect();
+    let body: Vec<Value> = checks.iter().map(|check| check.json(ci)).collect();
     fs::write(
         folder.join(format!("{name}.json")),
         format!("{}\n", Value::Array(body)),
     )
     .map_err(|error| error.to_string())?;
-    Ok(checks.iter().all(Check::passed))
+    Ok(!checks.iter().any(|check| check.fails(ci)))
 }
 
 fn run(arguments: &[String]) -> Result<bool, String> {
     let mut what = "all";
     let mut idle_seconds = 60;
+    let mut ci = false;
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         match argument.as_str() {
+            "--ci" => ci = true,
             "--idle-seconds" => {
                 idle_seconds = rest
                     .next()
@@ -647,7 +731,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "restart" => restart::run()?,
             _ => idle(idle_seconds)?,
         };
-        passed &= report(name, &checks)?;
+        passed &= report(name, &checks, ci)?;
     }
     Ok(passed)
 }
@@ -661,5 +745,42 @@ fn main() -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(name: &'static str, value: f64) -> Check {
+        Check {
+            name,
+            value,
+            budget: 5.0,
+            unit: "ms",
+        }
+    }
+
+    #[test]
+    fn every_check_gates_without_ci() {
+        assert!(check(SHOWN_TO_TILED_P99, 6.0).fails(false));
+        assert!(check("window shown to tiled, median", 6.0).fails(false));
+        assert!(!check(SHOWN_TO_TILED_P99, 5.0).fails(false));
+    }
+
+    #[test]
+    fn only_the_shown_to_tiled_p99_is_info_with_ci() {
+        let p99 = check(SHOWN_TO_TILED_P99, 6.0);
+        assert!(!p99.fails(true));
+        assert_eq!(p99.json(true)["gated"], false);
+        assert_eq!(p99.json(true)["passed"], false);
+        assert_eq!(p99.json(false)["gated"], true);
+    }
+
+    #[test]
+    fn a_failing_always_check_still_fails_with_ci() {
+        let median = check("window shown to tiled, median", 6.0);
+        assert!(median.fails(true));
+        assert_eq!(median.json(true)["gated"], true);
     }
 }

@@ -34,6 +34,11 @@ pub enum Kind {
     Event = 6,
     /// The proxies of a commit are told to move.
     Go = 7,
+    /// Core took a show, uncloak or focus event; the argument is the handle.
+    Received = 8,
+    /// Core is done deciding whether to manage a window; the argument is the
+    /// handle.
+    Managed = 9,
 }
 
 #[repr(C)]
