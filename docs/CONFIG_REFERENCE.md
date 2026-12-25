@@ -54,7 +54,7 @@ Value syntaxes used below:
 | `hold_duration_ms` | `300` | How long a `..` binding is held when it names no duration |
 | `restore_workspaces` | `true` | After any restart, windows that are still open go back to their workspaces |
 
-With `restore_workspaces`, each monitor shows the workspace it showed before, with its layout kind (`tree` or `scroll`), and tiles return in the same order. Split directions, ratios, stacked columns and column widths are not kept. Floating windows stay where they are, and scratchpad windows go back into their scratchpad. `false` turns this off and clears what was recorded.
+With `restore_workspaces`, each monitor shows the workspace it showed before, with the layout kind `toggle-layout` gave it (otherwise the config's), and tiles return in the same order. Split directions, ratios, stacked columns and column widths are not kept. Floating windows stay where they are, and scratchpad windows go back into their scratchpad. `false` turns this off and clears what was recorded.
 
 ```yaml
 general:

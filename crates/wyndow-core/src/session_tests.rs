@@ -159,6 +159,27 @@ fn each_monitor_shows_what_it_showed_and_layouts_return() {
 }
 
 #[test]
+fn a_layout_edited_in_between_counts_unless_it_was_toggled() {
+    let scrolling = CONFIG.replace("{name: '3'}", "{name: '3', layout: scroll}");
+    let mut before = model(CONFIG, 1);
+    to(&mut before, "3");
+    open(&mut before, 1);
+    let strip = |model: &Model| {
+        let three = model.workspace_by_name("3").unwrap();
+        model.workspaces[three].tiling.strip().is_some()
+    };
+    let (after, _) = restart(&record(&before), &scrolling, 1, &[1]);
+    assert!(strip(&after));
+
+    let mut before = model(&scrolling, 1);
+    to(&mut before, "3");
+    before.toggle_layout(LayoutKind::Tree);
+    open(&mut before, 1);
+    let (after, _) = restart(&record(&before), &scrolling, 1, &[1]);
+    assert!(!strip(&after));
+}
+
+#[test]
 fn floating_and_minimized_windows_keep_their_state() {
     let mut before = model(CONFIG, 1);
     let floating = open(&mut before, 1);

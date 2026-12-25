@@ -23,6 +23,7 @@ const DISPLAYED: u32 = 1;
 const FOCUSED: u32 = 2;
 const SCROLL: u32 = 4;
 const SCRATCHPAD: u32 = 8;
+const TOGGLED: u32 = 16;
 const FLOATING: u16 = 1;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -198,6 +199,7 @@ impl Record {
                 displayed: slot.flags & DISPLAYED != 0,
                 focused: slot.flags & FOCUSED != 0,
                 scroll: slot.flags & SCROLL != 0,
+                toggled: slot.flags & TOGGLED != 0,
                 scratchpad: slot.flags & SCRATCHPAD != 0,
             });
         }
@@ -234,6 +236,7 @@ impl Record {
                         (ws.displayed, DISPLAYED),
                         (ws.focused, FOCUSED),
                         (ws.scroll, SCROLL),
+                        (ws.toggled, TOGGLED),
                         (ws.scratchpad, SCRATCHPAD),
                     ]
                     .into_iter()

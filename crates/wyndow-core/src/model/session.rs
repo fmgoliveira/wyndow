@@ -2,7 +2,7 @@
 
 use smallvec::SmallVec;
 
-use super::{Hwnd, Model, MonitorId, StateKind, WorkspaceId};
+use super::{Hwnd, Model, MonitorId, StateKind, Workspace, WorkspaceId};
 use crate::config::raw::WorkspaceLayout;
 use crate::session::{SavedWorkspace, Session, hash, scratchpad_hash, workspace_hash};
 
@@ -26,7 +26,9 @@ impl Model {
                     .iter()
                     .find(|pad| scratchpad_hash(&pad.name) == record.name)
                     .map(|pad| pad.name.clone());
-                if let Some(id) = name.and_then(|name| self.ensure_scratchpad(&name)) {
+                if let Some(id) = name.and_then(|name| self.ensure_scratchpad(&name))
+                    && record.toggled
+                {
                     self.set_layout(id, layout);
                 }
                 continue;
@@ -34,7 +36,9 @@ impl Model {
             let Some((id, same_monitor)) = self.put_back(record) else {
                 continue;
             };
-            self.set_layout(id, layout);
+            if record.toggled {
+                self.set_layout(id, layout);
+            }
             if record.displayed {
                 shown.push((same_monitor, id));
             }
@@ -70,6 +74,15 @@ impl Model {
         }
         self.events.clear();
         focused.is_some()
+    }
+
+    /// The layout the config gives a workspace; a tree for one it does not name.
+    pub(crate) fn configured_layout(&self, workspace: &Workspace) -> WorkspaceLayout {
+        self.config
+            .workspaces
+            .iter()
+            .find(|config| !workspace.scratchpad && *config.name == *workspace.name)
+            .map_or(WorkspaceLayout::Tree, |config| config.layout)
     }
 
     /// Activates a recorded workspace on its monitor, else on its bound one,

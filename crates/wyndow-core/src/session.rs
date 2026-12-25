@@ -19,6 +19,9 @@ pub struct SavedWorkspace {
     pub displayed: bool,
     pub focused: bool,
     pub scroll: bool,
+    /// Its layout is not the config's: `toggle-layout` changed it. Otherwise the
+    /// config decides, also when it was edited in between.
+    pub toggled: bool,
     pub scratchpad: bool,
 }
 
@@ -86,6 +89,7 @@ pub fn snapshot(model: &Model, out: &mut Session) {
             displayed: !workspace.scratchpad && model.displayed(workspace.monitor) == Some(id),
             focused: id == focused,
             scroll: workspace.tiling.strip().is_some(),
+            toggled: workspace.tiling.kind() != model.configured_layout(workspace),
             scratchpad: workspace.scratchpad,
         });
         let tiles = tiles(&workspace.tiling);

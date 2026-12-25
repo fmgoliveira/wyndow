@@ -14,6 +14,7 @@ fn sample() -> Session {
             displayed: true,
             focused: true,
             scroll: true,
+            toggled: true,
             scratchpad: false,
         }],
         windows: (1..=3)
