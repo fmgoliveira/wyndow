@@ -21,7 +21,7 @@ Every key of the config file, with its default and an example. `docs/CONFIG.md` 
 
 ## The file
 
-`%USERPROFILE%\.config\wyndow\config.yaml`, or the path given by `--config` or `WYNDOW_CONFIG`. If it does not exist at the first start and `%USERPROFILE%\.glzr\glazewm\config.yaml` does, that file is copied there once. A GlazeWM 3 config works as it is.
+`%USERPROFILE%\.config\wyndow\config.yaml`, or the path given by `--config` or `WYNDOW_CONFIG`. If it does not exist at the first start and `%USERPROFILE%\.glzr\glazewm\config.yaml` does, that file is copied there once; a GlazeWM 3 config works as it is. With no GlazeWM config either, the [example config](examples/config.yaml) is written there. A toast says which of the two happened, whatever `overlays.toasts` says. If the file cannot be written, Wyndow runs that text from memory; if GlazeWM's file cannot be read, it starts on the defaults and writes nothing. In both cases a toast stays until a config loads. A file that exists, even an empty one, is never touched, and nothing is ever created at a path given by `--config` or `WYNDOW_CONFIG`.
 
 The format is YAML. Every key is optional unless it says otherwise, and an empty file is a valid config.
 

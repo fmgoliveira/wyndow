@@ -9,6 +9,7 @@ use crossbeam_channel::Receiver;
 use wyndow_core::bindings::active_table;
 use wyndow_core::command::Command;
 use wyndow_core::config::fallback::{self, Fallback, Notice, summary};
+use wyndow_core::config::path::FirstRun;
 use wyndow_core::config::raw::Toasts;
 use wyndow_core::config::{Commands, Config};
 
@@ -247,6 +248,20 @@ impl Core {
         self.sync_lasting();
     }
 
+    /// What the first run did, in a toast that `overlays.toasts` cannot hide
+    /// (D54). One about a config that could not be written or read stays.
+    pub fn first_run(&mut self, done: &FirstRun, text: String) {
+        let instead = match done {
+            // A config error says more than a failed write (T43).
+            FirstRun::NotCreated { .. } if self.notice.text().is_some() => return,
+            FirstRun::NotCreated { .. } => None,
+            FirstRun::Unreadable { .. } => Some(Fallback::Defaults),
+            _ => return self.time_toast(text, false),
+        };
+        self.notice = Notice::saying(instead, text);
+        self.sync_lasting();
+    }
+
     /// Running on the built-in defaults because the config is no use.
     pub fn on_defaults(&self) -> bool {
         self.notice.on_defaults()
@@ -373,6 +388,8 @@ impl Core {
         let startup = self.model.config().general.startup_commands.clone();
         self.run_commands(&startup, None);
         self.apply();
+        // For the first run's toast, shown before any message.
+        self.arm_timer();
         while !self.exit {
             let Ok(message) = messages.recv() else { break };
             match message {
@@ -1419,9 +1436,13 @@ impl Core {
             Toasts::Errors => error,
             Toasts::None => false,
         };
-        if !wanted {
-            return;
+        if wanted {
+            self.time_toast(text, error);
         }
+    }
+
+    /// Shows a message for the toast's time, whatever `overlays.toasts` says.
+    fn time_toast(&mut self, text: String, error: bool) {
         let timeout = self.model.config().theme.toast_timeout;
         let until = self.now() + u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
         self.toast = Some((Toast { text, error }, until));

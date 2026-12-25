@@ -30,6 +30,7 @@ use crossbeam_channel::{Receiver, Sender};
 use wyndow_core::bindings::active_table;
 use wyndow_core::config;
 use wyndow_core::config::fallback::{self, Source, Startup};
+use wyndow_core::config::path::FirstRun;
 use wyndow_core::event::Event;
 use wyndow_platform::hooks::{Filter, Hooks};
 use wyndow_platform::input::{Fired, Input};
@@ -141,12 +142,18 @@ fn recover() -> ExitCode {
     }
 }
 
+struct Read {
+    startup: Startup,
+    path: PathBuf,
+    /// Where its last good copy goes.
+    copy: PathBuf,
+    /// What the first run did, and the toast saying so.
+    first_run: Option<(FirstRun, String)>,
+}
+
 /// Reads the config. One that cannot be used gives way to its last good copy
 /// in `data`, or to the defaults (T43).
-fn load_config(
-    argument: Option<PathBuf>,
-    data: &Path,
-) -> Result<(Startup, PathBuf, PathBuf), String> {
+fn load_config(argument: Option<PathBuf>, data: &Path) -> Result<Read, String> {
     let home = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .ok_or("USERPROFILE is not set")?;
@@ -155,23 +162,47 @@ fn load_config(
         std::env::var_os("WYNDOW_CONFIG"),
         &home,
     );
-    match config::path::first_run_copy(&found, &home) {
-        Ok(Some(source)) => log::info!("copied {} to {}", source.display(), found.path.display()),
-        Ok(None) => {}
-        Err(error) => log::warn!("first-run copy: {error}"),
-    }
-    let source = match std::fs::read_to_string(&found.path) {
-        Ok(text) => Source::Text(text),
-        // Nothing to copy either: all defaults.
-        Err(error) if found.is_default && error.kind() == std::io::ErrorKind::NotFound => {
-            log::warn!("{} does not exist; using defaults", found.path.display());
-            Source::NoFile
+    let done = config::path::first_run(&found, &home).unwrap_or_else(|error| {
+        log::warn!("first run: {error}");
+        FirstRun::Nothing
+    });
+    match &done {
+        FirstRun::Copied(source) => {
+            log::info!("copied {} to {}", source.display(), found.path.display());
         }
-        Err(error) => Source::Unreadable(format!("{}: {error}", found.path.display())),
+        FirstRun::Created => log::info!("created {}", found.path.display()),
+        FirstRun::NotCreated { error, .. } => {
+            log::error!("cannot create {}: {error}", found.path.display());
+        }
+        FirstRun::Unreadable { source, error } => {
+            log::error!("cannot read {}: {error}", source.display());
+        }
+        FirstRun::Nothing => {}
+    }
+    let source = match &done {
+        FirstRun::NotCreated { text, .. } => match std::str::from_utf8(text) {
+            Ok(text) => Source::Text(text.to_owned()),
+            Err(error) => Source::Unreadable(error.to_string()),
+        },
+        FirstRun::Unreadable { .. } => Source::NoFile,
+        _ => match std::fs::read_to_string(&found.path) {
+            Ok(text) => Source::Text(text),
+            // Nothing was written here either: all defaults.
+            Err(error) if found.is_default && error.kind() == std::io::ErrorKind::NotFound => {
+                log::warn!("{} does not exist; using defaults", found.path.display());
+                Source::NoFile
+            }
+            Err(error) => Source::Unreadable(format!("{}: {error}", found.path.display())),
+        },
     };
+    let first_run = done.toast(&found.path, &home).map(|text| (done, text));
     let full = std::path::absolute(&found.path).unwrap_or_else(|_| found.path.clone());
     let copy = fallback::copy_path(data, &full);
-    let startup = fallback::choose(source, || std::fs::read_to_string(&copy).ok());
+    let mut startup = fallback::choose(source, || std::fs::read_to_string(&copy).ok());
+    // Only a file's text is kept, not one run from memory.
+    if matches!(first_run, Some((FirstRun::NotCreated { .. }, _))) {
+        startup.keep = None;
+    }
     if let Some((instead, errors)) = &startup.fallback {
         log::error!(
             "{}: {}; using {instead:?}",
@@ -182,7 +213,12 @@ fn load_config(
     for warning in &startup.loaded.warnings {
         log::warn!("config: {warning}");
     }
-    Ok((startup, found.path, copy))
+    Ok(Read {
+        startup,
+        path: found.path,
+        copy,
+        first_run,
+    })
 }
 
 /// The Events thread: hooks, broadcast messages and IPC on one wait.
@@ -355,8 +391,13 @@ fn run(options: Options) -> ExitCode {
 
     // The restore record's folder, which also holds the last good config.
     let data = record.parent().map(Path::to_path_buf).unwrap_or_default();
-    let (startup, config_path, copy) = match load_config(options.config, &data) {
-        Ok(loaded) => loaded,
+    let Read {
+        startup,
+        path: config_path,
+        copy,
+        first_run,
+    } = match load_config(options.config, &data) {
+        Ok(read) => read,
         Err(error) => return fail(&error),
     };
     let config = Arc::new(startup.loaded.config);
@@ -409,6 +450,9 @@ fn run(options: Options) -> ExitCode {
     );
     core.attach_animator(animator);
     core.started(copy, startup.fallback.as_ref());
+    if let Some((done, text)) = first_run {
+        core.first_run(&done, text);
+    }
     if let Some(outbox) = glazewm_outbox {
         core.attach_glazewm(outbox);
     }
