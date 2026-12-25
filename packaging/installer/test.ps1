@@ -129,6 +129,8 @@ try {
 
     'uninstall'
     # What the tray's "Start with Windows" writes.
+    # A fresh account, such as CI's, may not have the key yet.
+    if (-not (Test-Path $runKey)) { New-Item $runKey -Force | Out-Null }
     Set-ItemProperty $runKey -Name Wyndow -Value "`"$exe`""
     Invoke-Setup (Join-Path $app 'unins000.exe') 'uninstall'
     # The uninstaller goes on in a copy of itself after it returns.
