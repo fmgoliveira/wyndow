@@ -207,7 +207,7 @@ A sticky window is a floating window shown on whichever workspace its monitor di
 - After a workspace change the new workspace's window has the focus, not the sticky one, unless there is no other.
 - A workspace holding only a sticky window counts as empty.
 - In the overview it is shown on the displayed workspace only. A click on it focuses it. Dragged onto another workspace it moves there and is no longer sticky; let go on its own workspace, nothing changes.
-- It is kept above other windows only as any floating window is (`state_defaults.floating.shown_on_top`).
+- It is always on top, whatever `state_defaults.floating.shown_on_top` says, or the next tile to get the focus would cover it. When it stops being sticky, and when Wyndow exits or is killed, it gets back the place it had; a window that was top-most by itself, such as a browser's picture-in-picture, stays so.
 - It stays sticky after a restart (`general.restore_workspaces`).
 
 ## `keybindings`

@@ -307,3 +307,36 @@ fn a_restart_keeps_it_sticky() {
     );
     assert!(model.is_sticky(sticky));
 }
+
+fn on_top(effects: &[Effect]) -> Vec<(isize, bool)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::SetOnTop(hwnd, on_top) => Some((hwnd.0, *on_top)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn it_is_on_top_while_sticky_and_gets_its_own_place_back() {
+    let mut model = model();
+    open(&mut model, 1);
+    let window = open(&mut model, 2);
+    assert_eq!(on_top(&run(&mut model, "set-sticky")), [(2, true)]);
+    assert_eq!(on_top(&run(&mut model, "focus --workspace 3")), []);
+    assert_eq!(on_top(&run(&mut model, "set-sticky --off")), [(2, false)]);
+    assert_eq!(on_top(&run(&mut model, "set-sticky")), [(2, true)]);
+    assert_eq!(on_top(&run(&mut model, "set-tiling")), [(2, false)]);
+    // One that `shown_on_top` keeps above stays there.
+    model.set_state(
+        window,
+        WindowState::Floating {
+            centered: true,
+            on_top: true,
+        },
+    );
+    model.commit();
+    assert_eq!(on_top(&run(&mut model, "set-sticky")), []);
+    assert_eq!(on_top(&run(&mut model, "set-sticky --off")), []);
+}

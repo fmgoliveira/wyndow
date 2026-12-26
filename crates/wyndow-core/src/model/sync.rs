@@ -133,8 +133,11 @@ impl Model {
 
     /// Whether a window of `workspace` is to be kept above the others.
     fn wants_top(&self, workspace: WorkspaceId, window: WindowId) -> bool {
-        // A scratchpad shown is above everything, its backdrop too.
+        // A scratchpad shown is above everything, its backdrop too. A sticky
+        // window is above the tiles it passes over, or the next one to get the
+        // focus would cover it (D58).
         self.shown_scratchpad() == Some(workspace)
+            || self.is_sticky(window)
             || matches!(
                 self.windows[window].state,
                 WindowState::Floating { on_top: true, .. }
