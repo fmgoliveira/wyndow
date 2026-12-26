@@ -1741,7 +1741,6 @@ impl Core {
     }
 }
 
-/// Applies the batch, noting the moves it had to correct.
 /// The monitors, named from `names`, which is read again only when it is not of
 /// these monitors.
 fn named_monitors(names: &mut monitor::Identities) -> Vec<MonitorInfo> {
@@ -1753,6 +1752,7 @@ fn named_monitors(names: &mut monitor::Identities) -> Vec<MonitorInfo> {
     found
 }
 
+/// Applies the batch, noting the moves it had to correct.
 fn flush(batch: &mut Batch, filter: &Filter, placed: &mut [(Hwnd, Rect, Rect)]) {
     batch.apply(|corrected| {
         filter.expect(corrected.hwnd, corrected.outer);
