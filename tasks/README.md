@@ -47,6 +47,7 @@ Each `Txx.md` has a matching GitHub issue titled `Txx · <title>`. Work them in 
 | T50 | Bind workspaces to monitors by name | later | core, platform | T18 |
 | T51 | Touchpad gestures that follow the fingers | later | platform, render | T24, T27, T31 |
 | T52 | Touchpad gestures, the feature | 1.1 | core, platform, render | T48, T51 |
+| T53 | Commands on unused touchpad swipes | after 1.1 | core, config | T52 |
 
 T42 to T47 have no issues: they land together in one pull request.
 
