@@ -246,8 +246,10 @@ pub(crate) struct Touchpad {
     /// For `GetRawInputData`; reports are read in place.
     pub(crate) buffer: Vec<u64>,
     registered: bool,
-    /// When the last report was read.
+    /// When the last report of a swipe was read.
     heard: Instant,
+    /// The contacts of the last report not yet asked about.
+    contacts: Option<usize>,
 }
 
 impl Touchpad {
@@ -267,7 +269,20 @@ impl Touchpad {
             buffer: vec![0; 512],
             registered,
             heard: Instant::now(),
+            contacts: None,
         }
+    }
+
+    /// `None` if nothing was read since the last call. Else whether the
+    /// reports that follow may wait: fewer than three fingers were down and no
+    /// swipe is under way.
+    pub(crate) fn take_rest(&mut self) -> Option<bool> {
+        let contacts = self.contacts.take()?;
+        Some(
+            contacts < 3
+                && !self.recogniser.busy()
+                && !self.devices.iter().any(|d| d.assembler.pending()),
+        )
     }
 
     /// When a swipe under way is lost for want of reports.
@@ -317,16 +332,18 @@ impl Touchpad {
                 self.devices.len() - 1
             }
         };
-        self.heard = Instant::now();
         for at in 0..count {
             // SAFETY: report `at` of `count`, as above.
             let report = unsafe { std::slice::from_raw_parts_mut(first.add(at * size), size) };
             let device = &mut self.devices[index];
             let fingers = device.value(PAGE_DIGITIZER, 0, USAGE_CONTACT_COUNT, report) as usize;
+            self.contacts = Some(fingers);
             // The early return: one finger moving the pointer ends here.
             if fingers < 3 && !self.recogniser.busy() && !device.assembler.pending() {
                 continue;
             }
+            // Also for half a frame, which `frame` does not see.
+            self.heard = Instant::now();
             let scan = device.value(PAGE_DIGITIZER, 0, USAGE_SCAN_TIME, report);
             let mut slots = [Contact::default(); MOST_CONTACTS];
             let used = device.fingers.len().min(MOST_CONTACTS);
@@ -353,6 +370,7 @@ impl Touchpad {
     /// One whole frame, read from a device or, in a debug build, made up.
     pub(crate) fn frame(&mut self, frame: &Frame, tuning: &Tuning, out: &mut impl FnMut(Swipe)) {
         self.heard = Instant::now();
+        self.contacts = Some(frame.fingers().count());
         let Some(swipe) = self.recogniser.push(frame, tuning) else {
             return;
         };
