@@ -6,6 +6,7 @@ use crate::command::AnimationMode;
 use crate::config::raw::{Edge, SwitchAxis, SwitchStyle};
 use crate::config::theme::EventAnim;
 use crate::geom::Rect;
+use crate::layout::WindowId;
 use crate::layout::strip::{self, Visibility};
 use crate::model::{Effect, Hwnd, Model, MonitorId, Placement, WindowState, WorkspaceId};
 
@@ -317,6 +318,40 @@ fn scrolled(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
             desktop: None,
         });
     }
+}
+
+/// The jobs of a strip the fingers drag (T52): from where each window is to
+/// where it would be `width` further along. A window wholly in view is left as
+/// in a switch, any other arrives.
+pub fn strip(model: &Model, windows: &[(WindowId, Rect, bool)], width: i32) -> Vec<AnimJob> {
+    // The fingers set the pace: the motion only fills the field.
+    let motion = Motion::Spring {
+        stiffness: 1000.0,
+        damping: 1.0,
+    };
+    windows
+        .iter()
+        .filter_map(|&(id, rect, seen)| {
+            let window = model.windows.get(id)?;
+            let (how, monitor) = mode(model, window.hwnd)?;
+            (how == AnimationMode::Proxy && !model.is_pending(id)).then(|| AnimJob {
+                hwnd: window.hwnd,
+                kind: if seen {
+                    Kind::SwitchOut
+                } else {
+                    Kind::SwitchIn
+                },
+                from: Pose::at(rect),
+                to: Pose::at(Rect::new(rect.x - width, rect.y, rect.w, rect.h)),
+                motion,
+                direct: false,
+                clip: Some(model.monitors[monitor].work_area),
+                border: None,
+                depth: None,
+                desktop: None,
+            })
+        })
+        .collect()
 }
 
 /// Whether the window may be animated at all, and how.

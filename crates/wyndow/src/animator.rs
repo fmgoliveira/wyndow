@@ -94,10 +94,14 @@ enum Request {
 #[derive(Clone)]
 pub struct Driver {
     pub finger: Finger,
-    /// Which sign of the finger's progress leads towards the jobs' ends.
-    pub sign: f32,
-    /// At an end of the workspaces: the most of the way the content goes.
-    pub give: Option<f32>,
+    /// The share of the jobs' way that one step of the fingers is; negative if
+    /// they lead towards the jobs' ends the other way.
+    pub scale: f64,
+    /// The stretch of the way the content follows freely.
+    pub lo: f64,
+    pub hi: f64,
+    /// The most it goes beyond either end of that stretch.
+    pub give: f64,
     /// Time constant with which late content reaches the fingers.
     pub catch_up: Duration,
     /// When the swipe began, for the log.
@@ -105,12 +109,16 @@ pub struct Driver {
 }
 
 impl Driver {
-    /// How much of the way the fingers ask for, 0..=1.
+    /// How much of the way the fingers ask for.
     fn wanted(&self) -> f64 {
-        let along = f64::from(self.finger.get() * self.sign).max(0.0);
-        match self.give {
-            Some(give) => f64::from(give) * (1.0 - (-along).exp()),
-            None => along.min(1.0),
+        let at = f64::from(self.finger.get()) * self.scale;
+        let past = |over: f64| self.give * (1.0 - (-over).exp());
+        if at > self.hi {
+            self.hi + past(at - self.hi)
+        } else if at < self.lo {
+            self.lo - past(self.lo - at)
+        } else {
+            at
         }
     }
 }
@@ -541,7 +549,9 @@ impl Stage {
         });
     }
 
-    fn begin(&mut self, job: AnimJob, generation: u64, rest: f64, now: f64) {
+    /// `anywhere` puts proxies over windows that are on no monitor at either end,
+    /// which the fingers may still bring into view.
+    fn begin(&mut self, job: AnimJob, generation: u64, rest: f64, now: f64, anywhere: bool) {
         let behind =
             job.depth.is_some_and(|depth| depth.behind) && self.back.len() == self.overlays.len();
         let index = match self.tracks.iter().position(|track| track.hwnd == job.hwnd) {
@@ -610,7 +620,9 @@ impl Stage {
             if job.clip.is_some_and(|clip| clip != area) {
                 continue;
             }
-            let crosses = intersection(from, area).is_some() || intersection(to, area).is_some();
+            let crosses = intersection(from, area).is_some()
+                || intersection(to, area).is_some()
+                || (anywhere && job.clip.is_some());
             if crosses
                 && !track.proxies.iter().any(|(of, _)| *of == at)
                 && let Some(proxy) = Thumbnail::register(overlay, job.hwnd)
@@ -853,7 +865,7 @@ fn run(
                         stage.shade(&jobs, f64::from(settings.rest_px), now);
                     }
                     for (job, generation) in jobs {
-                        stage.begin(job, generation, f64::from(settings.rest_px), now);
+                        stage.begin(job, generation, f64::from(settings.rest_px), now, false);
                     }
                     // A new overlay must be on screen before anything hides.
                     if created {
@@ -877,7 +889,7 @@ fn run(
                         stage.shade(&jobs, f64::from(settings.rest_px), now);
                     }
                     for &(job, generation) in &jobs {
-                        stage.begin(job, generation, f64::from(settings.rest_px), now);
+                        stage.begin(job, generation, f64::from(settings.rest_px), now, true);
                     }
                     stage.drive(&jobs, by);
                     if created {

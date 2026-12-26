@@ -6,7 +6,7 @@ use std::time::Instant;
 use wyndow_core::anim::AnimJob;
 use wyndow_core::anim::plan::{self, Scene};
 use wyndow_core::gesture::{Gesture, Swipe, finishes};
-use wyndow_core::model::{Effect, Hwnd, MonitorId};
+use wyndow_core::model::{Effect, Hwnd, MonitorId, WorkspaceId};
 use wyndow_platform::touchpad::{self, windows_swipes_on};
 use wyndow_platform::window;
 
@@ -17,10 +17,29 @@ use crate::trace;
 
 pub(super) struct Swiping {
     monitor: MonitorId,
-    /// Which sign of the finger's progress leads towards `target`.
-    sign: f32,
-    /// The config index of the workspace it leads to; `None` past an end.
-    target: Option<usize>,
+    drag: Drag,
+}
+
+enum Drag {
+    /// Up and down, to another workspace.
+    Workspace {
+        /// Which sign of the finger's progress leads towards `target`.
+        sign: f32,
+        /// The config index of the workspace; `None` past an end.
+        target: Option<usize>,
+    },
+    /// Left and right, along a strip.
+    Scroll {
+        workspace: WorkspaceId,
+        /// The viewport's offset as the swipe began.
+        start: i32,
+        /// The offsets it takes freely.
+        range: (i32, i32),
+        /// A step of the fingers, in pixels: the width of the work area.
+        width: i32,
+        /// The offset's direction for a positive progress.
+        towards: f32,
+    },
 }
 
 impl Core {
@@ -70,9 +89,14 @@ impl Core {
                 progress,
                 turned: true,
             } => {
-                if let Some(swiping) = self.swiping.take() {
+                if let Some(Swiping {
+                    monitor,
+                    drag: Drag::Workspace { .. },
+                }) = self.swiping
+                {
+                    self.swiping = None;
                     self.motion.abort_drive(&mut self.guard);
-                    self.prepare_swipe(swiping.monitor, progress.signum(), Instant::now());
+                    self.prepare_workspace(monitor, progress.signum(), Instant::now());
                 }
             }
             Swipe::Move { .. } => {}
@@ -86,11 +110,11 @@ impl Core {
         }
     }
 
-    /// Scrolling and the overview come later.
+    /// The overview comes later.
     fn swipe_began(&mut self, gesture: Gesture, sign: f32) {
         trace::record(trace::Kind::SwipeBegin, 0);
         let began = Instant::now();
-        if gesture != Gesture::Workspace || self.model.paused || self.overview.is_some() {
+        if gesture == Gesture::Overview || self.model.paused || self.overview.is_some() {
             return;
         }
         self.abort_swipe();
@@ -114,18 +138,21 @@ impl Core {
         for hwnd in self.motion.finish_all(&windows, &mut self.guard) {
             window::close(hwnd);
         }
-        self.prepare_swipe(monitor, sign, began);
+        if gesture == Gesture::Scroll {
+            self.prepare_scroll(monitor, began);
+        } else {
+            self.prepare_workspace(monitor, sign, began);
+        }
     }
 
-    fn prepare_swipe(&mut self, monitor: MonitorId, sign: f32, began: Instant) {
+    fn prepare_workspace(&mut self, monitor: MonitorId, sign: f32, began: Instant) {
         let config = self.model.config().clone();
         // Fingers up bring what comes next: the content goes with them.
         let forward = (sign < 0.0) == config.natural_swipes;
         let target = self.model.swipe_neighbour(monitor, forward);
         self.swiping = Some(Swiping {
             monitor,
-            sign,
-            target,
+            drag: Drag::Workspace { sign, target },
         });
         if !self.motion.enabled(&config) {
             return;
@@ -134,14 +161,69 @@ impl Core {
             Some(index) => self.switch_jobs(monitor, index),
             None => plan::edge(&self.model, monitor, if forward { -1 } else { 1 }, &visual),
         };
+        let (hi, give) = match target {
+            Some(_) => (1.0, 0.0),
+            None => (0.0, f64::from(config.theme.gesture.give)),
+        };
         let by = Driver {
             finger: self.finger.clone(),
-            sign,
-            give: target.is_none().then_some(config.theme.gesture.give),
+            scale: f64::from(sign),
+            lo: 0.0,
+            hi,
+            give,
             catch_up: config.theme.gesture.catch_up,
             began,
         };
-        self.motion.drive(&self.model, jobs, by, &mut self.guard);
+        self.drive(jobs, by, false);
+    }
+
+    /// Nothing on a workspace that does not scroll.
+    fn prepare_scroll(&mut self, monitor: MonitorId, began: Instant) {
+        let config = self.model.config().clone();
+        let Some(found) = self.model.swipe_strip(monitor) else {
+            return;
+        };
+        let width = self.model.monitors[monitor].work_area.w.max(1);
+        // The content goes with the fingers: the viewport goes the other way.
+        let towards: f32 = if config.natural_swipes { -1.0 } else { 1.0 };
+        self.swiping = Some(Swiping {
+            monitor,
+            drag: Drag::Scroll {
+                workspace: found.workspace,
+                start: found.offset,
+                range: found.range,
+                width,
+                towards,
+            },
+        });
+        if !self.motion.enabled(&config) {
+            return;
+        }
+        let way = |offset: i32| f64::from(offset - found.offset) / f64::from(width);
+        let by = Driver {
+            finger: self.finger.clone(),
+            scale: f64::from(towards),
+            lo: way(found.range.0),
+            hi: way(found.range.1),
+            give: f64::from(config.theme.gesture.give),
+            catch_up: config.theme.gesture.catch_up,
+            began,
+        };
+        let jobs = plan::strip(&self.model, &found.windows, width);
+        self.drive(jobs, by, true);
+    }
+
+    fn drive(&mut self, jobs: Vec<AnimJob>, by: Driver, strip: bool) {
+        let began = by.began;
+        if !self
+            .motion
+            .drive(&self.model, jobs, by, strip, &mut self.guard)
+        {
+            return;
+        }
+        // Neither a preview nor a border belongs to a window that is on its way.
+        self.sync_previews(None);
+        self.sync_borders();
         log::debug!(
             "swipe prepared {:.1} ms after it began",
             began.elapsed().as_secs_f64() * 1000.0
@@ -179,19 +261,54 @@ impl Core {
         };
         let config = self.model.config().clone();
         let tokens = &config.theme.gesture;
-        let along = f64::from(speed * swiping.sign);
-        let through = finishes(progress, speed, tokens.commit, tokens.flick)
-            && progress.signum() == swiping.sign;
-        match swiping.target {
-            Some(index) if through => {
-                let drawn = self.motion.release_forward(along);
-                self.model.swipe_to(swiping.monitor, index);
-                // Nothing followed the fingers: the change is instant.
+        match swiping.drag {
+            Drag::Workspace { sign, target } => {
+                let along = f64::from(speed * sign);
+                let through = finishes(progress, speed, tokens.commit, tokens.flick)
+                    && progress.signum() == sign;
+                match target {
+                    Some(index) if through => {
+                        let drawn = self.motion.release_forward(along);
+                        self.model.swipe_to(swiping.monitor, index);
+                        // Nothing followed the fingers: the change is instant.
+                        self.instant |= !drawn;
+                        self.apply();
+                        self.motion.settle_forward(&config, 1.0, &mut self.guard);
+                    }
+                    _ => self.motion.spring_back(&config, along, &mut self.guard),
+                }
+            }
+            Drag::Scroll {
+                workspace,
+                start,
+                range,
+                width,
+                towards,
+            } => {
+                let along = speed * towards;
+                let released = ((progress * towards * width as f32).round() as i32 + start)
+                    .clamp(range.0, range.1);
+                let flicked = (speed.abs() >= tokens.flick).then_some(along.signum() as i32);
+                let landing = self
+                    .model
+                    .swipe_landing(workspace, start, released, flicked);
+                let Some(landing) = landing else {
+                    return self
+                        .motion
+                        .spring_back(&config, f64::from(along), &mut self.guard);
+                };
+                let drawn = self.motion.release_forward(f64::from(along));
+                self.model.swipe_scroll_to(landing);
                 self.instant |= !drawn;
                 self.apply();
-                self.motion.settle_forward(&config, &mut self.guard);
+                // Where the commit left it: `center_focused` has the last word.
+                let landed = self
+                    .model
+                    .swipe_strip(swiping.monitor)
+                    .map_or(landing.offset, |found| found.offset);
+                let to = f64::from(landed - start) / f64::from(width);
+                self.motion.settle_forward(&config, to, &mut self.guard);
             }
-            _ => self.motion.spring_back(&config, along, &mut self.guard),
         }
     }
 

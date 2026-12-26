@@ -48,6 +48,8 @@ struct Driven {
     /// Let go towards the end, with this speed: the next commit uses the jobs
     /// instead of planning, and its `go` starts the spring.
     release: Option<f64>,
+    /// A strip's windows: which are in view once it lands is not known before.
+    strip: bool,
 }
 
 pub struct Motions {
@@ -157,7 +159,7 @@ impl Motions {
             .as_ref()
             .is_some_and(|driven| driven.release.is_some())
         {
-            return self.commit_driven(effects, guard);
+            return self.commit_driven(model, effects, guard);
         }
         let jobs = if animate && self.enabled(model.config()) {
             let running = &self.running;
@@ -309,6 +311,7 @@ impl Motions {
         model: &Model,
         mut jobs: Vec<AnimJob>,
         by: Driver,
+        strip: bool,
         guard: &mut Guard,
     ) -> bool {
         jobs.retain(|job| {
@@ -332,7 +335,10 @@ impl Motions {
         {
             return false;
         }
-        let mut driven = Driven::default();
+        let mut driven = Driven {
+            strip,
+            ..Driven::default()
+        };
         for (job, generation) in numbered {
             if job.desktop.is_some() {
                 self.desktop = Some((job.hwnd, generation));
@@ -371,8 +377,13 @@ impl Motions {
         }
     }
 
-    fn commit_driven(&mut self, effects: &[Effect], guard: &mut Guard) -> Vec<AnimJob> {
-        let Some(driven) = &self.driven else {
+    fn commit_driven(
+        &mut self,
+        model: &Model,
+        effects: &[Effect],
+        guard: &mut Guard,
+    ) -> Vec<AnimJob> {
+        let Some(driven) = &mut self.driven else {
             return Vec::new();
         };
         for effect in effects {
@@ -380,9 +391,22 @@ impl Motions {
                 self.opening.remove(hwnd);
             }
         }
-        // Left for good now, as a switch leaves them: off the taskbar too.
-        for job in &driven.jobs {
-            if job.kind == Kind::SwitchOut && job.desktop.is_none() {
+        for job in driven.jobs.iter_mut().filter(|job| job.desktop.is_none()) {
+            if driven.strip {
+                let hidden = model
+                    .window_by_hwnd(job.hwnd)
+                    .is_none_or(|id| model.is_cloaked(id));
+                job.kind = if hidden {
+                    Kind::SwitchOut
+                } else {
+                    Kind::SwitchIn
+                };
+                if let Some(running) = self.running.get_mut(&job.hwnd) {
+                    running.kind = job.kind;
+                }
+            }
+            // Left for good now, as a switch leaves them: off the taskbar too.
+            if job.kind == Kind::SwitchOut {
                 guard.cloak(job.hwnd);
             }
         }
@@ -390,8 +414,9 @@ impl Motions {
     }
 
     /// Starts the spring of a swipe that goes through. Call after its commit.
-    /// With `gesture_settle` off the jobs end at once, at their ends.
-    pub fn settle_forward(&mut self, config: &Config, guard: &mut Guard) {
+    /// With `gesture_settle` off the jobs end at once, at their ends. `to` is
+    /// how far of the jobs' way they land.
+    pub fn settle_forward(&mut self, config: &Config, to: f64, guard: &mut Guard) {
         let Some(speed) = self.driven.as_ref().and_then(|driven| driven.release) else {
             return;
         };
@@ -401,7 +426,7 @@ impl Motions {
         match config.theme.event("gesture_settle").and_then(Motion::of) {
             Some(motion) => {
                 if let Some(animator) = &mut self.animator {
-                    animator.settle(1.0, speed, motion);
+                    animator.settle(to, speed, motion);
                 }
             }
             None => self.end_driven(&driven, guard),

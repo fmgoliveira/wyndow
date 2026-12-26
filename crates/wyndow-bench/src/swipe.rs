@@ -1,7 +1,10 @@
 //! T52: swipes made of synthetic frames, on real windows. None is left hidden,
 //! after a switch, a cancel, silence or a kill in the middle of one.
 
+use std::process::Command;
 use std::time::Duration;
+
+use serde_json::Value;
 
 use wyndow_platform::trace::Kind;
 use wyndow_platform::window::{self, Hwnd};
@@ -70,6 +73,18 @@ fn handles(picture: &Picture, shown: bool) -> impl Iterator<Item = Hwnd> + '_ {
 fn settled(picture: &Picture) -> bool {
     handles(picture, true).all(|hwnd| !window::is_cloaked(hwnd))
         && handles(picture, false).all(window::is_cloaked)
+}
+
+fn focused(wm: &Wm) -> Result<Hwnd, String> {
+    let output = Command::new(&wm.exe)
+        .args(["query", "focused"])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let reply: Value = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let handle = reply["data"]["focused"]["handle"].as_i64();
+    handle
+        .map(|handle| Hwnd(handle as isize))
+        .ok_or_else(|| "nothing is focused".into())
 }
 
 pub fn run() -> Result<Vec<Check>, String> {
@@ -226,6 +241,62 @@ pub fn run() -> Result<Vec<Check>, String> {
     let (threads, _) = measure(&wm)?;
     check("no settle: no animator left", threads <= 3);
     drop(wm);
+
+    // Along a strip: six columns of 40 %, more than fit.
+    test.close_all()?;
+    let scrolling = config().replace(
+        "{ name: \"1\" }",
+        "{ name: \"1\", layout: scroll, scroll: { column_width: 40% } }",
+    );
+    let mut wm = Wm::start_with(&scrolling)?;
+    open_windows(&test, &mut wm, 6)?;
+    pause();
+    let all: Vec<Hwnd> = handles(&picture(&wm)?, true).collect();
+    let hidden = || -> Vec<bool> { all.iter().map(|hwnd| window::is_cloaked(*hwnd)).collect() };
+    let in_view = |wm: &Wm| -> Result<bool, String> {
+        let at = focused(wm)?;
+        Ok(!window::is_cloaked(at))
+    };
+    // The last window opened has the focus: the viewport is at the far end.
+    let (cloaks, at) = (hidden(), focused(&wm)?);
+    check("some columns are out of view", cloaks.contains(&true));
+    for (name, swipe) in [
+        ("strip cancel", "debug-swipe 3 1 0 30 lift"),
+        ("strip silence", "debug-swipe 3 1 0 30"),
+    ] {
+        wm.command(swipe)?;
+        pause();
+        check(&format!("{name}: the same focus"), focused(&wm)? == at);
+        check(
+            &format!("{name}: the same windows in view"),
+            hidden() == cloaks,
+        );
+    }
+    // Fingers right, far: the content follows, to earlier columns.
+    wm.command("debug-swipe 3 40 0 20 lift")?;
+    pause();
+    check(
+        "a swipe along the strip focuses another column",
+        focused(&wm)? != at,
+    );
+    check("the focused column is in view", in_view(&wm)?);
+    check("the strip moved", hidden() != cloaks);
+
+    wm.command("debug-swipe 3 -40 0 20")?;
+    wm.child.kill().map_err(|error| error.to_string())?;
+    wm.child.wait().map_err(|error| error.to_string())?;
+    drop(wm);
+    let wm = Wm::resume_with(&scrolling)?;
+    pause();
+    check(
+        "strip killed mid-swipe: the focused column is in view",
+        in_view(&wm)?,
+    );
+    drop(wm);
+    check(
+        "strip: none left cloaked after wm-exit",
+        !all.iter().any(|hwnd| window::is_cloaked(*hwnd)),
+    );
 
     test.close_all()?;
     Ok(vec![Check {

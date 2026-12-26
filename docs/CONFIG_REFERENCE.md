@@ -502,7 +502,7 @@ theme:
 
 ## `gestures`
 
-Touchpad swipes that the content follows. Only `workspace_switch` works so far; `scroll` and `overview` are not built yet. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
+Touchpad swipes that the content follows. `overview` is not built yet. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
 
 ```yaml
 gestures:
@@ -517,7 +517,7 @@ gestures:
 |---|---|---|
 | `enabled` | `false` | Read the touchpad for swipes |
 | `workspace_switch.enabled`, `.fingers` | `true`, `3` | Swipe up or down to change workspace, in config order, without wrapping round |
-| `scroll.enabled`, `.fingers` | `true`, `3` | Swipe left or right to scroll the strip |
+| `scroll.enabled`, `.fingers` | `true`, `3` | Swipe left or right to move along a scrolling workspace: the strip follows the fingers, a quarter of the touchpad for one screen width, and lands on a column, which gets the focus |
 | `overview.enabled`, `.fingers` | `true`, `4` | Swipe up for the overview, down to close it |
 | `natural` | `true` | The content moves with the fingers. `false` reverses `workspace_switch` and `scroll` |
 
