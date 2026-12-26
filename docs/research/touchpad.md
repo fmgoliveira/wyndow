@@ -1,6 +1,6 @@
 # Touchpad gestures (T51, step 1)
 
-**Status: inconclusive on 2026-12-26, one part short of a go.** The CPU cost is inside the limit (D61), narrowly. The thumbnail missed no frame, but too few frames were recorded to pass. Building step 2 is the owner's decision.
+**Status: inconclusive on 2026-12-26, one part short of a go.** The CPU cost is inside the limit (D61), narrowly. The thumbnail missed no frame, but too few frames were recorded to pass. The owner decided to build it (D62, T52).
 
 Until then, swipes can already send keyboard shortcuts: [Touchpad swipes](../CONFIG_REFERENCE.md#touchpad-swipes).
 

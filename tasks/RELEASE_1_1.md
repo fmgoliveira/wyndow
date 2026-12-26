@@ -8,6 +8,7 @@ Four features, built one after the other, in one pull request (owner, 2026-12-26
 | 2 | T49 | #40 | Sticky floating windows |
 | 3 | T50 | #41 | Bind workspaces to monitors by name |
 | 4 | T51 | #42 | Touchpad gestures: the spike, and the feature only after a go |
+| 5 | T52 | #44 | Touchpad gestures: the feature (approved by the owner, 2026-12-26) |
 
 ## Branches
 
