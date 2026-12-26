@@ -498,7 +498,8 @@ pub fn run() -> Result<Vec<Check>, String> {
     if !wrong.is_empty() {
         for (hwnd, cloaked) in all.iter().zip(&cloaks) {
             println!(
-                "  {hwnd:?} cloaked {cloaked} rect {:?}",
+                "  {hwnd:?} cloaked {cloaked} visible {} rect {:?}",
+                window::is_visible(*hwnd),
                 window::window_rect(*hwnd)
             );
         }
