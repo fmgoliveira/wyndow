@@ -351,7 +351,7 @@ impl Touchpad {
     }
 
     /// A tuning for made-up frames.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "bench"))]
     pub(crate) fn test_tuning(&self) -> Tuning {
         Tuning {
             width: 1200,

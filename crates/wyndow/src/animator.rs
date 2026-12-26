@@ -5,6 +5,7 @@
 //! only owner of the restore record. Each request is answered once it is done,
 //! which takes microseconds.
 
+use crate::trace;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -137,6 +138,7 @@ impl Driving {
             self.shown = wanted;
         }
         if !std::mem::replace(&mut self.drawn, true) {
+            trace::record(trace::Kind::SwipeDrawn, 0);
             log::debug!(
                 "first driven frame {:.1} ms after the swipe began",
                 self.by.began.elapsed().as_secs_f64() * 1000.0

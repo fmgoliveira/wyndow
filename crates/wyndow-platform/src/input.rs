@@ -35,7 +35,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 use wyndow_core::bindings::{Hold, Table, overview_takes_escape};
 use wyndow_core::config::Commands;
-use wyndow_core::gesture::{Frame, Swipe};
+#[cfg(any(debug_assertions, feature = "bench"))]
+use wyndow_core::gesture::Frame;
+use wyndow_core::gesture::Swipe;
 use wyndow_core::keys::{self, Held};
 
 /// Marks input Wyndow injects itself, which the hook ignores.
@@ -61,7 +63,7 @@ enum Message {
     /// Read swipes, or stop: at the start nothing is read.
     Gestures(Option<(touchpad::Settings, Finger)>),
     /// A made-up touchpad frame, for tests.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "bench"))]
     Frame(Frame),
 }
 
@@ -773,7 +775,7 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
                                             Some(Box::new(Touchpad::new(window, settings, finger)));
                                     }
                                 }
-                                #[cfg(debug_assertions)]
+                                #[cfg(any(debug_assertions, feature = "bench"))]
                                 Message::Frame(frame) => {
                                     let sink = &state.sink;
                                     if let Some(pad) = state.touchpad.as_mut() {
@@ -877,7 +879,7 @@ impl Input {
     }
 
     /// Takes a made-up frame as if the touchpad had sent it.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "bench"))]
     pub fn inject_frame(&self, frame: Frame) {
         self.send(Message::Frame(frame));
     }

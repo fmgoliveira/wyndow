@@ -13,6 +13,7 @@ use wyndow_platform::window;
 use super::Core;
 use crate::animator::Driver;
 use crate::motion::visual;
+use crate::trace;
 
 pub(super) struct Swiping {
     monitor: MonitorId,
@@ -86,6 +87,7 @@ impl Core {
 
     /// Scrolling and the overview come later.
     fn swipe_began(&mut self, gesture: Gesture, sign: f32) {
+        trace::record(trace::Kind::SwipeBegin, 0);
         let began = Instant::now();
         if gesture != Gesture::Workspace || self.model.paused || self.overview.is_some() {
             return;
@@ -215,8 +217,9 @@ impl Core {
     }
 
     /// `debug-swipe <fingers> <dx> <dy> <frames>` puts made-up frames in, and
-    /// `debug-lift` lifts the fingers. Debug builds only.
-    #[cfg(debug_assertions)]
+    /// `debug-lift` lifts the fingers. A last word `lift` lifts them in the same
+    /// command. Debug and `bench` builds only.
+    #[cfg(any(debug_assertions, feature = "bench"))]
     pub(super) fn debug_swipe(&mut self, text: &str) -> Option<bool> {
         use wyndow_core::gesture::{Contact, Frame};
         let input = self.input.as_ref()?;
@@ -228,7 +231,9 @@ impl Core {
                 Some(true)
             }
             "debug-swipe" => {
-                let numbers: Vec<i32> = words.filter_map(|w| w.parse().ok()).collect();
+                let words: Vec<&str> = words.collect();
+                let lift = words.last() == Some(&"lift");
+                let numbers: Vec<i32> = words.iter().filter_map(|w| w.parse().ok()).collect();
                 let &[fingers, dx, dy, frames] = numbers.as_slice() else {
                     return Some(false);
                 };
@@ -245,6 +250,10 @@ impl Core {
                         });
                     }
                     input.inject_frame(frame);
+                }
+                if lift {
+                    self.debug_scan += 80;
+                    input.inject_frame(Frame::new(self.debug_scan & 0xFFFF));
                 }
                 Some(true)
             }

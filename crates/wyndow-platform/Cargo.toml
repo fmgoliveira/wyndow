@@ -6,6 +6,10 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Made-up touchpad frames for `wyndow-bench`; not in release builds.
+bench = []
+
 [dependencies]
 crossbeam-channel = "0.5"
 log = "0.4"

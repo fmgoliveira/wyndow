@@ -114,7 +114,7 @@ pub struct Core {
     /// A swipe not yet let go of.
     swiping: Option<swipe::Swiping>,
     /// The scan time of the last made-up frame.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "bench"))]
     debug_scan: u32,
     outbox: Option<Outbox>,
     clients: HashMap<ClientId, Client>,
@@ -227,7 +227,7 @@ impl Core {
             finger: Finger::default(),
             gestures_sent: None,
             swiping: None,
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "bench"))]
             debug_scan: 0,
             outbox,
             clients: HashMap::new(),
@@ -1396,6 +1396,12 @@ impl Core {
                 }
             }
             Request::Command(text) => {
+                #[cfg(any(debug_assertions, feature = "bench"))]
+                if let Some(done) = self.debug_swipe(&text) {
+                    return done
+                        .then(proto::ok)
+                        .unwrap_or_else(|| proto::error("expected fingers, dx, dy and frames"));
+                }
                 #[cfg(debug_assertions)]
                 if let Some(reply) = self.debug_command(&text) {
                     return reply;
@@ -1471,9 +1477,6 @@ impl Core {
 
     #[cfg(debug_assertions)]
     fn debug_command(&mut self, text: &str) -> Option<Vec<u8>> {
-        if let Some(done) = self.debug_swipe(text) {
-            return done.then(wyndow_core::ipc::proto::ok);
-        }
         match text {
             "debug-panic" => panic!("panic requested over IPC"),
             "debug-unhook" => {
