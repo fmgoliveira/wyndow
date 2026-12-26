@@ -79,6 +79,11 @@ pub struct Recogniser {
     state: State,
 }
 
+/// Between two scan times: units of 100 µs that wrap at 16 bits.
+fn seconds(from: u32, to: u32) -> f32 {
+    (to.wrapping_sub(from) & 0xFFFF) as f32 / 10_000.0
+}
+
 fn centroid(frame: &Frame, ids: &[u32]) -> Option<(f32, f32)> {
     let (mut x, mut y) = (0.0, 0.0);
     for id in ids {
@@ -201,9 +206,12 @@ impl Recogniser {
             State::Driving(drive) => {
                 let ids = &drive.track.ids[..drive.track.fingers];
                 let Some(at) = centroid(frame, ids) else {
+                    // Fingers held still before lifting are not a flick,
+                    // also on a pad that sends nothing while they are.
+                    let lifted = drive.at + seconds(drive.scan, frame.scan_time);
                     let end = Swipe::End {
                         progress: drive.progress,
-                        speed: drive.speed(tuning.speed_window),
+                        speed: drive.speed(lifted, tuning.speed_window),
                     };
                     self.state = if down == 0 { State::Idle } else { State::Spent };
                     return Some(end);
@@ -214,7 +222,7 @@ impl Recogniser {
                 };
                 let step = (tuning.step * side_length as f32).max(1.0);
                 drive.progress = (value - drive.origin) / step;
-                drive.at += (frame.scan_time.wrapping_sub(drive.scan) & 0xFFFF) as f32 / 10_000.0;
+                drive.at += seconds(drive.scan, frame.scan_time);
                 drive.scan = frame.scan_time;
                 drive.samples[drive.taken % SAMPLES] = Sample {
                     at: drive.at,
@@ -238,21 +246,22 @@ impl Recogniser {
 }
 
 impl Drive {
-    /// Steps a second over the last `window` seconds.
-    fn speed(&self, window: f32) -> f32 {
+    /// Steps a second over the `window` seconds before `end`, when the swipe
+    /// ended.
+    fn speed(&self, end: f32, window: f32) -> f32 {
         let kept = self.taken.min(SAMPLES);
         let sample = |back: usize| self.samples[(self.taken - 1 - back) % SAMPLES];
         let last = sample(0);
         let mut first = last;
         for back in 1..kept {
             let older = sample(back);
-            if last.at - older.at > window {
+            if end - older.at > window + 0.0005 {
                 break;
             }
             first = older;
         }
-        let time = last.at - first.at;
-        if time > 0.0 {
+        let time = end - first.at;
+        if time > 0.0 && end - last.at <= window {
             (last.progress - first.progress) / time
         } else {
             0.0

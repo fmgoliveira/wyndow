@@ -702,7 +702,7 @@ impl Core {
             self.model.ignore(window);
             return;
         }
-        self.run_command(command, Some(window));
+        self.run_beside_swipe(command, Some(window));
     }
 
     /// GlazeWM runs each rule once per window, on managing it and when its title
@@ -1180,6 +1180,12 @@ impl Core {
     /// False if the command failed, which ends its list.
     fn run_command(&mut self, command: &Command, subject: Option<WindowId>) -> bool {
         self.abort_swipe();
+        self.run_beside_swipe(command, subject)
+    }
+
+    /// For a window rule's command, which leaves a swipe on another monitor
+    /// alone: the commit drops one it does touch.
+    fn run_beside_swipe(&mut self, command: &Command, subject: Option<WindowId>) -> bool {
         match crate::commands::run(self, command, subject) {
             Ok(()) => true,
             Err(message) => {

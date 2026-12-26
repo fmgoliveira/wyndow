@@ -43,6 +43,8 @@ pub enum Kind {
     SwipeBegin = 10,
     /// The first frame that followed the fingers is drawn.
     SwipeDrawn = 11,
+    /// The model was copied to plan a swipe; the argument is the microseconds.
+    SwipeCloned = 12,
 }
 
 #[repr(C)]

@@ -25,7 +25,7 @@ fn pause(milliseconds: u64) {
 }
 
 /// The threads Wyndow named, and its private working set in MB.
-fn measure(wm: &Wm) -> Result<(usize, f64), String> {
+pub(crate) fn measure(wm: &Wm) -> Result<(usize, f64), String> {
     let process = system::process(wm.child.id()).ok_or("wyndow is gone")?;
     let named = process
         .threads

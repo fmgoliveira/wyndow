@@ -48,8 +48,8 @@ fn progress_is_travel_in_steps_from_where_the_axis_was_chosen() {
     // A step is 25 % of 800 = 200 units; the axis locks at 24, after 3 frames.
     let (_, progress, speed) = ends(&run(ALL, swipe(3, 0, -10, 23)));
     assert!((progress + 1.0).abs() < 1e-5, "{progress}");
-    // 10 units in 8 ms is 6.25 steps a second.
-    assert!((speed + 6.25).abs() < 0.01, "{speed}");
+    // 72 ms of movement and the 8 ms to the lift: 0.45 steps in 80 ms.
+    assert!((speed + 5.625).abs() < 0.01, "{speed}");
 }
 
 #[test]
@@ -63,6 +63,17 @@ fn letting_go_after_resting_has_no_speed() {
     let (_, progress, speed) = ends(&run(ALL, frames));
     assert!(progress < -0.8);
     assert_eq!(speed, 0.0);
+}
+
+#[test]
+fn a_hold_the_pad_does_not_report_is_not_a_flick() {
+    // Drag, hold still for 200 ms with no reports, lift.
+    let mut frames: Vec<Frame> = swipe(3, 0, -10, 8).collect();
+    frames.pop();
+    frames.push(Frame::new(8 * 80 + 2000));
+    let (_, progress, speed) = ends(&run(ALL, frames));
+    assert_eq!(speed, 0.0);
+    assert!(!finishes(progress, speed, 0.35, 1.0), "{progress}");
 }
 
 #[test]
@@ -161,9 +172,9 @@ fn the_scan_time_may_wrap() {
         f.scan_time = (65_500 + i * 80) & 0xFFFF;
         f
     });
-    let lift = std::iter::once(Frame::new(0));
+    let lift = std::iter::once(Frame::new((65_500 + 20 * 80) & 0xFFFF));
     let (_, _, speed) = ends(&run(ALL, frames.chain(lift)));
-    assert!((speed + 6.25).abs() < 0.01, "{speed}");
+    assert!((speed + 5.625).abs() < 0.01, "{speed}");
 }
 
 #[test]

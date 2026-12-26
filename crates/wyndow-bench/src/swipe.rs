@@ -6,6 +6,7 @@ use std::time::Duration;
 use wyndow_platform::trace::Kind;
 use wyndow_platform::window::{self, Hwnd};
 
+use crate::anim::measure;
 use crate::restart::{Picture, picture};
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Wm, milliseconds, open_windows};
@@ -23,13 +24,27 @@ const CANCEL: &str = "debug-swipe 3 0 1 60 lift";
 const SILENT: &str = "debug-swipe 3 0 1 60";
 /// Still under way.
 const HELD: &str = "debug-swipe 3 0 1 100";
+/// Would go through, but the fingers are still down.
+const OPEN: &str = "debug-swipe 3 0 -10 20";
+/// Fingers down the pad, fast and far.
+const DOWN: &str = "debug-swipe 3 0 10 20 lift";
 
-fn config() -> String {
+/// The spring a swipe ends with, turned off.
+const NO_SETTLE: &str = ", events: { gesture_settle: { curve: standard, duration: 0ms } }";
+
+fn config_with(animations: &str, gestures: &str) -> String {
     CONFIG.replace(
         "animations: { enabled: false }",
-        "animations: { enabled: true }\n\
-         gestures: { enabled: true, workspace_switch: { fingers: 3 } }",
+        &format!(
+            "animations: {{ enabled: true{animations} }}\n\
+             perf: {{ device_idle_release: 1s }}\n\
+             gestures: {{ enabled: true, workspace_switch: {{ fingers: 3 }}{gestures} }}"
+        ),
     )
+}
+
+fn config() -> String {
+    config_with("", "")
 }
 
 fn pause() {
@@ -84,6 +99,12 @@ pub fn run() -> Result<Vec<Check>, String> {
     );
     check("settled after a switch", settled(&after));
     let records = wm.ring.since(before);
+    if let Some(clone) = records.iter().find(|r| r.kind == Kind::SwipeCloned as u64) {
+        println!(
+            "  of which the model's copy: {:.3} ms",
+            clone.argument as f64 / 1000.0
+        );
+    }
     let ticks = |kind: Kind| {
         records
             .iter()
@@ -134,6 +155,77 @@ pub fn run() -> Result<Vec<Check>, String> {
         "none left cloaked after wm-exit",
         !all.iter().any(|hwnd| window::is_cloaked(*hwnd)),
     );
+
+    // A window opening under the fingers drops the swipe at once.
+    let mut wm = Wm::start_with(&config())?;
+    pause();
+    let shown = displayed(&picture(&wm)?);
+    wm.command(OPEN)?;
+    open_windows(&test, &mut wm, 1)?;
+    wm.command("debug-lift")?;
+    pause();
+    let after = picture(&wm)?;
+    check(
+        "a window opens mid-swipe: the same workspace",
+        displayed(&after) == shown,
+    );
+    check("a window opens mid-swipe: settled", settled(&after));
+
+    // A second swipe while the first one's spring still runs.
+    wm.command(THROUGH)?;
+    wm.command(DOWN)?;
+    pause();
+    let after = picture(&wm)?;
+    check(
+        "a second swipe at once: back again",
+        displayed(&after) == shown,
+    );
+    check("a second swipe at once: settled", settled(&after));
+    drop(wm);
+
+    // Not natural: fingers down bring the next workspace.
+    let wm = Wm::start_with(&config_with("", ", natural: false"))?;
+    pause();
+    let first = displayed(&picture(&wm)?);
+    wm.command(DOWN)?;
+    pause();
+    let after = picture(&wm)?;
+    check(
+        "not natural, down: the next workspace",
+        displayed(&after) != first,
+    );
+    check("not natural, down: settled", settled(&after));
+    wm.command(THROUGH)?;
+    pause();
+    let after = picture(&wm)?;
+    check("not natural, up: back", displayed(&after) == first);
+    check("not natural, up: settled", settled(&after));
+    drop(wm);
+
+    // With no settle spring the jobs end at once, and the Animator leaves.
+    let wm = Wm::start_with(&config_with(NO_SETTLE, ""))?;
+    pause();
+    let first = displayed(&picture(&wm)?);
+    wm.command(CANCEL)?;
+    pause();
+    let after = picture(&wm)?;
+    check(
+        "no settle, cancel: the same workspace",
+        displayed(&after) == first,
+    );
+    check("no settle, cancel: settled", settled(&after));
+    wm.command(THROUGH)?;
+    pause();
+    let after = picture(&wm)?;
+    check(
+        "no settle, switch: the next workspace",
+        displayed(&after) != first,
+    );
+    check("no settle, switch: settled", settled(&after));
+    std::thread::sleep(Duration::from_millis(2000));
+    let (threads, _) = measure(&wm)?;
+    check("no settle: no animator left", threads <= 3);
+    drop(wm);
 
     test.close_all()?;
     Ok(vec![Check {

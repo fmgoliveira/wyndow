@@ -390,26 +390,35 @@ impl Motions {
     }
 
     /// Starts the spring of a swipe that goes through. Call after its commit.
-    pub fn settle_forward(&mut self, config: &Config) {
+    /// With `gesture_settle` off the jobs end at once, at their ends.
+    pub fn settle_forward(&mut self, config: &Config, guard: &mut Guard) {
         let Some(speed) = self.driven.as_ref().and_then(|driven| driven.release) else {
             return;
         };
-        self.driven = None;
-        let motion = config.theme.event("gesture_settle").and_then(Motion::of);
-        if let (Some(motion), Some(animator)) = (motion, &mut self.animator) {
-            animator.settle(1.0, speed, motion);
+        let Some(driven) = self.driven.take() else {
+            return;
+        };
+        match config.theme.event("gesture_settle").and_then(Motion::of) {
+            Some(motion) => {
+                if let Some(animator) = &mut self.animator {
+                    animator.settle(1.0, speed, motion);
+                }
+            }
+            None => self.end_driven(&driven, guard),
         }
     }
 
     /// The swipe springs back: what was to leave comes back and is shown, what
     /// was to arrive stays hidden.
-    pub fn spring_back(&mut self, config: &Config, speed: f64) {
+    pub fn spring_back(&mut self, config: &Config, speed: f64, guard: &mut Guard) {
+        let Some(motion) = config.theme.event("gesture_settle").and_then(Motion::of) else {
+            return self.abort_drive(guard);
+        };
         let Some(driven) = self.driven.take() else {
             return;
         };
         self.turn_back(&driven);
-        let motion = config.theme.event("gesture_settle").and_then(Motion::of);
-        if let (Some(motion), Some(animator)) = (motion, &mut self.animator) {
+        if let Some(animator) = &mut self.animator {
             animator.settle(0.0, speed, motion);
         }
     }
@@ -420,6 +429,11 @@ impl Motions {
             return;
         };
         self.turn_back(&driven);
+        self.end_driven(&driven, guard);
+    }
+
+    /// Ends the driven jobs at once, as their kinds now say.
+    fn end_driven(&mut self, driven: &Driven, guard: &mut Guard) {
         let windows: Vec<Hwnd> = driven.jobs.iter().map(|job| job.hwnd).collect();
         // Driven windows are never on their way to closing.
         let _ = self.finish_all(&windows, guard);

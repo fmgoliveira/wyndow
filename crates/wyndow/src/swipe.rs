@@ -79,7 +79,8 @@ impl Core {
             Swipe::End { progress, speed } => self.swipe_ended(progress, speed),
             Swipe::Lost => {
                 if self.swiping.take().is_some() {
-                    self.motion.spring_back(self.model.config(), 0.0);
+                    self.motion
+                        .spring_back(self.model.config(), 0.0, &mut self.guard);
                 }
             }
         }
@@ -150,7 +151,12 @@ impl Core {
     /// The jobs a switch to the workspace at `index` would have, planned on a
     /// copy of the model.
     fn switch_jobs(&self, monitor: MonitorId, index: usize) -> Vec<AnimJob> {
+        let cloning = Instant::now();
         let mut after = self.model.clone();
+        trace::record(
+            trace::Kind::SwipeCloned,
+            cloning.elapsed().as_micros() as u64,
+        );
         after.swipe_to(monitor, index);
         let effects = after.commit();
         let motion = &self.motion;
@@ -183,9 +189,9 @@ impl Core {
                 // Nothing followed the fingers: the change is instant.
                 self.instant |= !drawn;
                 self.apply();
-                self.motion.settle_forward(&config);
+                self.motion.settle_forward(&config, &mut self.guard);
             }
-            _ => self.motion.spring_back(&config, along),
+            _ => self.motion.spring_back(&config, along, &mut self.guard),
         }
     }
 

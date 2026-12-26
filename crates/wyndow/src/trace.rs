@@ -42,6 +42,7 @@ mod disabled {
         Managed,
         SwipeBegin,
         SwipeDrawn,
+        SwipeCloned,
     }
 
     #[inline(always)]
