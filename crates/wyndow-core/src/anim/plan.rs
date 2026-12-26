@@ -506,7 +506,14 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         return Some(build(Kind::Open, from, Pose::at(target), motion, None));
     }
 
-    if hides || shows || model.is_pending(id) || !matches!(placed, Some(Placement::Rect(_))) {
+    // A column out of view is placed anew without being shown, and a job would
+    // show it at its end.
+    if hides
+        || shows
+        || model.is_cloaked(id)
+        || model.is_pending(id)
+        || !matches!(placed, Some(Placement::Rect(_)))
+    {
         return None;
     }
     let from = (scene.visual)(hwnd)?;

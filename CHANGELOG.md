@@ -4,6 +4,7 @@
 
 - `gestures.enabled: true`: a three-finger swipe up or down changes workspace, and the workspace follows your fingers. Left or right moves along a scrolling workspace, and four fingers up opens the overview. Needs a precision touchpad; off by default.
 - The overview takes the mouse: click a workspace or a window to go there, drag a window to another workspace or beside another window, and `Esc` closes it. `overlays.workspace_preview.interactive: false` turns this off.
+- A column out of view on a scrolling workspace no longer shows itself after it is placed anew while animations are on.
 - Sticky windows: `toggle-sticky` and `set-sticky [--off]` keep a floating window, such as a video or a timer, on screen whichever workspace its monitor shows. Window rules can set it, and IPC windows report `sticky`.
 - `bind_to_monitor` also takes a monitor's name, `id:<part of its device path>`, `internal`, `primary` or a list of these, and bound workspaces move when monitors connect or disconnect. `general.bind_workspaces: false` turns all bindings off. `wyndow query monitors` reports `name`, `id` and `internal`. Numbers mean what they did.
 

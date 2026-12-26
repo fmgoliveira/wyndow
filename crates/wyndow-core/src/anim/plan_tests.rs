@@ -434,3 +434,38 @@ fn a_sticky_window_stands_still_above_a_switch() {
         assert!(jobs.iter().filter(|job| job.hwnd == Hwnd(2)).count() == 1);
     }
 }
+
+/// A job ends by showing its window, unless it is a `SwitchOut`.
+#[test]
+fn a_column_that_stays_hidden_is_never_shown_by_a_job() {
+    let yaml = "workspaces: [{name: '1', layout: scroll}]\ngaps: {inner_gap: 0px}";
+    let config = Arc::new(crate::config::load(yaml).unwrap().config);
+    let monitor = MonitorInfo {
+        device: "\\\\.\\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
+        rect: Rect::new(0, 0, 1920, 1080),
+        work_area: AREA,
+        dpi: 96,
+        primary: true,
+    };
+    let mut world = World::new(Model::new(config, vec![monitor]));
+    for hwnd in 1..=6 {
+        world.open(hwnd);
+    }
+    // From one end to the other and back: columns cross from one side of the
+    // view to the other without being seen, and are placed anew.
+    for hwnd in [1, 6, 1, 3, 5, 2] {
+        let target = world.model.window_by_hwnd(Hwnd(hwnd)).unwrap();
+        let before = shown(&world.model);
+        world.model.focus_window(target);
+        for job in world.step(&before, &[]) {
+            let id = world.model.window_by_hwnd(job.hwnd).unwrap();
+            assert!(
+                !world.model.is_cloaked(id) || job.kind == Kind::SwitchOut,
+                "focus {hwnd}: {job:?}"
+            );
+        }
+    }
+}

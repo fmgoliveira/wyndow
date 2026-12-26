@@ -430,30 +430,25 @@ pub fn run() -> Result<Vec<Check>, String> {
         let at = focused(wm)?;
         Ok(!window::is_cloaked(at))
     };
-    // At most two columns of 40 % are wholly in view.
-    let dump = |label: &str| {
-        if hidden().iter().filter(|cloaked| **cloaked).count() >= 4 {
-            return;
-        }
-        println!("  DUMP {label}");
-        for hwnd in &all {
+    // Where the columns went depends on the cursor: go to one end first.
+    wm.command("debug-swipe 3 40 0 20 lift")?;
+    pause();
+    let (cloaks, at) = (hidden(), focused(&wm)?);
+    check("some columns are out of view", cloaks.contains(&true));
+    // Two columns of 40 % are wholly in view at an end, and no more.
+    let two = cloaks.iter().filter(|cloaked| !**cloaked).count() == 2;
+    check("only the columns wholly in view are shown", two);
+    if !two {
+        for (hwnd, cloaked) in all.iter().zip(&cloaks) {
             println!(
-                "  DUMP {hwnd:?} cloak {} rect {:?}",
-                window::cloaked_state(*hwnd),
+                "  {hwnd:?} cloaked {cloaked} rect {:?}",
                 window::window_rect(*hwnd)
             );
         }
         if let Ok(output) = Command::new(&wm.exe).args(["query", "windows"]).output() {
-            println!("  DUMP {}", String::from_utf8_lossy(&output.stdout));
+            println!("  {}", String::from_utf8_lossy(&output.stdout));
         }
-    };
-    dump("before the first strip swipe");
-    // Where the columns went depends on the cursor: go to one end first.
-    wm.command("debug-swipe 3 40 0 20 lift")?;
-    pause();
-    dump("after the first strip swipe");
-    let (cloaks, at) = (hidden(), focused(&wm)?);
-    check("some columns are out of view", cloaks.contains(&true));
+    }
     check("at one end, the focused column is in view", in_view(&wm)?);
     let events = Events::subscribe(&wm)?;
     for (name, swipe) in [
