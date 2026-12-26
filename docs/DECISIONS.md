@@ -61,6 +61,10 @@ Status: **Decided** is final. **Default** was chosen while planning and is not c
 | D55 | Shown-to-tiled gate | Default | The 5 ms p99 is a gate on real hardware only (`tools/perf.ps1`): shared CI runners are too noisy for it. CI gates the median at 1.5 ms and reports the p99 (T46). |
 | D56 | Stability | Default | From 1.0.0 the config, commands, CLI and IPC do not break within 1.x (`STABILITY.md`, T47). |
 | D57 | Interactive overview | Decided | The overview takes clicks and drags (T48, `overlays.workspace_preview.interactive`, default `true`). A click on a workspace or a window goes there; dragging a window moves or re-inserts it without changing what is displayed. While it is shown `Esc` is its own. A held overview whose key is released mid-drag closes after the drop. No dragging to another monitor. |
+| D58 | Sticky windows | Decided | A sticky window has no special place above others: `shown_on_top` decides, as for every floating window. |
+| D59 | Stickiness after a restart | Default | Recorded with the window's workspace (D52) and put back. |
+| D60 | Workspaces bound to monitors | Decided | When a monitor connects, the workspaces bound to it move there, open ones included. A `bind_to_monitor` can be a position, a name or a list. `general.bind_workspaces: false` turns all bindings off (the key's name is a default). |
+| D61 | Touchpad gestures | Decided | Built only if one finger moving the pointer costs at most 0.5 % of one core more than without them, measured on the owner's laptop. Off by default. Over the limit: the owner gets the numbers, and nothing is built (T51). |
 | P1 | License | Decided | MIT. |
 | P2 | Composition API for proxies and overlays | Decided | Public `DwmRegisterThumbnail`, updated every compositor frame from the Animator thread, which runs at `THREAD_PRIORITY_HIGHEST`. `DwmpCreateSharedThumbnailVisual` is not used. Measurements in `research/animation.md` (T02). |
 | P3 | Elevated windows | Pending | A non-elevated WM cannot move elevated windows. Whether to offer an elevated launch (scheduled task) is not decided. Until then, elevated windows are treated as ignored and logged once. |
