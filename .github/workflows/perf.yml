@@ -54,15 +54,3 @@ jobs:
           name: bench
           path: target/bench/*.json
           if-no-files-found: ignore
-
-      - name: TEMPORARY show the overview shots
-        if: always()
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($name in 'overview-interactive', 'overview-dragging', 'overview-dropped') {
-              $image = [System.Drawing.Image]::FromFile((Resolve-Path "target/bench/shots/$name.bmp"))
-              $out = New-Object System.IO.MemoryStream
-              $image.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
-              "SHOT $name $([Convert]::ToBase64String($out.ToArray()))"
-          }
