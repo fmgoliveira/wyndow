@@ -1,8 +1,10 @@
 //! T52: swipes made of synthetic frames, on real windows. None is left hidden,
 //! after a switch, a cancel, silence or a kill in the middle of one.
 
-use std::process::Command;
-use std::time::Duration;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -96,6 +98,66 @@ fn overview_shown(wm: &Wm) -> bool {
     })
 }
 
+/// `wyndow subscribe`, to everything a swipe could stir.
+struct Events {
+    child: Child,
+    lines: Receiver<String>,
+}
+
+impl Events {
+    fn subscribe(wm: &Wm) -> Result<Events, String> {
+        let mut child = Command::new(&wm.exe)
+            .args([
+                "subscribe",
+                "focus_changed",
+                "workspace_activated",
+                "workspace_deactivated",
+                "workspace_updated",
+                "window_managed",
+                "window_unmanaged",
+                "layout_changed",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let output = child.stdout.take().ok_or("no output to read")?;
+        let (sender, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        pause();
+        let events = Events { child, lines };
+        // The reply to the request itself.
+        events.take();
+        Ok(events)
+    }
+
+    /// The events since the last call.
+    fn take(&self) -> Vec<String> {
+        self.lines.try_iter().collect()
+    }
+
+    /// Nothing was sent.
+    fn silent(&self) -> bool {
+        let lines = self.take();
+        for line in &lines {
+            println!("  event: {line}");
+        }
+        lines.is_empty()
+    }
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 pub fn run() -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
     let mut failures = 0;
@@ -144,6 +206,7 @@ pub fn run() -> Result<Vec<Check>, String> {
         _ => check("a driven frame is drawn", false),
     }
 
+    let events = Events::subscribe(&wm)?;
     for (name, swipe) in [("cancel", CANCEL), ("silence", SILENT)] {
         wm.command(swipe)?;
         pause();
@@ -153,14 +216,24 @@ pub fn run() -> Result<Vec<Check>, String> {
             displayed(&after) == "2",
         );
         check(&format!("{name}: settled"), settled(&after));
+        check(&format!("{name}: no IPC event"), events.silent());
     }
 
     // Past the last workspace: the rubber band, and back.
     wm.command(THROUGH)?;
     pause();
+    check("end of the list: no IPC event", events.silent());
     let after = picture(&wm)?;
     check("no workspace past the last", displayed(&after) == "2");
     check("settled at the end of the list", settled(&after));
+    // The subscription does hear a swipe that goes through.
+    wm.command(DOWN)?;
+    pause();
+    check("a switch sends IPC events", !events.take().is_empty());
+    wm.command(THROUGH)?;
+    pause();
+    drop(events);
+    let after = picture(&wm)?;
 
     let all: Vec<Hwnd> = handles(&after, true)
         .chain(handles(&after, false))
@@ -227,7 +300,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     drop(wm);
 
     // Four fingers: the overview.
-    let wm = Wm::start_with(&config())?;
+    let mut wm = Wm::start_with(&config())?;
     pause();
     let first = displayed(&picture(&wm)?);
     let steps: [(&str, &str, bool); 6] = [
@@ -274,6 +347,38 @@ pub fn run() -> Result<Vec<Check>, String> {
         "overview: toggled closed after a swipe",
         !overview_shown(&wm),
     );
+    // A window opening drops the swipe, well before the 300 ms of silence
+    // would.
+    for (name, held, was_open) in [
+        ("opening", "debug-swipe 4 0 -10 20", false),
+        ("closing", "debug-swipe 4 0 10 20", true),
+    ] {
+        if was_open {
+            wm.command("debug-swipe 4 0 -10 20 lift")?;
+            pause();
+        }
+        wm.command(held)?;
+        let began = Instant::now();
+        open_windows(&test, &mut wm, 1)?;
+        wm.command("debug-lift")?;
+        println!(
+            "  overview {name}: lifted {} ms after the fingers moved",
+            began.elapsed().as_millis()
+        );
+        pause();
+        check(
+            &format!("a window opens as the overview is {name}: as it was"),
+            overview_shown(&wm) == was_open,
+        );
+        if was_open {
+            wm.command("toggle-overview")?;
+            pause();
+        }
+        check(
+            &format!("a window opens as the overview is {name}: settled"),
+            settled(&picture(&wm)?),
+        );
+    }
     // A command in the middle drops the swipe and then runs.
     wm.command("debug-swipe 4 0 -10 20")?;
     wm.command("focus --workspace 2")?;
@@ -331,6 +436,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     let (cloaks, at) = (hidden(), focused(&wm)?);
     check("some columns are out of view", cloaks.contains(&true));
     check("at one end, the focused column is in view", in_view(&wm)?);
+    let events = Events::subscribe(&wm)?;
     for (name, swipe) in [
         ("strip cancel", "debug-swipe 3 1 0 30 lift"),
         ("strip silence", "debug-swipe 3 1 0 30"),
@@ -342,7 +448,9 @@ pub fn run() -> Result<Vec<Check>, String> {
             &format!("{name}: the same windows in view"),
             hidden() == cloaks,
         );
+        check(&format!("{name}: no IPC event"), events.silent());
     }
+    drop(events);
     // Fingers left, far: the content follows, to the other end.
     wm.command("debug-swipe 3 -40 0 20 lift")?;
     pause();
