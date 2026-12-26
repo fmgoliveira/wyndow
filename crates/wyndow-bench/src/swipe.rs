@@ -421,6 +421,39 @@ pub fn run() -> Result<Vec<Check>, String> {
         "{ name: \"1\" }",
         "{ name: \"1\", layout: scroll, scroll: { column_width: 40% } }",
     );
+    // TEMPORARY: hunt the flake.
+    for round in 0..50 {
+        test.close_all()?;
+        let mut wm = Wm::start_with(&scrolling)?;
+        open_windows(&test, &mut wm, 6)?;
+        pause();
+        let all: Vec<Hwnd> = handles(&picture(&wm)?, true).collect();
+        let dump = |label: &str| {
+            println!("  round {round} {label}: {} windows", all.len());
+            for hwnd in &all {
+                println!(
+                    "    {hwnd:?} cloak {} rect {:?}",
+                    window::cloaked_state(*hwnd),
+                    window::window_rect(*hwnd)
+                );
+            }
+            if let Ok(output) = Command::new(&wm.exe).args(["query", "windows"]).output() {
+                println!("    {}", String::from_utf8_lossy(&output.stdout));
+            }
+        };
+        let none_hidden = || !all.iter().any(|hwnd| window::is_cloaked(*hwnd));
+        if none_hidden() {
+            dump("BEFORE the swipe");
+        }
+        wm.command("debug-swipe 3 40 0 20 lift")?;
+        pause();
+        if none_hidden() {
+            dump("AFTER the swipe");
+            std::thread::sleep(Duration::from_secs(5));
+            dump("5 s LATER");
+        }
+    }
+    test.close_all()?;
     let mut wm = Wm::start_with(&scrolling)?;
     open_windows(&test, &mut wm, 6)?;
     pause();
