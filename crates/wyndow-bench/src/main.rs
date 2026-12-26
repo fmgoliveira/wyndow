@@ -10,6 +10,7 @@ mod daily;
 mod m5;
 mod restart;
 mod screen;
+mod swipe;
 mod system;
 mod windows;
 
@@ -25,7 +26,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|startup|layout|all] [--idle-seconds <n>] [--ci]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|swipe|startup|layout|all] [--idle-seconds <n>] [--ci]";
 
 const CONFIG: &str = r#"
 general:
@@ -695,7 +696,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .ok_or(USAGE)?;
             }
             name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle"
-            | "daily" | "anim" | "m5" | "restart" | "all") => {
+            | "daily" | "anim" | "m5" | "restart" | "swipe" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -713,6 +714,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
         "anim",
         "m5",
         "restart",
+        "swipe",
         "idle",
     ] {
         if what != "all" && what != name {
@@ -729,6 +731,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "anim" => anim::run()?,
             "m5" => m5::run()?,
             "restart" => restart::run()?,
+            "swipe" => swipe::run()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks, ci)?;

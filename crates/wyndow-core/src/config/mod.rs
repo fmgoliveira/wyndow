@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::command::{Command, ParseError};
+use crate::gesture::Setup;
 use crate::rules::{Matcher, Pattern, WindowRule};
 pub use theme::Theme;
 
@@ -210,6 +211,10 @@ pub struct Config {
     pub animations_enabled: Option<bool>,
     pub scratchpads: Vec<Scratchpad>,
     pub overlays: raw::Overlays,
+    /// What the touchpad is read for: nothing when off (T52).
+    pub gestures: Setup,
+    /// The content moves with the fingers.
+    pub natural_swipes: bool,
     pub ipc: raw::Ipc,
     pub perf: Perf,
 }
@@ -417,6 +422,30 @@ impl Compiler<'_> {
         compiled
     }
 
+    fn gestures(&mut self, raw: &raw::Gestures) -> Setup {
+        let mut fingers = |name: &str, gesture: raw::Gesture, default: u8| {
+            let fingers = gesture.fingers.unwrap_or(default);
+            if !matches!(fingers, 3 | 4) {
+                self.errors
+                    .push(format!("gestures.{name}.fingers"), "expected 3 or 4");
+            }
+            gesture.enabled.unwrap_or(true).then_some(fingers)
+        };
+        let setup = Setup {
+            workspace: fingers("workspace_switch", raw.workspace_switch, 3),
+            scroll: fingers("scroll", raw.scroll, 3),
+            overview: fingers("overview", raw.overview, 4),
+        };
+        // Both are up and down.
+        if setup.workspace.is_some() && setup.workspace == setup.overview {
+            self.errors.push(
+                "gestures.overview.fingers",
+                "workspace_switch already swipes up and down with as many fingers",
+            );
+        }
+        if raw.enabled { setup } else { Setup::default() }
+    }
+
     fn unique<'n>(&mut self, path: &str, names: impl Iterator<Item = &'n str>) {
         let mut seen: Vec<&str> = Vec::new();
         for (index, name) in names.enumerate() {
@@ -577,6 +606,8 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         })
         .collect();
 
+    let gestures = compiler.gestures(&raw.gestures);
+
     let mut device_idle_release = Duration::from_secs(30);
     if let Some(release) = &raw.perf.device_idle_release {
         match value::parse_duration(&release.text()) {
@@ -631,6 +662,8 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         animations_enabled: raw.animations.enabled,
         scratchpads,
         overlays: raw.overlays,
+        gestures,
+        natural_swipes: raw.gestures.natural,
         ipc: raw.ipc,
         perf: Perf {
             device_idle_release,

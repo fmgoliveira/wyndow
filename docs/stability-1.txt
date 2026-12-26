@@ -112,6 +112,18 @@ config general.startup_commands: array
 config general.startup_commands[]: string
 config general.toggle_workspace_on_refocus: boolean
 config general: object
+config gestures.enabled: boolean
+config gestures.natural: boolean
+config gestures.overview.enabled: boolean | null
+config gestures.overview.fingers: integer | null
+config gestures.overview: object
+config gestures.scroll.enabled: boolean | null
+config gestures.scroll.fingers: integer | null
+config gestures.scroll: object
+config gestures.workspace_switch.enabled: boolean | null
+config gestures.workspace_switch.fingers: integer | null
+config gestures.workspace_switch: object
+config gestures: object
 config ipc.glazewm_compat: boolean
 config ipc.pipe: boolean
 config ipc: object

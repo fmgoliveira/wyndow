@@ -126,6 +126,36 @@ impl Strip {
         self.offset
     }
 
+    /// Puts the viewport's left edge `offset` into the strip (T52).
+    pub fn set_offset(&mut self, offset: i32) {
+        self.offset = offset;
+    }
+
+    /// Where a swipe may leave the viewport: each column centred under
+    /// `center_focused: always`, else with each column against the left or the
+    /// right edge. With the column each one is for.
+    pub fn landings(
+        &self,
+        mode: CenterFocused,
+        work_area: Rect,
+        gaps: &Gaps,
+    ) -> SmallVec<[(usize, i32); 32]> {
+        let inside = self.inside(work_area, gaps);
+        let spans = self.spans(inside, gaps.inner);
+        let total = spans.last().map_or(0, |(start, width)| start + width);
+        let range = (total - inside.w).max(0);
+        let mut landings = SmallVec::new();
+        for (column, (start, width)) in spans.into_iter().enumerate() {
+            if mode == CenterFocused::Always {
+                landings.push((column, start - (inside.w - width) / 2));
+            } else {
+                landings.push((column, start.clamp(0, range)));
+                landings.push((column, (start + width - inside.w).clamp(0, range)));
+            }
+        }
+        landings
+    }
+
     pub fn column_count(&self) -> usize {
         self.columns.len()
     }

@@ -13,8 +13,9 @@
 
 use std::cell::RefCell;
 use std::io;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{
     COLORREF, CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -41,6 +42,7 @@ use crate::overview::{self, Overview};
 use crate::overview_pointer::{self, Drag};
 use crate::sign::{self, Drawn, Sign};
 use crate::thumbnail::Thumbnail;
+use crate::touchpad::Finger;
 use crate::wait::{Keep, Registry};
 use crate::window::{self, Hwnd};
 
@@ -90,9 +92,28 @@ struct Wanted {
     /// What the overview zooms into as it closes.
     closing: Option<Overview>,
     drag: Option<Arc<Drag>>,
+    hand: Option<Arc<Held>>,
+    let_go: Option<LetGo>,
     /// Counts the times the borders were told to take their places in the
     /// z-order again.
     restack: u32,
+}
+
+/// An overview handed to the fingers (T52).
+struct Held {
+    swipe: u32,
+    overview: Overview,
+    finger: Finger,
+    catch_up: Duration,
+}
+
+/// What a handed overview ends as.
+#[derive(Clone, Copy)]
+struct LetGo {
+    swipe: u32,
+    open: bool,
+    speed: f64,
+    instant: bool,
 }
 
 struct Shared {
@@ -101,6 +122,9 @@ struct Shared {
     backdrop: AtomicIsize,
     changed: Handle,
     applied: Handle,
+    /// Set at every report while an overview is in hand.
+    reported: Handle,
+    swipes: AtomicU32,
 }
 
 /// The dim layer over a monitor, click-through and top-most.
@@ -145,6 +169,10 @@ struct Stage {
     restacked: u32,
     clicked: Option<Clicked>,
     overview: Option<overview::Open>,
+    /// In hand, with the swipe it belongs to and its finger.
+    hand: Option<(u32, Finger, overview::Hand)>,
+    /// The last swipe taken up.
+    taken: u32,
 }
 
 thread_local! {
@@ -158,6 +186,8 @@ impl Previews {
             backdrop: AtomicIsize::new(0),
             changed: Handle::event()?,
             applied: Handle::event()?,
+            reported: Handle::event()?,
+            swipes: AtomicU32::new(0),
         })))
     }
 
@@ -191,6 +221,37 @@ impl Previews {
         self.change(|all| {
             all.overview = None;
             all.closing = last;
+        });
+    }
+
+    /// Hands the overview to the fingers: the open one, to close it, or
+    /// `overview`, to open it. Then [`Previews::let_go`].
+    pub fn hand_overview(&self, overview: Overview, finger: Finger, catch_up: Duration) {
+        let swipe = self.0.swipes.fetch_add(1, Ordering::Relaxed) + 1;
+        self.change(|all| {
+            all.hand = Some(Arc::new(Held {
+                swipe,
+                overview,
+                finger,
+                catch_up,
+            }));
+        });
+    }
+
+    /// Ends what [`Previews::hand_overview`] started, open or closed.
+    pub fn let_go(&self, open: bool, speed: f64, instant: bool) {
+        let swipe = self.0.swipes.load(Ordering::Relaxed);
+        self.change(|all| {
+            if let Some(held) = all.hand.take() {
+                all.overview = open.then(|| held.overview.clone());
+                all.closing = None;
+            }
+            all.let_go = Some(LetGo {
+                swipe,
+                open,
+                speed,
+                instant,
+            });
         });
     }
 
@@ -230,6 +291,17 @@ impl Previews {
     ) {
         overview_pointer::listen(pointed);
         STAGE.with_borrow_mut(|stage| stage.clicked = Some(Box::new(clicked)));
+        registry.add(
+            self.0.reported.0,
+            Box::new(|_| {
+                STAGE.with_borrow_mut(|stage| {
+                    if let Some((_, _, hand)) = &mut stage.hand {
+                        hand.frame();
+                    }
+                });
+                Keep::Yes
+            }),
+        );
         let shared = self.0.clone();
         registry.add(
             self.0.changed.0,
@@ -243,16 +315,46 @@ impl Previews {
                 let window = apply_backdrop(wanted.backdrop);
                 apply_signs(&wanted.signs);
                 apply_borders(&wanted.borders, wanted.restack);
-                let had = STAGE.with_borrow_mut(|stage| stage.overview.take());
-                let open = overview::apply(had, wanted.overview.as_ref(), wanted.closing.as_ref());
-                overview::drag(open.as_ref(), wanted.drag.as_ref());
-                STAGE.with_borrow_mut(|stage| stage.overview = open);
+                apply_hand(&wanted, shared.reported.0);
+                // In hand, it is drawn from the reports alone.
+                if STAGE.with_borrow(|stage| stage.hand.is_none()) {
+                    let had = STAGE.with_borrow_mut(|stage| stage.overview.take());
+                    let open =
+                        overview::apply(had, wanted.overview.as_ref(), wanted.closing.as_ref());
+                    overview::drag(open.as_ref(), wanted.drag.as_ref());
+                    STAGE.with_borrow_mut(|stage| stage.overview = open);
+                }
                 shared.backdrop.store(window, Ordering::Release);
                 // SAFETY: the handle lives as long as `shared`.
                 let _ = unsafe { SetEvent(shared.applied.0) };
                 Keep::Yes
             }),
         );
+    }
+}
+
+/// Takes a handed overview up, and lets it go.
+fn apply_hand(wanted: &Wanted, reported: HANDLE) {
+    if let Some(held) = &wanted.hand
+        && STAGE.with_borrow(|stage| stage.taken != held.swipe)
+    {
+        let had = STAGE.with_borrow_mut(|stage| stage.overview.take());
+        let hand = overview::Hand::begin(had, &held.overview, held.finger.clone(), held.catch_up);
+        if hand.is_some() {
+            held.finger.wake(Some(reported));
+        }
+        STAGE.with_borrow_mut(|stage| {
+            stage.taken = held.swipe;
+            stage.hand = hand.map(|hand| (held.swipe, held.finger.clone(), hand));
+        });
+    }
+    let Some(let_go) = wanted.let_go else { return };
+    let held =
+        STAGE.with_borrow_mut(|stage| stage.hand.take_if(|(swipe, ..)| *swipe == let_go.swipe));
+    if let Some((_, finger, hand)) = held {
+        finger.wake(None);
+        let open = hand.let_go(let_go.open, let_go.speed, let_go.instant);
+        STAGE.with_borrow_mut(|stage| stage.overview = open);
     }
 }
 
