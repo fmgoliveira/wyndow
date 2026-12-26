@@ -51,7 +51,7 @@ fn config_with(animations: &str, gestures: &str) -> String {
     )
 }
 
-pub(crate) fn config() -> String {
+fn config() -> String {
     config_with("", "")
 }
 
