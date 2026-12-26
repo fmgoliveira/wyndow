@@ -27,7 +27,7 @@ The tasks run one at a time, so each one edits every file it needs, `README.md` 
 
 ## Where each check runs
 
-As in [RELEASE_1_0.md](RELEASE_1_0.md#where-each-check-runs). `ci.yml` and `perf.yml` run on `claude/**` pushes until the owner opens the pull request.
+As in [RELEASE_1_0.md](RELEASE_1_0.md#where-each-check-runs). While the tasks were built, `ci.yml` and `perf.yml` also ran on `claude/**` pushes; that ended with the pull request.
 
 What needs the owner's PC, and nothing else does:
 

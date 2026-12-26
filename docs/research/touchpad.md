@@ -1,6 +1,6 @@
 # Touchpad gestures (T51, step 1)
 
-**Status: inconclusive on 2026-12-26, one part short of a go.** The CPU cost is inside the limit (D61), narrowly. The thumbnail missed no frame, but too few frames were recorded to pass. The owner decided to build it (D62, T52).
+**Status: built (T52), and inside the limit of D61.** The finished gestures cost 0.16 % of one core while one finger moves. The spike itself was inconclusive, one part short of a go: too few thumbnail frames were recorded.
 
 Until then, swipes can already send keyboard shortcuts: [Touchpad swipes](../CONFIG_REFERENCE.md#touchpad-swipes).
 
@@ -73,3 +73,16 @@ One session on the owner's laptop, 2026-12-26: Lenovo 83E2 (Windows calls the fa
 - **They cost 0.92 ± 0.27 % of one core more, over the limit of D61.** The receiver of the spike took 0.44 %. It was measured while other programs kept the processor busy, and its loop is simpler; which of the two makes the difference is not known.
 - **The 0.86 % with gestures off is not from the touchpad reports.** Windows sends a `LOCATIONCHANGE` event for every move of the cursor, and the Events thread wakes for each, also with `focus_follows_cursor` off. This is so in 1.0.0-rc.1 and with any mouse.
 - **Feel:** the owner found every gesture right, the scrolling strip and the overview included.
+
+### After reading in batches
+
+The same check on the same day, with the reports of one or two fingers read every 30 ms (D62):
+
+| Gestures | Blocks, % of one core | Mean |
+|---|---|---|
+| off | 0.446, 0.502, 0.497, 0.393 | 0.460 |
+| on | 0.676, 0.657, 0.594, 0.560 | 0.622 |
+
+- **They cost 0.16 ± 0.09 % of one core more, inside the limit.** Memory did not go up (private working set 3.16 to 3.18 MB, commit 4.65 to 4.60 MB, in CI).
+- Both rows are lower than in the first run, for reasons not known, so only the differences compare.
+- **Not checked:** whether a swipe still starts as promptly. It can start up to 30 ms later than in the build the owner tried.

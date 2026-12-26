@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "claude/**"] # claude/**: temporary, see tasks/RELEASE_1_1.md
+    branches: [main]
   pull_request:
 
 permissions:

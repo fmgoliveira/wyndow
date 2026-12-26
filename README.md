@@ -37,6 +37,7 @@ https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
 - **Vertical, as in niri.** A later workspace comes in from below. The earlier one sinks back behind it, shrunk and shadowed.
 - **Overview.** Hold `Win` to see the monitor's workspaces stacked, live, over a blurred background. It zooms out of the current one and back.
 - **Mouse wheel bindings**, for example `Win` + wheel to change workspace and `Win` + `Shift` + wheel to scroll a strip.
+- **Touchpad gestures.** Three fingers change workspace or scroll the strip, four open the overview, and the content follows them. Off by default (`gestures.enabled`).
 - **Hold bindings.** `lwin..` or `lwin..300` runs commands when a modifier is held alone.
 
 ### Animations
