@@ -11,7 +11,7 @@ only read: a copy in a temp folder has gestures turned on and off.
 Build first: cargo build --release -p wyndow
 #>
 param(
-    # Only the CPU measurement, about two and a half minutes.
+    # Only the CPU measurement and one question, about three minutes.
     [switch]$CpuOnly,
     [string]$Exe = (Join-Path $PSScriptRoot '..\..\target\release\wyndow.exe'),
     [string]$Usual = (Join-Path $env:LOCALAPPDATA 'Programs\Wyndow\wyndow.exe'),
@@ -119,8 +119,13 @@ try {
     }
     else { Note 'gestures cost: not measured, too many blocks left out' }
 
-    if (-not $CpuOnly) {
     Set-Gestures $true
+    if ($CpuOnly) {
+        Write-Host "`nGestures are on now. Make a few three- and four-finger swipes, then come back here."
+        $question = 'Do they still start as promptly as last time? (y/n, or say what was wrong)'
+        Note ("{0}`n  {1}" -f $question, (Read-Host $question))
+    }
+    else {
     Write-Host @'
 
 Now the feel: try these, then come back to this window and answer.
