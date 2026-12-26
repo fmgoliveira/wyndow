@@ -8,13 +8,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use wyndow_platform::trace::Kind;
+use wyndow_platform::trace::{self, Kind};
 use wyndow_platform::window::{self, Hwnd};
 
 use crate::anim::measure;
 use crate::restart::{Picture, picture};
 use crate::windows::TestWindows;
-use crate::{CONFIG, Check, Wm, milliseconds, open_windows};
+use crate::{
+    ALT, CONFIG, CTRL, Check, F9, F10, Pipe, SHIFT, Wm, milliseconds, open_windows, percentile,
+    system,
+};
 
 /// On each of the two workspaces.
 const WINDOWS: usize = 15;
@@ -87,6 +90,57 @@ fn focused(wm: &Wm) -> Result<Hwnd, String> {
     handle
         .map(|handle| Hwnd(handle as isize))
         .ok_or_else(|| "nothing is focused".into())
+}
+
+/// The p99, in ms, from a key press to its binding firing, just after a
+/// one-finger report has left the Input thread resting (`armed`), or well after.
+fn key_delay(wm: &mut Wm, armed: bool) -> Result<f64, String> {
+    let mut pipe = Pipe::open()?;
+    let start = wm.start;
+    let mut samples = Vec::with_capacity(200);
+    for press in 0..200 {
+        // Longer than a rest.
+        std::thread::sleep(Duration::from_millis(60));
+        if armed {
+            pipe.round_trip(r#"{"command":"debug-swipe 1 1 0 1"}"#)?;
+        }
+        wm.start = wm.ring.count();
+        let sent = trace::ticks();
+        let key = if press % 2 == 0 { F9 } else { F10 };
+        system::chord(&[CTRL, ALT, SHIFT, key])?;
+        let fired = wm.wait_for(|records| records.iter().any(|r| r.kind == Kind::Hotkey as u64));
+        let records = wm.records();
+        wm.start = start;
+        fired.map_err(|_| format!("press {press} fired nothing"))?;
+        let hotkey = records.iter().find(|r| r.kind == Kind::Hotkey as u64);
+        samples.extend(hotkey.map(|r| milliseconds(r.ticks - sent)));
+    }
+    let p99 = percentile(&mut samples, 99.0);
+    println!(
+        "  key delay {}: median {:.3} ms, p99 {p99:.3} ms",
+        if armed { "while resting" } else { "idle" },
+        percentile(&mut samples, 50.0)
+    );
+    Ok(p99)
+}
+
+/// The windows of `query windows` that are cloaked though wholly inside the
+/// work area, or shown though not; empty when there are none.
+fn shown_wrongly(wm: &Wm) -> Result<String, String> {
+    let output = Command::new(&wm.exe)
+        .args(["query", "windows"])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let reply: Value = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let area = crate::screen::work_area()?;
+    let windows = reply["data"]["windows"].as_array().ok_or("no windows")?;
+    let wrong = windows.iter().filter(|w| {
+        let number = |key: &str| w[key].as_i64().unwrap_or(i64::MIN / 2);
+        let (x, width) = (number("x"), number("width"));
+        let whole = x >= i64::from(area.x) && x + width <= i64::from(area.x + area.w);
+        window::is_cloaked(Hwnd(number("handle") as isize)) == whole
+    });
+    Ok(wrong.map(|w| w.to_string()).collect::<Vec<_>>().join(" "))
 }
 
 /// Whether the overview's windows are up.
@@ -435,6 +489,21 @@ pub fn run() -> Result<Vec<Check>, String> {
     pause();
     let (cloaks, at) = (hidden(), focused(&wm)?);
     check("some columns are out of view", cloaks.contains(&true));
+    // Exactly the columns wholly in view are shown, wherever the strip landed.
+    let wrong = shown_wrongly(&wm)?;
+    check(
+        "only the columns wholly in view are shown",
+        wrong.is_empty(),
+    );
+    if !wrong.is_empty() {
+        for (hwnd, cloaked) in all.iter().zip(&cloaks) {
+            println!(
+                "  {hwnd:?} cloaked {cloaked} rect {:?}",
+                window::window_rect(*hwnd)
+            );
+        }
+        println!("  {wrong}");
+    }
     check("at one end, the focused column is in view", in_view(&wm)?);
     let events = Events::subscribe(&wm)?;
     for (name, swipe) in [
@@ -477,11 +546,28 @@ pub fn run() -> Result<Vec<Check>, String> {
         !all.iter().any(|hwnd| window::is_cloaked(*hwnd)),
     );
 
+    // A one-finger report leaves the Input thread resting: keys must not wait.
     test.close_all()?;
-    Ok(vec![Check {
-        name: "swipes that left a window or workspace wrong",
-        value: f64::from(failures),
-        budget: 0.0,
-        unit: "",
-    }])
+    let mut wm = Wm::start_with(&config())?;
+    open_windows(&test, &mut wm, 2)?;
+    key_delay(&mut wm, false)?;
+    let resting = key_delay(&mut wm, true)?;
+    drop(wm);
+
+    test.close_all()?;
+    Ok(vec![
+        Check {
+            name: "swipes that left a window or workspace wrong",
+            value: f64::from(failures),
+            budget: 0.0,
+            unit: "",
+        },
+        // A key left to queue would take up to a rest, 30 ms or more.
+        Check {
+            name: "key delay p99 while the Input thread rests",
+            value: resting,
+            budget: 10.0,
+            unit: "ms",
+        },
+    ])
 }

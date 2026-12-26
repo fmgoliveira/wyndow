@@ -27,10 +27,10 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, HHOOK, HWND_MESSAGE,
     KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
-    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, RegisterClassW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUIT,
-    WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
+    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, QS_RAWINPUT,
+    QUEUE_STATUS_FLAGS, RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEWHEEL, WM_QUIT, WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
 };
 use windows::core::w;
 use wyndow_core::bindings::{Hold, Table, overview_takes_escape};
@@ -47,6 +47,11 @@ pub(crate) const OWN_INPUT: usize = 0x5759_4E44;
 /// release from opening Start; see "menu mask key":
 /// <https://www.autohotkey.com/docs/v2/lib/A_MenuMaskKey.htm>
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
+/// How long raw input is left to queue while fewer than three fingers are on the
+/// touchpad, so that the thread does not wake for each report of a moving
+/// pointer (D62). Everything else, hook calls included, still ends the wait.
+const REST: Duration = Duration::from_millis(30);
 
 use crate::touchpad::{self, Finger, Touchpad};
 
@@ -725,6 +730,8 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
     // SAFETY: no arguments.
     let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
 
+    // Set while raw input is left to queue.
+    let mut rest_until: Option<Instant> = None;
     'outer: loop {
         // Asleep until a message, or until a held modifier or a silent swipe
         // is due.
@@ -738,14 +745,19 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             .flatten()
             .min()
         });
-        let timeout = due.map_or(INFINITE, |due| {
+        let wake = if rest_until.is_some() {
+            QUEUE_STATUS_FLAGS(QS_ALLINPUT.0 & !QS_RAWINPUT.0)
+        } else {
+            QS_ALLINPUT
+        };
+        let timeout = due.into_iter().chain(rest_until).min();
+        let timeout = timeout.map_or(INFINITE, |due| {
             let left = due.saturating_duration_since(Instant::now());
             // Rounded up, so that the wait does not end just short of it.
             u32::try_from(left.as_millis() + 1).unwrap_or(INFINITE)
         });
         // SAFETY: no handles; messages and hook calls end the wait.
-        let woke =
-            unsafe { MsgWaitForMultipleObjectsEx(None, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        let woke = unsafe { MsgWaitForMultipleObjectsEx(None, timeout, wake, MWMO_INPUTAVAILABLE) };
         if woke == WAIT_FAILED {
             log::error!("input thread: {}", io::Error::last_os_error());
             break;
@@ -799,6 +811,15 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             // SAFETY: dispatching the message just received.
             unsafe { DispatchMessageW(&message) };
         }
+        let rest = STATE.with_borrow_mut(|state| state.as_mut()?.touchpad.as_mut()?.take_rest());
+        let now = Instant::now();
+        rest_until = match (rest, rest_until) {
+            // A hook call or a message ended the wait early: it goes on.
+            (Some(true), Some(until)) if until > now => Some(until),
+            (Some(true), _) => Some(now + REST),
+            (None, Some(until)) if until > now => Some(until),
+            _ => None,
+        };
         STATE.with_borrow_mut(|state| {
             let Some(state) = state.as_mut() else { return };
             let lost = state

@@ -1658,7 +1658,12 @@ impl Core {
                 Effect::Place(hwnd, Placement::Rect(_))
                     if job(hwnd).is_some_and(|job| job.direct) => {}
                 Effect::Place(hwnd, Placement::Rect(rect)) => {
-                    if job(hwnd).is_none() && !self.motion.is_closing(hwnd) {
+                    // Nor one on its way out of view: it keeps sliding.
+                    let leaving = matches!(
+                        self.motion.running_kind(hwnd),
+                        Some(wyndow_core::anim::Kind::Close | wyndow_core::anim::Kind::SwitchOut)
+                    );
+                    if job(hwnd).is_none() && !leaving {
                         overtaken.push(hwnd);
                     }
                     if let Some(queued) = self.batch.push(hwnd, rect) {

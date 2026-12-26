@@ -11,6 +11,8 @@ only read: a copy in a temp folder has gestures turned on and off.
 Build first: cargo build --release -p wyndow
 #>
 param(
+    # Only the CPU measurement, about two and a half minutes.
+    [switch]$CpuOnly,
     [string]$Exe = (Join-Path $PSScriptRoot '..\..\target\release\wyndow.exe'),
     [string]$Usual = (Join-Path $env:LOCALAPPDATA 'Programs\Wyndow\wyndow.exe'),
     [string]$Config = (Join-Path $env:USERPROFILE '.config\wyndow\config.yaml'),
@@ -94,7 +96,7 @@ try {
 
     Note "build: $Exe"
     Note "processor: $mhz MHz"
-    Write-Host "`nPART 1 of 2, about two minutes. Move ONE finger in circles on the touchpad,"
+    Write-Host "`nCPU, about two minutes. Move ONE finger in circles on the touchpad,"
     Write-Host 'steadily, over this window, until it says stop.'
     [void](Read-Host 'Press Enter, then start circling')
     Start-Sleep 2
@@ -117,10 +119,11 @@ try {
     }
     else { Note 'gestures cost: not measured, too many blocks left out' }
 
+    if (-not $CpuOnly) {
     Set-Gestures $true
     Write-Host @'
 
-PART 2 of 2: try these, then come back to this window and answer.
+Now the feel: try these, then come back to this window and answer.
 Have two or more windows open, on two workspaces.
 
   1. THREE fingers up, slowly, then let go: the next workspace follows. Then down, back here.
@@ -143,6 +146,7 @@ Have two or more windows open, on two workspaces.
     Start-Process $Exe -ArgumentList 'query', 'monitors' -RedirectStandardOutput $file -Wait
     foreach ($found in [regex]::Matches([IO.File]::ReadAllText($file), '"(name|internal)"\s*:\s*("[^"]*"|true|false)')) {
         $results.Add('  ' + $found.Value)
+    }
     }
 }
 finally {
