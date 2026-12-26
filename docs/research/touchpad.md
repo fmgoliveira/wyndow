@@ -1,6 +1,6 @@
 # Touchpad gestures (T51, step 1)
 
-**Status: not measured yet. No go or no-go.** The program below is ready for one session on the owner's laptop (Yoga 9i Pro). The limit is D61.
+**Status: inconclusive on 2026-12-26, one part short of a go.** The CPU cost is inside the limit (D61), narrowly. The thumbnail missed no frame, but too few frames were recorded to pass. Building step 2 is the owner's decision.
 
 Until then, swipes can already send keyboard shortcuts: [Touchpad swipes](../CONFIG_REFERENCE.md#touchpad-swipes).
 
@@ -45,4 +45,18 @@ The spec asks for 60 s without and then 60 s with. Each condition still gets 60 
 
 ## Results
 
-None yet.
+One session on the owner's laptop, 2026-12-26: Lenovo 83E2 (Windows calls the family Yoga Pro 7 14IMH9), 22 processors, on the charger, two external monitors, Wyndow 1.0.0-rc.1 running. The touchpad sends 143 reports a second with one finger.
+
+| Check | Limit | Measured | Result |
+|---|---|---|---|
+| CPU, one receiver and `csrss.exe` | 0.5 % of one core, whole interval | 0.431 ± 0.061 | pass, by 0.008 |
+| CPU, whole machine, per receiver of eight | 0.5 % on average | -7.351 ± 15.516 | says nothing, see below |
+| Key delay p99, registration on | 2 ms | 0.144 ms (off: 0.180 ms) | pass |
+| Thumbnail | 1 missed frame in 300 | 0 of 187 | not enough frames |
+| Windows' gestures on Nothing | kept out | no reaction, focus kept | pass |
+| Swipes recognised as asked | - | 16 of 16 | |
+
+- **The whole-machine check did not work.** Other programs used 1.0 to 9.8 cores, far more than the effect. Its average is below the limit only by chance, so the program's "Go" for the CPU rests on the first row alone.
+- **Cost charged elsewhere is probably small.** In the eight rounds without the worst noise (1 to 6, 11 and 12), the `System` process grew by 0.03 % of a core per receiver of eight (standard error 0.03). These rounds were picked after seeing the data. Added to the first row it gives about 0.46 %, still inside, with less certainty than the first row suggests.
+- **The cost exists only while a finger is on the touchpad.** Without touch there are no reports.
+- **Reading the setting.** On Nothing, `ThreeFingerSlideEnabled` and `FourFingerSlideEnabled` are 0. Before the session both were 0xffff, with key codes in the `*KeyParams` values, which looks like custom shortcuts.
