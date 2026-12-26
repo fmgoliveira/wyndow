@@ -89,6 +89,25 @@ fn focused(wm: &Wm) -> Result<Hwnd, String> {
         .ok_or_else(|| "nothing is focused".into())
 }
 
+/// The windows of `query windows` that are cloaked though wholly inside the
+/// work area, or shown though not; empty when there are none.
+fn shown_wrongly(wm: &Wm) -> Result<String, String> {
+    let output = Command::new(&wm.exe)
+        .args(["query", "windows"])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let reply: Value = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let area = crate::screen::work_area()?;
+    let windows = reply["data"]["windows"].as_array().ok_or("no windows")?;
+    let wrong = windows.iter().filter(|w| {
+        let number = |key: &str| w[key].as_i64().unwrap_or(i64::MIN / 2);
+        let (x, width) = (number("x"), number("width"));
+        let whole = x >= i64::from(area.x) && x + width <= i64::from(area.x + area.w);
+        window::is_cloaked(Hwnd(number("handle") as isize)) == whole
+    });
+    Ok(wrong.map(|w| w.to_string()).collect::<Vec<_>>().join(" "))
+}
+
 /// Whether the overview's windows are up.
 fn overview_shown(wm: &Wm) -> bool {
     window::enum_top_level().into_iter().any(|hwnd| {
@@ -435,19 +454,20 @@ pub fn run() -> Result<Vec<Check>, String> {
     pause();
     let (cloaks, at) = (hidden(), focused(&wm)?);
     check("some columns are out of view", cloaks.contains(&true));
-    // Two columns of 40 % are wholly in view at an end, and no more.
-    let two = cloaks.iter().filter(|cloaked| !**cloaked).count() == 2;
-    check("only the columns wholly in view are shown", two);
-    if !two {
+    // Exactly the columns wholly in view are shown, wherever the strip landed.
+    let wrong = shown_wrongly(&wm)?;
+    check(
+        "only the columns wholly in view are shown",
+        wrong.is_empty(),
+    );
+    if !wrong.is_empty() {
         for (hwnd, cloaked) in all.iter().zip(&cloaks) {
             println!(
                 "  {hwnd:?} cloaked {cloaked} rect {:?}",
                 window::window_rect(*hwnd)
             );
         }
-        if let Ok(output) = Command::new(&wm.exe).args(["query", "windows"]).output() {
-            println!("  {}", String::from_utf8_lossy(&output.stdout));
-        }
+        println!("  {wrong}");
     }
     check("at one end, the focused column is in view", in_view(&wm)?);
     let events = Events::subscribe(&wm)?;
