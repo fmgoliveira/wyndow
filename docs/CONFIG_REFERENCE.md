@@ -236,7 +236,7 @@ A sticky window is a floating window shown on whichever workspace its monitor di
 
 ## Touchpad swipes
 
-Wyndow does not read the touchpad. Windows can turn a three- or four-finger swipe into a keyboard shortcut, and a shortcut can be a Wyndow binding. It is one step per swipe: nothing follows the fingers.
+To have the content follow your fingers, see [`gestures`](#gestures). Without it, Windows can turn a three- or four-finger swipe into a keyboard shortcut, and a shortcut can be a Wyndow binding. It is one step per swipe: nothing follows the fingers.
 
 1. In Windows Settings, open Bluetooth & devices, Touchpad, then Advanced gestures.
 2. For each swipe, choose Custom shortcut, record the keys and stop recording.
@@ -502,7 +502,7 @@ theme:
 
 ## `gestures`
 
-Touchpad swipes that the content follows. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
+Touchpad swipes that the content follows. Only `workspace_switch` works so far; `scroll` and `overview` are not built yet. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
 
 ```yaml
 gestures:

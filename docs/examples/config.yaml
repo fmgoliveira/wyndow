@@ -254,6 +254,11 @@ animations:
 ipc:
   glazewm_compat: true
 
+# Swipe up or down with three fingers to change workspace. First set the
+# three-finger swipes to Nothing in Windows' touchpad settings.
+# gestures:
+#   enabled: true
+
 # scratchpads:
 #   - name: term
 #     edge: top

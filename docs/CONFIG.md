@@ -107,6 +107,13 @@ ipc:
   pipe: true                 # \\.\pipe\wyndow             (T13)
   glazewm_compat: true       # WebSocket 127.0.0.1:6123 for Nutch (T22, D17)
 
+gestures:                             # touchpad swipes that the content follows (T52)
+  enabled: false                      # off: the touchpad is not read
+  workspace_switch: { enabled: true, fingers: 3 }  # up and down; fingers 3 or 4
+  scroll: { enabled: true, fingers: 3 }            # left and right; not built yet
+  overview: { enabled: true, fingers: 4 }          # not built yet; not the same fingers as workspace_switch
+  natural: true                       # the content moves with the fingers
+
 perf:
   device_idle_release: 30s
   keep_device_warm: false
