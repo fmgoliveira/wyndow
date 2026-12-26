@@ -817,6 +817,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spike-touchpad"
+version = "1.0.0-rc.1"
+dependencies = [
+ "spike-hooks",
+ "windows",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"

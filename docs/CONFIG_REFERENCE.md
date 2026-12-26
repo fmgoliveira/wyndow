@@ -234,6 +234,37 @@ A sticky window is a floating window shown on whichever workspace its monitor di
 - It is always on top, whatever `state_defaults.floating.shown_on_top` says, or the next tile to get the focus would cover it. When it stops being sticky, and when Wyndow exits or is killed, it gets back the place it had; a window that was top-most by itself, such as a browser's picture-in-picture, stays so.
 - It stays sticky after a restart (`general.restore_workspaces`).
 
+## Touchpad swipes
+
+Wyndow does not read the touchpad. Windows can turn a three- or four-finger swipe into a keyboard shortcut, and a shortcut can be a Wyndow binding. It is one step per swipe: nothing follows the fingers.
+
+1. In Windows Settings, open Bluetooth & devices, Touchpad, then Advanced gestures.
+2. For each swipe, choose Custom shortcut, record the keys and stop recording.
+3. Bind the same keys in Wyndow. Keys without the Windows key are used here, so that Windows does not act on them while you record.
+
+| Three-finger swipe | Record | Command |
+|---|---|---|
+| Up | `ctrl+alt+shift+up` | `focus --next-workspace` |
+| Down | `ctrl+alt+shift+down` | `focus --prev-workspace` |
+| Left | `ctrl+alt+shift+left` | `focus --direction right` |
+| Right | `ctrl+alt+shift+right` | `focus --direction left` |
+
+Four-finger swipe up can be `ctrl+alt+shift+o` with `toggle-overview`.
+
+```yaml
+keybindings:
+  - commands: ["focus --next-workspace"]
+    bindings: ["ctrl+alt+shift+up"]
+  - commands: ["focus --prev-workspace"]
+    bindings: ["ctrl+alt+shift+down"]
+  - commands: ["focus --direction right"]
+    bindings: ["ctrl+alt+shift+left"]
+  - commands: ["focus --direction left"]
+    bindings: ["ctrl+alt+shift+right"]
+  - commands: ["toggle-overview"]
+    bindings: ["ctrl+alt+shift+o"]
+```
+
 ## `keybindings`
 
 A list. There are no built-in bindings.
