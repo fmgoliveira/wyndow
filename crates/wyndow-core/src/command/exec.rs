@@ -40,6 +40,25 @@ fn float(model: &mut Model, window: WindowId, centered: Option<bool>) {
     model.set_state(window, WindowState::Floating { centered, on_top });
 }
 
+/// A tiling command ends stickiness, one still waiting for a float too.
+fn unstick_if_tiled(model: &mut Model, window: WindowId) {
+    if model.windows[window].state == WindowState::Tiling {
+        model.set_sticky(window, false);
+    }
+}
+
+/// Makes a window sticky, floating it first if it is tiled.
+fn stick(model: &mut Model, window: WindowId) -> Result<(), String> {
+    if model.is_scratchpad(model.windows[window].workspace) {
+        return Err("a scratchpad window cannot be sticky".into());
+    }
+    if model.windows[window].state == WindowState::Tiling {
+        float(model, window, None);
+    }
+    model.set_sticky(window, true);
+    Ok(())
+}
+
 /// Runs one command on `subject`, or on the focused window. An error stops the
 /// rest of a command list.
 pub fn execute(
@@ -66,7 +85,10 @@ pub fn execute(
             let target = model.default_state(StateKind::Floating);
             match model.toggled(window, target) {
                 WindowState::Floating { .. } => float(model, window, *centered),
-                state => model.set_state(window, state),
+                state => {
+                    model.set_state(window, state);
+                    unstick_if_tiled(model, window);
+                }
             }
         }
         Command::SetFloating { centered } => float(model, needed()?, *centered),
@@ -74,8 +96,26 @@ pub fn execute(
             let window = needed()?;
             let state = model.toggled(window, Restored::Tiling);
             model.set_state(window, state);
+            unstick_if_tiled(model, window);
         }
-        Command::SetTiling => model.set_state(needed()?, WindowState::Tiling),
+        Command::SetTiling => {
+            let window = needed()?;
+            model.set_state(window, WindowState::Tiling);
+            unstick_if_tiled(model, window);
+        }
+        Command::ToggleSticky => {
+            let window = needed()?;
+            let entry = &model.windows[window];
+            if entry.sticky && entry.state != WindowState::Tiling {
+                model.set_sticky(window, false);
+            } else {
+                stick(model, window)?;
+            }
+        }
+        Command::SetSticky { on: true } => stick(model, needed()?)?,
+        Command::SetSticky { on: false } => {
+            model.set_sticky(needed()?, false);
+        }
         Command::ToggleFullscreen => {
             let window = needed()?;
             let target = model.default_state(StateKind::Fullscreen);

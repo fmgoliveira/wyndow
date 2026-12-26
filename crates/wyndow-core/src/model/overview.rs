@@ -176,7 +176,7 @@ impl Model {
                     }
                 }
             }
-            let empty = tiled && !own && ws.windows.is_empty();
+            let empty = tiled && !own && self.own_windows(workspace).next().is_none();
             zones.push(Zone {
                 hit: around,
                 card: highlight,
@@ -207,6 +207,10 @@ impl Model {
         let origin = entry.workspace;
         let cursor = board.arranged.to_screen(row, point);
         let focused = self.focused_window() == Some(window);
+        // As `move --workspace`, which ends stickiness.
+        if workspace != origin {
+            self.windows[window].sticky = false;
+        }
         match self.drop_plan_on(window, workspace, cursor) {
             Some(DropPlan::Beside { target, side, .. }) => {
                 self.move_window_to(window, workspace, Some(Presel { target, side }));

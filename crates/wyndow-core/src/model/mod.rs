@@ -16,6 +16,7 @@ mod pending;
 mod scratchpad;
 mod scroll;
 mod session;
+mod sticky;
 mod sync;
 mod tree_ops;
 mod workspaces;
@@ -148,6 +149,8 @@ pub struct Window {
     /// Another window took the focus while this one was settling.
     passed_over: bool,
     pub maximizable: bool,
+    /// Follows what its monitor displays while it floats (T49).
+    pub sticky: bool,
     pub workspace: WorkspaceId,
     /// Indices of the window rules already run on it.
     pub done_rules: Vec<u16>,

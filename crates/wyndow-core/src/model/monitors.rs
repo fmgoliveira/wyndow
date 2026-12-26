@@ -74,6 +74,8 @@ impl Model {
             return false;
         }
 
+        let sticky = self.sticky_monitors();
+
         // Windows whose monitor changes under them.
         let before: SmallVec<[(WorkspaceId, MonitorId, u32); 16]> = self
             .workspaces
@@ -182,6 +184,7 @@ impl Model {
                 self.events.push(ModelEvent::FocusChanged);
             }
         }
+        self.keep_sticky_on(&sticky);
         self.destroy_empty_workspaces();
         self.redraw();
         true

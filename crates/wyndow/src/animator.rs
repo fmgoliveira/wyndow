@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
-use wyndow_core::anim::{AnimJob, Motion, Pose, Timeline};
+use wyndow_core::anim::{AnimJob, Kind, Motion, Pose, Timeline};
 use wyndow_core::geom::Rect;
 use wyndow_core::model::Hwnd;
 use wyndow_platform::composition::{self, Waker};
@@ -264,6 +264,8 @@ struct Track {
     desktop: Option<Rect>,
     /// Its proxies are under the shade.
     behind: bool,
+    /// Does not move, and is done when the last moving one is.
+    still: bool,
     /// Not started yet.
     held: bool,
     /// A new target, taken up at the next `Go`.
@@ -455,6 +457,7 @@ impl Stage {
                     bars: None,
                     desktop: job.desktop,
                     behind,
+                    still: job.kind == Kind::Stay,
                     held: true,
                     next: None,
                     reported: false,
@@ -520,12 +523,20 @@ impl Stage {
     }
 
     fn step(&mut self, now: f64, period: f64, report: &Report, filter: &Filter) {
+        let moving = self
+            .tracks
+            .iter()
+            .any(|track| !track.still && !track.reported);
         for track in &mut self.tracks {
             if !track.running() {
                 continue;
             }
             let value = track.timeline.sample(now, period);
-            let done = track.timeline.done() && track.next.is_none();
+            let done = if track.still {
+                !moving
+            } else {
+                track.timeline.done() && track.next.is_none()
+            };
             if track.direct {
                 // The last place is Core's, with the rest of its checks.
                 if !done && now - track.moved_at >= DIRECT_FRAME {

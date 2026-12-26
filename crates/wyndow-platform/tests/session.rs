@@ -25,6 +25,7 @@ fn sample() -> Session {
                 workspace: hash("1"),
                 order: n as u16,
                 floating: n == 2,
+                sticky: n == 3,
             })
             .collect(),
     }

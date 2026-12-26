@@ -114,6 +114,7 @@ impl Model {
             pending: false,
             passed_over: false,
             maximizable: new.maximizable,
+            sticky: false,
             workspace,
             done_rules: Vec::new(),
             position: None,
@@ -167,6 +168,7 @@ impl Model {
             pending: false,
             passed_over: false,
             maximizable: new.maximizable,
+            sticky: false,
             workspace,
             done_rules: Vec::new(),
             position: None,
@@ -398,6 +400,7 @@ impl Model {
             .windows
             .retain(|id| *id != window);
         self.windows[window].state = WindowState::Ignored;
+        self.windows[window].sticky = false;
         self.windows[window].pending = false;
         self.windows[window].cloaked = false;
         self.windows[window].offscreen = false;
@@ -438,6 +441,10 @@ impl Model {
             }
         }
         self.events.push(ModelEvent::LayoutChanged(workspace));
+        // It floats again, perhaps on a workspace that is not on screen.
+        if self.is_sticky(window) {
+            self.follow_sticky();
+        }
     }
 
     /// The state a `toggle-*` command leads to.

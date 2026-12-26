@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWNOACTIVATE,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendNotifyMessageW, SetWindowPos,
     ShowWindow, ShowWindowAsync, WM_CLOSE, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_THICKFRAME,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows::core::{BOOL, PWSTR};
 use wyndow_core::geom::Rect;
@@ -231,6 +231,10 @@ pub fn styles(hwnd: Hwnd) -> Styles {
             ex_style: GetWindowLongPtrW(raw(hwnd), GWL_EXSTYLE) as u32,
         }
     }
+}
+
+pub fn is_topmost(hwnd: Hwnd) -> bool {
+    styles(hwnd).ex_style & WS_EX_TOPMOST.0 != 0
 }
 
 pub fn is_visible(hwnd: Hwnd) -> bool {

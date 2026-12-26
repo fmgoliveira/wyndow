@@ -107,7 +107,55 @@ pub fn plan(scene: &Scene, effects: &[Effect]) -> Vec<AnimJob> {
             jobs.insert(0, job);
         }
     }
+    for entry in scene.before {
+        stay(scene, entry, &mut jobs);
+    }
     jobs
+}
+
+/// Proxies are top-most, so those of a switch would cover a sticky window, which
+/// stays on its monitor: one that stands still keeps it in sight.
+fn stay(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
+    let model = scene.model;
+    let Some(now) = model.displayed(entry.monitor) else {
+        return;
+    };
+    if now == entry.workspace {
+        return;
+    }
+    let work = model.monitors[entry.monitor].work_area;
+    let Some(motion) = jobs
+        .iter()
+        .find(|job| job.clip == Some(work) && matches!(job.kind, Kind::SwitchIn | Kind::SwitchOut))
+        .map(|job| job.motion)
+    else {
+        return;
+    };
+    for &id in &model.workspaces[now].windows {
+        let hwnd = model.windows[id].hwnd;
+        if !model.is_sticky(id)
+            || model.is_pending(id)
+            || (scene.opening)(hwnd)
+            || (scene.running)(hwnd) == Some(Kind::Close)
+        {
+            continue;
+        }
+        let Some(at) = (scene.visual)(hwnd) else {
+            continue;
+        };
+        jobs.push(AnimJob {
+            hwnd,
+            kind: Kind::Stay,
+            from: Pose::at(at),
+            to: Pose::at(at),
+            motion,
+            direct: false,
+            clip: None,
+            border: None,
+            depth: None,
+            desktop: None,
+        });
+    }
 }
 
 /// A workspace with nothing to show has no proxy, so a switch from or to it
@@ -124,14 +172,7 @@ fn empty_side(scene: &Scene, entry: &Shown) -> Option<AnimJob> {
     if style == SwitchStyle::None {
         return None;
     }
-    let windows = |id: WorkspaceId| {
-        model
-            .workspaces
-            .get(id)
-            .into_iter()
-            .flat_map(|workspace| &workspace.windows)
-            .map(|id| &model.windows[*id].state)
-    };
+    let windows = |id: WorkspaceId| model.own_windows(id).map(|id| &model.windows[id].state);
     // Proxies are top-most: they would cover a fullscreen window.
     if windows(now)
         .chain(windows(entry.workspace))

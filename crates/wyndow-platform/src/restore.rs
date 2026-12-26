@@ -384,7 +384,13 @@ impl Guard {
         true
     }
 
+    /// A window that is top-most by itself stays so: only what was made
+    /// top-most here is ever undone.
     pub fn set_topmost(&mut self, hwnd: Hwnd, topmost: bool) {
+        let ours = self.entry(hwnd).is_some_and(|entry| entry.topmost);
+        if !ours && (!topmost || window::is_topmost(hwnd)) {
+            return;
+        }
         let (set, clear) = if topmost { (TOPMOST, 0) } else { (0, TOPMOST) };
         self.set_flags(hwnd, set, clear);
         window::set_topmost(hwnd, topmost);

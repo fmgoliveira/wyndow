@@ -36,6 +36,7 @@ pub struct SavedWindow {
     /// Its place among the tiles of its workspace.
     pub order: u16,
     pub floating: bool,
+    pub sticky: bool,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +105,7 @@ pub fn snapshot(model: &Model, out: &mut Session) {
                 started: 0,
                 workspace: name,
                 order: order(&tiles, *window),
+                sticky: entry.sticky,
                 floating: matches!(
                     entry.state,
                     WindowState::Floating { .. }
@@ -138,6 +140,7 @@ pub struct Adoption {
     pub hwnd: Hwnd,
     pub workspace: WorkspaceId,
     pub floating: bool,
+    pub sticky: bool,
 }
 
 /// The recorded windows that are still the same ones, in the order to manage
@@ -157,6 +160,7 @@ pub fn adoptions(
                 hwnd: window.hwnd,
                 workspace: model.restored_workspace(window.workspace)?,
                 floating: window.floating,
+                sticky: window.sticky,
             };
             Some((window.workspace, window.order, adoption))
         })

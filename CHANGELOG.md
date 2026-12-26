@@ -3,6 +3,7 @@
 ## 1.1.0 (unreleased)
 
 - The overview takes the mouse: click a workspace or a window to go there, drag a window to another workspace or beside another window, and `Esc` closes it. `overlays.workspace_preview.interactive: false` turns this off.
+- Sticky windows: `toggle-sticky` and `set-sticky [--off]` keep a floating window, such as a video or a timer, on screen whichever workspace its monitor shows. Window rules can set it, and IPC windows report `sticky`.
 
 ## 1.0.0 (unreleased)
 

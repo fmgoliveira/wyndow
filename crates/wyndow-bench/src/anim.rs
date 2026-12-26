@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use wyndow_platform::trace::Kind;
 use wyndow_platform::window::{self, Hwnd};
 
-use crate::windows::TestWindows;
+use crate::screen::{Curtain, Picture, work_area};
+use crate::windows::{MARKER, TestWindows};
 use crate::{CONFIG, Check, Wm, open_windows, system};
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -312,6 +313,143 @@ keybindings:";
     Ok(())
 }
 
+/// T49: a sticky window is on screen, uncloaked and where it was before,
+/// during and after a switch, onto an empty workspace and onto a tiled one.
+fn sticky(checks: &mut Vec<Check>) -> Result<(), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let yaml = config(", events: { workspace_switch: { duration: 3s, curve: linear } }");
+    let mut wm = Wm::start_with(&yaml)?;
+    opened(&test, &mut wm, 1)?;
+    let marker = test.open_marker()?;
+    wm.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| r.kind == Kind::Place as u64 && r.argument == marker.0 as u64)
+    })?;
+    pause(1000);
+    wm.command("set-sticky")?;
+    pause(1500);
+    let rect = window::frame_bounds(marker).ok_or("no frame")?.visual;
+    let centre = rect.center();
+    let mut moved = 0;
+    let mut covered = 0;
+    let mut hidden = 0;
+    let mut look = |stage: &str| -> Result<(), String> {
+        let pixel = Picture::of(work_area()?)?.at(centre);
+        let now = window::frame_bounds(marker).map(|frame| frame.visual);
+        moved += usize::from(now != Some(rect));
+        hidden += usize::from(window::is_cloaked(marker) || !window::is_visible(marker));
+        let seen = pixel == MARKER;
+        println!("  sticky {stage}: pixel {pixel:06x}, rect {now:?}");
+        covered += usize::from(!seen);
+        Ok(())
+    };
+    let mut switch = |wm: &mut Wm, to: &str, case: &str| -> Result<(), String> {
+        look(&format!("{case}, before"))?;
+        wm.command(&format!("focus --workspace {to}"))?;
+        for part in 1..=3 {
+            pause(600);
+            look(&format!("{case}, during {part}"))?;
+        }
+        pause(2000);
+        look(&format!("{case}, after"))
+    };
+    switch(&mut wm, "2", "onto an empty workspace")?;
+    opened(&test, &mut wm, 1)?;
+    pause(1500);
+    switch(&mut wm, "1", "onto a tiled workspace")?;
+    switch(&mut wm, "2", "back")?;
+    drop(switch);
+    checks.push(check(
+        "sticky window moved by a switch",
+        moved as f64,
+        0.0,
+        "",
+    ));
+    checks.push(check(
+        "sticky window hidden by a switch",
+        hidden as f64,
+        0.0,
+        "",
+    ));
+    checks.push(check(
+        "sticky window out of sight around a switch",
+        covered as f64,
+        0.0,
+        "",
+    ));
+    Ok(())
+}
+
+/// D58: a sticky window is top-most, one that was top-most by itself stays so,
+/// and neither `set-sticky --off`, an exit nor a kill leaves ours behind.
+fn sticky_on_top(checks: &mut Vec<Check>) -> Result<(), String> {
+    let test = TestWindows::new()?;
+    let mut wrong = 0;
+    for end in ["off", "exit", "kill"] {
+        let mut wm = Wm::start_with(&config(""))?;
+        let open = |wm: &mut Wm| -> Result<Hwnd, String> {
+            let hwnd = test.open(false)?;
+            wm.wait_for(|records| {
+                records
+                    .iter()
+                    .any(|r| r.kind == Kind::Place as u64 && r.argument == hwnd.0 as u64)
+            })?;
+            pause(500);
+            Ok(hwnd)
+        };
+        // The first was top-most before we came; each is focused as it opens.
+        let theirs = open(&mut wm)?;
+        window::set_topmost(theirs, true);
+        wm.command("set-sticky")?;
+        let ours = open(&mut wm)?;
+        wm.command("set-sticky")?;
+        let mut expect = |stage: &str, hwnd: Hwnd, wanted: bool| {
+            pause(500);
+            let is = window::is_topmost(hwnd);
+            if is != wanted {
+                println!("  failed: {end}, {stage}: top-most is {is}");
+                wrong += 1;
+            }
+        };
+        expect("sticky", ours, true);
+        expect("sticky, top-most before", theirs, true);
+        match end {
+            "off" => {
+                wm.command("set-sticky --off")?;
+                // Between floating windows: on to the other one.
+                wm.command("focus --direction left")?;
+                pause(500);
+                wm.command("set-sticky --off")?;
+            }
+            "exit" => drop(wm),
+            _ => {
+                wm.child.kill().map_err(|error| error.to_string())?;
+                let _ = wm.child.wait();
+                let status = std::process::Command::new(&wm.exe)
+                    .arg("recover")
+                    .status()
+                    .map_err(|error| error.to_string())?;
+                if !status.success() {
+                    return Err("recover failed".into());
+                }
+            }
+        }
+        expect("after", ours, false);
+        expect("after, top-most before", theirs, true);
+        test.close_all()?;
+        pause(500);
+    }
+    checks.push(check(
+        "windows with the wrong top-most after being sticky",
+        f64::from(wrong),
+        0.0,
+        "",
+    ));
+    Ok(())
+}
+
 pub fn run() -> Result<Vec<Check>, String> {
     let mut checks = Vec::new();
     lifecycle(&mut checks)?;
@@ -319,5 +457,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     opening_and_closing(&mut checks)?;
     crash(&mut checks)?;
     direct(&mut checks)?;
+    sticky(&mut checks)?;
+    sticky_on_top(&mut checks)?;
     Ok(checks)
 }

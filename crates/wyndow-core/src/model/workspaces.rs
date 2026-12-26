@@ -208,6 +208,7 @@ impl Model {
         if let Some(at) = list.iter().position(|id| *id == workspace) {
             list[..=at].rotate_right(1);
         }
+        self.follow_sticky();
     }
 
     /// Displays and focuses a workspace.
@@ -294,6 +295,7 @@ impl Model {
         if target == origin {
             return;
         }
+        self.windows[window].sticky = false;
         self.move_window_to(window, target, None);
         self.events.push(ModelEvent::WorkspaceUpdated(target));
         self.focus_requested = true;
@@ -335,9 +337,15 @@ impl Model {
         let Some(target) = self.monitor_in_direction(origin, direction) else {
             return;
         };
+        // Sticky windows stay on their monitors.
+        let sticky = self.sticky_monitors();
         self.monitors[origin].workspaces.retain(|w| *w != workspace);
         self.monitors[target].workspaces.insert(0, workspace);
         self.workspaces[workspace].monitor = target;
+        if self.monitors[origin].workspaces.is_empty() {
+            self.populate_monitor(origin);
+        }
+        self.keep_sticky_on(&sticky);
         let area = self.monitors[target].work_area;
         let windows = self.workspaces[workspace].windows.clone();
         for id in windows {
@@ -345,9 +353,6 @@ impl Model {
             let size = window.floating_rect;
             window.floating_rect = area.centered(size.w, size.h);
             window.applied = None;
-        }
-        if self.monitors[origin].workspaces.is_empty() {
-            self.populate_monitor(origin);
         }
         self.destroy_empty_workspaces();
         self.events.push(ModelEvent::WorkspaceUpdated(workspace));

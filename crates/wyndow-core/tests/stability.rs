@@ -152,6 +152,8 @@ fn variant_count(command: &Command) -> usize {
         | SetFloating { .. }
         | ToggleTiling
         | SetTiling
+        | ToggleSticky
+        | SetSticky { .. }
         | ToggleFullscreen
         | ToggleMinimized
         | Close
@@ -174,7 +176,7 @@ fn variant_count(command: &Command) -> usize {
         | Scroll(_)
         | ToggleScratchpad(_)
         | Settle(_)
-        | SetAnimation(_) => 34,
+        | SetAnimation(_) => 36,
     }
 }
 
