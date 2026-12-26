@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use wyndow_platform::trace::Kind;
 use wyndow_platform::window::{self, Hwnd};
 
-use crate::windows::TestWindows;
+use crate::screen::{Curtain, Picture, work_area};
+use crate::windows::{MARKER, TestWindows};
 use crate::{CONFIG, Check, Wm, open_windows, system};
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -312,6 +313,83 @@ keybindings:";
     Ok(())
 }
 
+/// T49: a sticky window is on screen, uncloaked and where it was before,
+/// during and after a switch, onto an empty workspace and onto a tiled one.
+fn sticky(checks: &mut Vec<Check>) -> Result<(), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let yaml = config(", events: { workspace_switch: { duration: 3s, curve: linear } }");
+    let mut wm = Wm::start_with(&yaml)?;
+    opened(&test, &mut wm, 1)?;
+    let marker = test.open_marker()?;
+    wm.wait_for(|records| {
+        records
+            .iter()
+            .any(|r| r.kind == Kind::Place as u64 && r.argument == marker.0 as u64)
+    })?;
+    pause(1000);
+    wm.command("set-sticky")?;
+    pause(1500);
+    let rect = window::frame_bounds(marker).ok_or("no frame")?.visual;
+    let centre = rect.center();
+    let mut moved = 0;
+    let mut covered = 0;
+    let mut covered_after = 0;
+    let mut hidden = 0;
+    let mut look = |stage: &str, after: bool| -> Result<(), String> {
+        let pixel = Picture::of(work_area()?)?.at(centre);
+        let now = window::frame_bounds(marker).map(|frame| frame.visual);
+        moved += usize::from(now != Some(rect));
+        hidden += usize::from(window::is_cloaked(marker) || !window::is_visible(marker));
+        let seen = pixel == MARKER;
+        println!("  sticky {stage}: pixel {pixel:06x}, rect {now:?}");
+        // After a switch a focused tile may cover it: it follows
+        // `shown_on_top`, so only told, not checked.
+        if after {
+            covered_after += usize::from(!seen);
+        } else {
+            covered += usize::from(!seen);
+        }
+        Ok(())
+    };
+    let mut switch = |wm: &mut Wm, to: &str, case: &str| -> Result<(), String> {
+        look(&format!("{case}, before"), false)?;
+        wm.command(&format!("focus --workspace {to}"))?;
+        for part in 1..=3 {
+            pause(600);
+            look(&format!("{case}, during {part}"), false)?;
+        }
+        pause(2000);
+        look(&format!("{case}, after"), true)
+    };
+    switch(&mut wm, "2", "onto an empty workspace")?;
+    opened(&test, &mut wm, 1)?;
+    pause(1500);
+    switch(&mut wm, "1", "onto a tiled workspace")?;
+    switch(&mut wm, "2", "back")?;
+    drop(switch);
+    println!("  sticky: covered after {covered_after} of 3 switches");
+    checks.push(check(
+        "sticky window moved by a switch",
+        moved as f64,
+        0.0,
+        "",
+    ));
+    checks.push(check(
+        "sticky window hidden by a switch",
+        hidden as f64,
+        0.0,
+        "",
+    ));
+    checks.push(check(
+        "sticky window out of sight during a switch",
+        covered as f64,
+        0.0,
+        "",
+    ));
+    Ok(())
+}
+
 pub fn run() -> Result<Vec<Check>, String> {
     let mut checks = Vec::new();
     lifecycle(&mut checks)?;
@@ -319,5 +397,6 @@ pub fn run() -> Result<Vec<Check>, String> {
     opening_and_closing(&mut checks)?;
     crash(&mut checks)?;
     direct(&mut checks)?;
+    sticky(&mut checks)?;
     Ok(checks)
 }

@@ -177,6 +177,7 @@ pub fn window(model: &Model, id: WindowId) -> Value {
         "processName": &*window.process,
         "workspace": &*workspace.name,
         "state": state(window.state),
+        "sticky": window.sticky,
         "displayState": display,
         "hasFocus": focused,
         "x": rect.x,

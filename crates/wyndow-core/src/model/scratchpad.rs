@@ -200,6 +200,7 @@ impl Model {
         if self.windows[window].workspace == target {
             return true;
         }
+        self.windows[window].sticky = false;
         self.move_window_to(window, target, None);
         self.focus_requested = true;
         self.events.push(ModelEvent::FocusChanged);

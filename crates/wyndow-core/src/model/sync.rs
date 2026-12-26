@@ -131,6 +131,17 @@ impl Model {
         }
     }
 
+    /// Whether a window of `workspace` is to be kept above the others.
+    fn wants_top(&self, workspace: WorkspaceId, window: WindowId) -> bool {
+        // A scratchpad shown is above everything, its backdrop too.
+        self.shown_scratchpad() == Some(workspace)
+            || matches!(
+                self.windows[window].state,
+                WindowState::Floating { on_top: true, .. }
+                    | WindowState::Fullscreen { on_top: true, .. }
+            )
+    }
+
     fn place_changed(&mut self, effects: &mut Vec<Effect>) {
         // Columns scrolled out are hidden before they are placed, or they would
         // be seen on top of their neighbours for a frame.
@@ -151,13 +162,7 @@ impl Model {
             let rects = displayed.then(|| self.tiled_rects(id));
             for index in 0..self.workspaces[id].windows.len() {
                 let window = self.workspaces[id].windows[index];
-                // A scratchpad shown is above everything, its backdrop too.
-                let wants_top = self.shown_scratchpad() == Some(id)
-                    || matches!(
-                        self.windows[window].state,
-                        WindowState::Floating { on_top: true, .. }
-                            | WindowState::Fullscreen { on_top: true, .. }
-                    );
+                let wants_top = self.wants_top(id, window);
                 let mut offscreen = false;
                 let target = rects.as_ref().and_then(|rects| {
                     if self.windows[window].state == WindowState::Tiling {

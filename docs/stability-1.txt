@@ -35,6 +35,8 @@ command set-animation proxy
 command set-floating
 command set-floating --centered
 command set-floating --centered false
+command set-sticky
+command set-sticky --off
 command set-tiling
 command settle --ms 200
 command settle --ms 200 --enforce 2000
@@ -50,6 +52,7 @@ command toggle-layout tree
 command toggle-minimized
 command toggle-overview
 command toggle-scratchpad --name term
+command toggle-sticky
 command toggle-tiling
 command toggle-tiling-direction
 command wm-cycle-focus

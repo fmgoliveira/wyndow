@@ -8,8 +8,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, HBRUSH, LTGRAY_BRUSH};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, GetStockObject, HBRUSH, LTGRAY_BRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -19,14 +19,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_GETMINMAXINFO, WM_QUIT,
     WM_USER, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 use wyndow_platform::window::Hwnd;
 
 /// The user data of a window that will not close.
 const STUBBORN: isize = -1;
 
+/// The client colour of a marker window, `0x00RRGGBB`.
+pub const MARKER: u32 = 0x00ff_00ff;
+
 const OPEN: u32 = WM_APP;
 const CLOSE_ALL: u32 = WM_APP + 1;
+
+/// The `OPEN` argument for a marker window.
+const MARKED: usize = 2;
 
 thread_local! {
     static MOVED: RefCell<Option<Sender<Hwnd>>> = const { RefCell::new(None) };
@@ -68,15 +74,15 @@ unsafe extern "system" fn procedure(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-fn create(index: usize, resize_after_show: bool, min_width: isize) -> Option<HWND> {
+fn create(index: usize, resize_after_show: bool, min_width: isize, class: PCWSTR) -> Option<HWND> {
     let title: Vec<u16> = format!("wyndow-bench {index}\0").encode_utf16().collect();
     // SAFETY: the class is registered below and the title outlives the call.
     unsafe {
         let instance = GetModuleHandleW(None).ok()?;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
-            w!("wyndow-bench"),
-            windows::core::PCWSTR(title.as_ptr()),
+            class,
+            PCWSTR(title.as_ptr()),
             WS_OVERLAPPEDWINDOW,
             100,
             100,
@@ -112,6 +118,14 @@ fn run(ready: Sender<u32>, opened: Sender<Hwnd>, moved: Sender<Hwnd>) {
                 lpszClassName: w!("wyndow-bench"),
                 ..Default::default()
             });
+            // Magenta reads the same as red, green, blue or blue, green, red.
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: instance.into(),
+                hbrBackground: CreateSolidBrush(COLORREF(MARKER)),
+                lpszClassName: w!("wyndow-bench.marker"),
+                ..Default::default()
+            });
         }
     }
     MOVED.set(Some(moved));
@@ -126,7 +140,12 @@ fn run(ready: Sender<u32>, opened: Sender<Hwnd>, moved: Sender<Hwnd>) {
                 OPEN if message.hwnd.0.is_null() => {
                     created += 1;
                     let min_width = message.lParam.0;
-                    if let Some(hwnd) = create(created, message.wParam.0 != 0, min_width) {
+                    let class = if message.wParam.0 == MARKED {
+                        w!("wyndow-bench.marker")
+                    } else {
+                        w!("wyndow-bench")
+                    };
+                    if let Some(hwnd) = create(created, message.wParam.0 == 1, min_width, class) {
                         windows.push(hwnd);
                         let _ = opened.send(Hwnd(hwnd.0 as isize));
                     }
@@ -191,6 +210,12 @@ impl TestWindows {
     /// A window that ignores `WM_CLOSE`.
     pub fn open_stubborn(&self) -> Result<Hwnd, String> {
         self.post(OPEN, 0, STUBBORN)?;
+        self.next()
+    }
+
+    /// A window painted [`MARKER`], told apart in pictures.
+    pub fn open_marker(&self) -> Result<Hwnd, String> {
+        self.post(OPEN, MARKED, 0)?;
         self.next()
     }
 

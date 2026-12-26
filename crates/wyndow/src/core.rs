@@ -367,6 +367,11 @@ impl Core {
                     floating: adoption.floating,
                 },
             );
+            if adoption.sticky
+                && let Some(id) = self.model.window_by_hwnd(adoption.hwnd)
+            {
+                self.model.set_sticky(id, true);
+            }
         }
     }
 

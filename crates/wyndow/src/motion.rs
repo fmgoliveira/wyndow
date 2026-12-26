@@ -28,7 +28,7 @@ struct Running {
 impl Running {
     /// The real window is hidden by the job and must be shown after it.
     fn hides(self) -> bool {
-        !self.direct && self.kind != Kind::SwitchOut
+        !self.direct && !matches!(self.kind, Kind::SwitchOut | Kind::Stay)
     }
 }
 
@@ -177,15 +177,26 @@ impl Motions {
         if jobs.is_empty() {
             return jobs;
         }
+        if self.animator.is_none() {
+            return Vec::new();
+        }
+        // Later proxies draw on top: floating windows stay above tiled ones,
+        // and a sticky one that stands still above all that move.
+        jobs.sort_by_key(|job| {
+            let floating = model
+                .window_by_hwnd(job.hwnd)
+                .is_some_and(|id| matches!(model.windows[id].state, WindowState::Floating { .. }));
+            (job.kind == Kind::Stay, floating)
+        });
+        // A window that is to stand still ends what it was doing, so that its
+        // proxy is made anew, on top.
+        for job in jobs.iter().filter(|job| job.kind == Kind::Stay) {
+            // Never one that is closing: none is planned for it.
+            let _ = self.finish(job.hwnd, guard);
+        }
         let Some(animator) = &mut self.animator else {
             return Vec::new();
         };
-        // Later proxies draw on top: floating windows stay above tiled ones.
-        jobs.sort_by_key(|job| {
-            model
-                .window_by_hwnd(job.hwnd)
-                .is_some_and(|id| matches!(model.windows[id].state, WindowState::Floating { .. }))
-        });
         let numbered: Vec<(AnimJob, u64)> = jobs
             .iter()
             .map(|job| {
@@ -221,6 +232,8 @@ impl Motions {
                 }
                 // Hidden already, with its workspace.
                 Kind::SwitchIn => true,
+                // Never hidden.
+                Kind::Stay => true,
                 _ if job.direct || hidden => true,
                 _ => guard.cloak_for_animation(job.hwnd),
             };
