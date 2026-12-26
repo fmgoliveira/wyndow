@@ -476,6 +476,7 @@ fn run(options: Options) -> ExitCode {
                 Fired::Held(commands) => bound.try_send(Message::Held(commands.clone())),
                 Fired::Released => bound.try_send(Message::Released),
                 Fired::Escape => bound.try_send(Message::Escape),
+                Fired::Swipe(swipe) => bound.try_send(Message::Swipe(swipe)),
             };
         }),
     );

@@ -526,6 +526,53 @@ fn outside(rect: Rect, edge: Edge, pad: Rect, work: Rect) -> Pose {
     pose
 }
 
+/// The jobs of a swipe past the first or the last workspace (T52): what
+/// `monitor` shows moves a whole screen, `sign` 1 downwards or to the right.
+/// The swipe lets it go only a little of the way.
+pub fn edge(
+    model: &Model,
+    monitor: MonitorId,
+    sign: i32,
+    visual: &dyn Fn(Hwnd) -> Option<Rect>,
+) -> Vec<AnimJob> {
+    let (Some(workspace), Some((event, motion))) =
+        (model.displayed(monitor), event(model, "workspace_switch"))
+    else {
+        return Vec::new();
+    };
+    let area = model.monitors[monitor].rect;
+    let work = model.monitors[monitor].work_area;
+    let axis = event.axis.unwrap_or_default();
+    model
+        .own_windows(workspace)
+        .filter_map(|id| {
+            let hwnd = model.windows[id].hwnd;
+            let (AnimationMode::Proxy, _) = mode(model, hwnd)? else {
+                return None;
+            };
+            let from = Pose::at(visual(hwnd)?);
+            let mut to = from;
+            if axis == SwitchAxis::Horizontal {
+                to.rect.x += sign * area.w;
+            } else {
+                to.rect.y += sign * area.h;
+            }
+            Some(AnimJob {
+                hwnd,
+                kind: Kind::SwitchOut,
+                from,
+                to,
+                motion,
+                direct: false,
+                clip: Some(work),
+                border: None,
+                depth: None,
+                desktop: None,
+            })
+        })
+        .collect()
+}
+
 /// The job for the `close` command, if the window can be animated.
 pub fn close(model: &Model, hwnd: Hwnd, visual: &dyn Fn(Hwnd) -> Option<Rect>) -> Option<AnimJob> {
     let (mode, _) = mode(model, hwnd)?;

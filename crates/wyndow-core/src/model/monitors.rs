@@ -12,6 +12,7 @@ type Matches<'a> = SmallVec<[(Option<MonitorId>, &'a MonitorInfo); 4]>;
 
 /// A monitor that went, as it was: a dock or a wake from sleep often drops
 /// monitors and adds them again within a second, and all must be as before.
+#[derive(Clone)]
 pub(super) struct Away {
     key: String,
     shown: Arc<str>,

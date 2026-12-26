@@ -1,0 +1,254 @@
+//! Touchpad swipes (T52). Core alone holds the undecided state: the model
+//! changes only when the fingers let go and the swipe goes through.
+
+use std::time::Instant;
+
+use wyndow_core::anim::AnimJob;
+use wyndow_core::anim::plan::{self, Scene};
+use wyndow_core::gesture::{Gesture, Swipe, finishes};
+use wyndow_core::model::{Effect, Hwnd, MonitorId};
+use wyndow_platform::touchpad::{self, windows_swipes_on};
+use wyndow_platform::window;
+
+use super::Core;
+use crate::animator::Driver;
+use crate::motion::visual;
+
+pub(super) struct Swiping {
+    monitor: MonitorId,
+    /// Which sign of the finger's progress leads towards `target`.
+    sign: f32,
+    /// The config index of the workspace it leads to; `None` past an end.
+    target: Option<usize>,
+}
+
+impl Core {
+    /// Tells the Input thread what to read, and warns if Windows would act on
+    /// the same swipes. At the start and when the config loads.
+    pub(super) fn sync_gestures(&mut self) {
+        let config = self.model.config().clone();
+        let tokens = &config.theme.gesture;
+        let setup = config.gestures;
+        let wanted = setup.any().then_some(touchpad::Settings {
+            setup,
+            lock: tokens.lock,
+            step: tokens.step,
+            speed_window: tokens.speed_window,
+            lost: tokens.lost,
+        });
+        if wanted != self.gestures_sent {
+            self.abort_swipe();
+        }
+        if wanted != self.gestures_sent
+            && let Some(input) = &self.input
+        {
+            input.set_gestures(wanted.map(|settings| (settings, self.finger.clone())));
+            self.gestures_sent = wanted;
+        }
+        let used = [setup.workspace, setup.scroll, setup.overview];
+        let taken: Vec<&str> = [(3, "three"), (4, "four")]
+            .into_iter()
+            .filter(|(fingers, _)| used.contains(&Some(*fingers)) && windows_swipes_on(*fingers))
+            .map(|(_, word)| word)
+            .collect();
+        if !taken.is_empty() {
+            let text = format!(
+                "Windows also acts on your swipes. In Settings, Bluetooth & devices, Touchpad, set \
+                 the {}-finger swipes to Nothing.",
+                taken.join("- and ")
+            );
+            log::warn!("{text}");
+            self.show_toast(text, true);
+        }
+    }
+
+    pub(super) fn swiped(&mut self, swipe: Swipe) {
+        match swipe {
+            Swipe::Begin { gesture, progress } => self.swipe_began(gesture, progress.signum()),
+            Swipe::Move {
+                progress,
+                turned: true,
+            } => {
+                if let Some(swiping) = self.swiping.take() {
+                    self.motion.abort_drive(&mut self.guard);
+                    self.prepare_swipe(swiping.monitor, progress.signum(), Instant::now());
+                }
+            }
+            Swipe::Move { .. } => {}
+            Swipe::End { progress, speed } => self.swipe_ended(progress, speed),
+            Swipe::Lost => {
+                if self.swiping.take().is_some() {
+                    self.motion.spring_back(self.model.config(), 0.0);
+                }
+            }
+        }
+    }
+
+    /// Scrolling and the overview come later.
+    fn swipe_began(&mut self, gesture: Gesture, sign: f32) {
+        let began = Instant::now();
+        if gesture != Gesture::Workspace || self.model.paused || self.overview.is_some() {
+            return;
+        }
+        self.abort_swipe();
+        self.read_cursor();
+        let Some(monitor) = self.model.monitor_at(self.model.cursor) else {
+            return;
+        };
+        // Whatever still moves there, the last swipe's spring included.
+        let windows: Vec<Hwnd> = self
+            .model
+            .windows
+            .values()
+            .filter(|w| {
+                self.model
+                    .workspaces
+                    .get(w.workspace)
+                    .is_some_and(|ws| ws.monitor == monitor)
+            })
+            .map(|w| w.hwnd)
+            .collect();
+        for hwnd in self.motion.finish_all(&windows, &mut self.guard) {
+            window::close(hwnd);
+        }
+        self.prepare_swipe(monitor, sign, began);
+    }
+
+    fn prepare_swipe(&mut self, monitor: MonitorId, sign: f32, began: Instant) {
+        let config = self.model.config().clone();
+        // Fingers up bring what comes next: the content goes with them.
+        let forward = (sign < 0.0) == config.natural_swipes;
+        let target = self.model.swipe_neighbour(monitor, forward);
+        self.swiping = Some(Swiping {
+            monitor,
+            sign,
+            target,
+        });
+        if !self.motion.enabled(&config) {
+            return;
+        }
+        let jobs = match target {
+            Some(index) => self.switch_jobs(monitor, index),
+            None => plan::edge(&self.model, monitor, if forward { -1 } else { 1 }, &visual),
+        };
+        let by = Driver {
+            finger: self.finger.clone(),
+            sign,
+            give: target.is_none().then_some(config.theme.gesture.give),
+            catch_up: config.theme.gesture.catch_up,
+            began,
+        };
+        self.motion.drive(&self.model, jobs, by, &mut self.guard);
+        log::debug!(
+            "swipe prepared {:.1} ms after it began",
+            began.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+
+    /// The jobs a switch to the workspace at `index` would have, planned on a
+    /// copy of the model.
+    fn switch_jobs(&self, monitor: MonitorId, index: usize) -> Vec<AnimJob> {
+        let mut after = self.model.clone();
+        after.swipe_to(monitor, index);
+        let effects = after.commit();
+        let motion = &self.motion;
+        plan::plan(
+            &Scene {
+                model: &after,
+                before: motion.shown(),
+                opening: &|_| false,
+                running: &|hwnd| motion.running_kind(hwnd),
+                visual: &visual,
+                desktop: window::desktop(),
+            },
+            &effects,
+        )
+    }
+
+    fn swipe_ended(&mut self, progress: f32, speed: f32) {
+        let Some(swiping) = self.swiping.take() else {
+            return;
+        };
+        let config = self.model.config().clone();
+        let tokens = &config.theme.gesture;
+        let along = f64::from(speed * swiping.sign);
+        let through = finishes(progress, speed, tokens.commit, tokens.flick)
+            && progress.signum() == swiping.sign;
+        match swiping.target {
+            Some(index) if through => {
+                let drawn = self.motion.release_forward(along);
+                self.model.swipe_to(swiping.monitor, index);
+                // Nothing followed the fingers: the change is instant.
+                self.instant |= !drawn;
+                self.apply();
+                self.motion.settle_forward(&config);
+            }
+            _ => self.motion.spring_back(&config, along),
+        }
+    }
+
+    /// Drops a swipe under way, as if it had not happened.
+    pub(super) fn abort_swipe(&mut self) {
+        if self.swiping.take().is_some() {
+            self.motion.abort_drive(&mut self.guard);
+        }
+    }
+
+    /// Whether a commit changes what the swiping monitor shows.
+    pub(super) fn disturbs_swipe(&self, effects: &[Effect]) -> bool {
+        let Some(swiping) = &self.swiping else {
+            return false;
+        };
+        effects.iter().any(|effect| {
+            let hwnd = match *effect {
+                Effect::Place(hwnd, _)
+                | Effect::Cloak(hwnd)
+                | Effect::Uncloak(hwnd)
+                | Effect::SetOnTop(hwnd, _) => hwnd,
+                _ => return false,
+            };
+            self.model
+                .window_by_hwnd(hwnd)
+                .and_then(|id| self.model.workspaces.get(self.model.windows[id].workspace))
+                .is_some_and(|ws| ws.monitor == swiping.monitor)
+        })
+    }
+
+    /// `debug-swipe <fingers> <dx> <dy> <frames>` puts made-up frames in, and
+    /// `debug-lift` lifts the fingers. Debug builds only.
+    #[cfg(debug_assertions)]
+    pub(super) fn debug_swipe(&mut self, text: &str) -> Option<bool> {
+        use wyndow_core::gesture::{Contact, Frame};
+        let input = self.input.as_ref()?;
+        let mut words = text.split(' ');
+        match words.next()? {
+            "debug-lift" => {
+                self.debug_scan += 80;
+                input.inject_frame(Frame::new(self.debug_scan & 0xFFFF));
+                Some(true)
+            }
+            "debug-swipe" => {
+                let numbers: Vec<i32> = words.filter_map(|w| w.parse().ok()).collect();
+                let &[fingers, dx, dy, frames] = numbers.as_slice() else {
+                    return Some(false);
+                };
+                for step in 0..=frames {
+                    self.debug_scan += 80;
+                    let mut frame = Frame::new(self.debug_scan & 0xFFFF);
+                    for finger in 0..fingers {
+                        frame.push(Contact {
+                            id: finger as u32,
+                            x: 400 + finger * 100 + dx * step,
+                            y: 400 + dy * step,
+                            tip: true,
+                            confidence: true,
+                        });
+                    }
+                    input.inject_frame(frame);
+                }
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+}

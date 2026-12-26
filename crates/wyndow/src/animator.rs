@@ -17,6 +17,7 @@ use wyndow_platform::composition::{self, Waker};
 use wyndow_platform::hooks::Filter;
 use wyndow_platform::overlay::{Bars, Overlay, Shade};
 use wyndow_platform::thumbnail::Thumbnail;
+use wyndow_platform::touchpad::Finger;
 use wyndow_platform::{dwm, place, preview, window};
 
 /// `set-animation direct` moves a real window at most this often.
@@ -46,6 +47,24 @@ enum Request {
     },
     /// The real windows are hidden and placed: move.
     Go,
+    /// As `Begin`, but the proxies go where the fingers are until `Settle`
+    /// (T52).
+    Drive {
+        jobs: Vec<(AnimJob, u64)>,
+        areas: Vec<Rect>,
+        settings: Settings,
+        by: Driver,
+    },
+    /// The fingers let go: a spring to the end (1) or back to the start (0),
+    /// from where the proxies are and with the fingers' speed, in steps a
+    /// second.
+    Settle {
+        to: f64,
+        speed: f64,
+        motion: Motion,
+    },
+    /// Drops what was being driven along with its proxies' shade.
+    EndDrive,
     /// Drops a window's proxy and fade.
     Cancel(Hwnd),
     /// Drops the proxy of a finished job, the real window being back.
@@ -68,6 +87,67 @@ enum Request {
         settings: Settings,
     },
     Quit,
+}
+
+/// How far a swipe has come, read at every frame.
+#[derive(Clone)]
+pub struct Driver {
+    pub finger: Finger,
+    /// Which sign of the finger's progress leads towards the jobs' ends.
+    pub sign: f32,
+    /// At an end of the workspaces: the most of the way the content goes.
+    pub give: Option<f32>,
+    /// Time constant with which late content reaches the fingers.
+    pub catch_up: Duration,
+    /// When the swipe began, for the log.
+    pub began: Instant,
+}
+
+impl Driver {
+    /// How much of the way the fingers ask for, 0..=1.
+    fn wanted(&self) -> f64 {
+        let along = f64::from(self.finger.get() * self.sign).max(0.0);
+        match self.give {
+            Some(give) => f64::from(give) * (1.0 - (-along).exp()),
+            None => along.min(1.0),
+        }
+    }
+}
+
+/// The content on its way to the fingers.
+struct Driving {
+    by: Driver,
+    /// How much of the way it has come.
+    shown: f64,
+    caught: bool,
+    drawn: bool,
+}
+
+impl Driving {
+    fn step(&mut self, period: f64) -> f64 {
+        let wanted = self.by.wanted();
+        let tau = self.by.catch_up.as_secs_f64();
+        if !self.caught && tau > 0.0 {
+            self.shown += (wanted - self.shown) * (1.0 - (-period / tau).exp());
+            self.caught = (wanted - self.shown).abs() < 0.005;
+        } else {
+            self.caught = true;
+        }
+        if self.caught {
+            self.shown = wanted;
+        }
+        if !std::mem::replace(&mut self.drawn, true) {
+            log::debug!(
+                "first driven frame {:.1} ms after the swipe began",
+                self.by.began.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        self.shown
+    }
+}
+
+fn between<const N: usize>(from: [f64; N], to: [f64; N], part: f64) -> [f64; N] {
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part)
 }
 
 /// A job ran to its end; its proxy stays until released.
@@ -190,6 +270,33 @@ impl Animator {
         self.call(Request::Cancel(hwnd), false);
     }
 
+    /// As [`Animator::begin`], for jobs the fingers move.
+    pub fn drive(
+        &mut self,
+        jobs: Vec<(AnimJob, u64)>,
+        areas: Vec<Rect>,
+        settings: Settings,
+        by: Driver,
+    ) -> bool {
+        self.call(
+            Request::Drive {
+                jobs,
+                areas,
+                settings,
+                by,
+            },
+            true,
+        )
+    }
+
+    pub fn settle(&mut self, to: f64, speed: f64, motion: Motion) {
+        self.call(Request::Settle { to, speed, motion }, false);
+    }
+
+    pub fn end_drive(&mut self) {
+        self.call(Request::EndDrive, false);
+    }
+
     pub fn release(&mut self, hwnd: Hwnd, generation: u64) {
         self.call(Request::Release(hwnd, generation), false);
     }
@@ -268,6 +375,8 @@ struct Track {
     still: bool,
     /// Not started yet.
     held: bool,
+    /// Its ends, while the fingers move it.
+    driven: Option<([f64; 6], [f64; 6])>,
     /// A new target, taken up at the next `Go`.
     next: Option<([f64; 6], Motion)>,
     reported: bool,
@@ -346,6 +455,7 @@ struct Stage {
     back: Vec<Overlay>,
     shading: Option<Shading>,
     tracks: Vec<Track>,
+    driving: Option<Driving>,
     fades: Vec<Fade>,
     dims: Vec<Dim>,
 }
@@ -435,6 +545,7 @@ impl Stage {
         let index = match self.tracks.iter().position(|track| track.hwnd == job.hwnd) {
             Some(index) => {
                 let track = &mut self.tracks[index];
+                track.driven = None;
                 track.generation = generation;
                 track.next = Some((job.to.values(), job.motion));
                 track.direct = job.direct;
@@ -459,6 +570,7 @@ impl Stage {
                     behind,
                     still: job.kind == Kind::Stay,
                     held: true,
+                    driven: None,
                     next: None,
                     reported: false,
                     moved_at: 0.0,
@@ -515,6 +627,62 @@ impl Stage {
         draw(&self.overlays, track);
     }
 
+    /// Hands the jobs just begun over to the fingers.
+    fn drive(&mut self, jobs: &[(AnimJob, u64)], by: Driver) {
+        for (job, _) in jobs {
+            let Some(track) = self.tracks.iter_mut().find(|t| t.hwnd == job.hwnd) else {
+                continue;
+            };
+            let (from, to) = (job.from.values(), job.to.values());
+            // Where it stands: a window that was on its way starts anew.
+            track.next = None;
+            track.held = false;
+            track.reported = false;
+            track.driven = Some((from, to));
+            track.timeline.set(from);
+        }
+        if let Some(shading) = &mut self.shading {
+            shading.held = false;
+        }
+        self.driving = Some(Driving {
+            by,
+            shown: 0.0,
+            caught: false,
+            drawn: false,
+        });
+    }
+
+    /// Lets go: what was driven now runs on springs.
+    fn settle(&mut self, to: f64, speed: f64, motion: Motion, now: f64) {
+        let Some(driving) = self.driving.take() else {
+            return;
+        };
+        let at = driving.shown;
+        for track in &mut self.tracks {
+            let Some((from, end)) = track.driven.take() else {
+                continue;
+            };
+            let velocity = std::array::from_fn(|i| (end[i] - from[i]) * speed);
+            track.timeline.set(between(from, end, at));
+            track
+                .timeline
+                .release(motion, between(from, end, to), velocity, now);
+        }
+        if let Some(shading) = &mut self.shading {
+            shading.timeline.set([at * WHOLE]);
+            shading
+                .timeline
+                .release(motion, [to * WHOLE], [speed * WHOLE], now);
+        }
+    }
+
+    fn end_drive(&mut self) {
+        if self.driving.take().is_some() {
+            self.tracks.retain(|track| track.driven.is_none());
+        }
+        self.shading = None;
+    }
+
     fn running(&self) -> bool {
         !self.fades.is_empty()
             || !self.dims.is_empty()
@@ -527,8 +695,14 @@ impl Stage {
             .tracks
             .iter()
             .any(|track| !track.still && !track.reported);
+        let driven = self.driving.as_mut().map(|driving| driving.step(period));
         for track in &mut self.tracks {
             if !track.running() {
+                continue;
+            }
+            if let (Some(part), Some((from, to))) = (driven, track.driven) {
+                track.timeline.set(between(from, to, part));
+                draw(&self.overlays, track);
                 continue;
             }
             let value = track.timeline.sample(now, period);
@@ -557,12 +731,15 @@ impl Stage {
             }
         }
         if let Some(dark) = self.shading.as_mut().filter(|shading| !shading.held) {
-            let [value] = dark.timeline.sample(now, period);
+            let [value] = match driven {
+                Some(part) => [part * WHOLE],
+                None => dark.timeline.sample(now, period),
+            };
             let alpha = shading(value / WHOLE, dark.strength);
             for window in &dark.windows {
                 window.show(alpha);
             }
-            if dark.timeline.done() {
+            if driven.is_none() && dark.timeline.done() {
                 self.shading = None;
             }
         }
@@ -681,6 +858,32 @@ fn run(
                         composition::flush();
                     }
                 }
+                Request::Drive {
+                    jobs,
+                    areas,
+                    settings: new,
+                    by,
+                } => {
+                    settings = new;
+                    if !stage.running() {
+                        period = composition::frame_period();
+                    }
+                    stage.end_drive();
+                    let depth = jobs.iter().any(|(job, _)| job.depth.is_some());
+                    let created = stage.cover(&areas, depth);
+                    if depth {
+                        stage.shade(&jobs, f64::from(settings.rest_px), now);
+                    }
+                    for &(job, generation) in &jobs {
+                        stage.begin(job, generation, f64::from(settings.rest_px), now);
+                    }
+                    stage.drive(&jobs, by);
+                    if created {
+                        composition::flush();
+                    }
+                }
+                Request::Settle { to, speed, motion } => stage.settle(to, speed, motion, now),
+                Request::EndDrive => stage.end_drive(),
                 Request::Go => {
                     if let Some(shading) = &mut stage.shading
                         && std::mem::take(&mut shading.held)

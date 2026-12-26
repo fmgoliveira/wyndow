@@ -15,6 +15,7 @@ use wyndow_core::config::{Commands, Config};
 
 use wyndow_core::event::{Event, TrayAction};
 use wyndow_core::geom::Rect;
+use wyndow_core::gesture::Swipe;
 use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{
@@ -37,6 +38,7 @@ use wyndow_platform::restore::Guard;
 use wyndow_platform::session::Record;
 use wyndow_platform::sign::Sign;
 use wyndow_platform::timer::Timer;
+use wyndow_platform::touchpad::{self, Finger};
 use wyndow_platform::tray::Tray;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
@@ -46,6 +48,9 @@ use crate::effects::Effects;
 use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
 use crate::overlays::Toast;
+#[path = "swipe.rs"]
+mod swipe;
+
 use crate::{borders, inspect, overlays, overview, previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
@@ -72,6 +77,8 @@ pub enum Message {
     Released,
     /// `Esc`, while the overview has it.
     Escape,
+    /// A touchpad swipe.
+    Swipe(Swipe),
 }
 
 #[derive(Default)]
@@ -100,6 +107,15 @@ pub struct Core {
     batch: Batch,
     filter: Filter,
     input: Option<Input>,
+    /// How far the fingers of a swipe have come.
+    finger: Finger,
+    /// What the Input thread was last told to read.
+    gestures_sent: Option<touchpad::Settings>,
+    /// A swipe not yet let go of.
+    swiping: Option<swipe::Swiping>,
+    /// The scan time of the last made-up frame.
+    #[cfg(debug_assertions)]
+    debug_scan: u32,
     outbox: Option<Outbox>,
     clients: HashMap<ClientId, Client>,
     glazewm: Option<Outbox>,
@@ -208,6 +224,11 @@ impl Core {
             batch: Batch::new(),
             filter,
             input: None,
+            finger: Finger::default(),
+            gestures_sent: None,
+            swiping: None,
+            #[cfg(debug_assertions)]
+            debug_scan: 0,
             outbox,
             clients: HashMap::new(),
             glazewm: None,
@@ -418,6 +439,7 @@ impl Core {
     pub fn run(mut self, messages: &Receiver<Message>) {
         let startup = self.model.config().general.startup_commands.clone();
         self.run_commands(&startup, None);
+        self.sync_gestures();
         self.apply();
         // For the first run's toast, shown before any message.
         self.arm_timer();
@@ -455,6 +477,7 @@ impl Core {
                         }
                     }
                 }
+                Message::Swipe(swipe) => self.swiped(swipe),
                 Message::Escape => {
                     // It ends a drag, and only without one closes.
                     if self.overview_drag.take().is_none() {
@@ -506,6 +529,7 @@ impl Core {
     }
 
     fn shut_down(&mut self) {
+        self.abort_swipe();
         let commands = self.model.config().general.shutdown_commands.clone();
         for command in commands.iter() {
             if let Command::ShellExec(line) = command {
@@ -750,6 +774,7 @@ impl Core {
                 }
             }
             Event::DisplayChanged => {
+                self.abort_swipe();
                 self.instant = true;
                 self.monitor_names = monitor::Identities::read();
                 let found = named_monitors(&mut self.monitor_names);
@@ -1154,6 +1179,7 @@ impl Core {
 
     /// False if the command failed, which ends its list.
     fn run_command(&mut self, command: &Command, subject: Option<WindowId>) -> bool {
+        self.abort_swipe();
         match crate::commands::run(self, command, subject) {
             Ok(()) => true,
             Err(message) => {
@@ -1296,6 +1322,7 @@ impl Core {
         for warning in &loaded.warnings {
             log::warn!("config: {warning}");
         }
+        self.abort_swipe();
         let config = Arc::new(loaded.config);
         self.filter
             .set_follow_cursor(config.general.focus_follows_cursor);
@@ -1319,6 +1346,8 @@ impl Core {
         } else {
             self.show_toast(summary("Config reloaded", &loaded.warnings), true);
         }
+        // Last, so that its warning is the toast that stays.
+        self.sync_gestures();
         self.run_commands(&config.general.config_reload_commands, None);
         Ok(())
     }
@@ -1442,6 +1471,9 @@ impl Core {
 
     #[cfg(debug_assertions)]
     fn debug_command(&mut self, text: &str) -> Option<Vec<u8>> {
+        if let Some(done) = self.debug_swipe(text) {
+            return done.then(wyndow_core::ipc::proto::ok);
+        }
         match text {
             "debug-panic" => panic!("panic requested over IPC"),
             "debug-unhook" => {
@@ -1586,6 +1618,9 @@ impl Core {
     fn apply_once(&mut self, animate: bool) -> bool {
         let preselected = self.model.presel().is_some();
         let effects = self.model.commit();
+        if self.disturbs_swipe(&effects) {
+            self.abort_swipe();
+        }
         if preselected && self.model.presel().is_none() {
             log::debug!("presel dropped: the focus moved to another window");
         }

@@ -17,6 +17,7 @@ mod scratchpad;
 mod scroll;
 mod session;
 mod sticky;
+mod swipe;
 mod sync;
 mod tree_ops;
 mod workspaces;
@@ -125,7 +126,7 @@ impl From<Restored> for WindowState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Window {
     pub hwnd: Hwnd,
     pub process: Box<str>,
@@ -164,7 +165,7 @@ pub struct Window {
     on_top: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Workspace {
     pub name: Arc<str>,
     pub display_name: Option<Arc<str>>,
@@ -186,7 +187,7 @@ pub struct Workspace {
     pub scratchpad: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Monitor {
     pub device: String,
     /// What display settings calls it; often empty for a laptop's own screen.
@@ -227,6 +228,7 @@ pub struct MonitorInfo {
     pub primary: bool,
 }
 
+#[derive(Clone)]
 pub struct Model {
     config: Arc<Config>,
     pub monitors: SlotMap<MonitorId, Monitor>,
