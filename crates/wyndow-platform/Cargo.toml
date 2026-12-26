@@ -13,6 +13,7 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 wyndow-core = { path = "../wyndow-core" }
 windows = { version = "0.62", features = [
     "Win32_Devices_Display",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",

@@ -27,6 +27,7 @@ pub mod socket;
 pub mod taskbar;
 pub mod thumbnail;
 pub mod timer;
+pub mod touchpad;
 pub mod trace;
 pub mod tray;
 pub mod wait;

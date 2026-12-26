@@ -61,6 +61,8 @@ struct Drive {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+// The samples stay inline: nothing is allocated per frame.
+#[allow(clippy::large_enum_variant)]
 enum State {
     #[default]
     Idle,
