@@ -4,8 +4,9 @@ Measures what touchpad gestures (T52) cost on this PC, and asks how they feel.
 
 .DESCRIPTION
 About five minutes. It asks the running Wyndow to exit, runs a build with
-gestures instead, and at the end starts the usual Wyndow again. The config is
-only read: a copy in the temp folder has gestures turned on and off.
+gestures instead, and at the end starts the usual Wyndow again. The config's
+startup and shutdown commands run at each change. The config is
+only read: a copy in a temp folder has gestures turned on and off.
 
 Build first: cargo build --release -p wyndow
 #>
@@ -27,7 +28,10 @@ foreach ($file in $Exe, $Usual, $Config) {
 $Exe = (Resolve-Path $Exe).Path
 $own = [IO.File]::ReadAllText($Config)
 if ($own -match '(?m)^gestures\s*:') { throw 'the config already has a gestures section' }
-$copy = Join-Path $env:TEMP 'wyndow-gestures-check.yaml'
+# A folder of its own: Wyndow watches the folder its config is in.
+$folder = Join-Path $env:TEMP ('wyndow-gestures-' + [guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory $folder)
+$copy = Join-Path $folder 'config.yaml'
 function Set-Gestures([bool]$On) {
     $value = if ($On) { 'true' } else { 'false' }
     [IO.File]::WriteAllText($copy, $own.TrimEnd() + "`n`ngestures:`n  enabled: $value`n", $utf8)
@@ -51,12 +55,14 @@ public static extern bool QueryProcessCycleTime(System.IntPtr process, out ulong
 [DllImport("user32.dll")]
 public static extern bool GetCursorPos(out long point);
 '@
-$mhz = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0').'~MHz'
+$mhz = Get-ItemPropertyValue 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name '~MHz'
 
 function Stop-Wyndow {
     if (Get-Process wyndow -ErrorAction SilentlyContinue) {
         Start-Process $Exe -ArgumentList 'command', 'wm-exit' -Wait
         Get-Process wyndow -ErrorAction SilentlyContinue | Wait-Process -Timeout 15
+        # Its shutdown commands run on without it.
+        Start-Sleep 3
     }
 }
 
@@ -95,7 +101,8 @@ try {
     $costs = @{ $false = @(); $true = @() }
     foreach ($on in $false, $true, $true, $false, $false, $true, $true, $false) {
         Set-Gestures $on
-        Start-Sleep 3
+        # Past the reload's toast.
+        Start-Sleep 5
         $block = Measure-Block $process 10
         $word = if ($on) { 'on ' } else { 'off' }
         $flaw = if ($block.Moved -lt 0.9) { '  left out: the pointer stopped' } else { '' }
@@ -132,18 +139,18 @@ Have two or more windows open, on two workspaces.
         Note ("{0}`n  {1}" -f $question, (Read-Host $question))
     }
     Note 'monitors:'
-    $file = Join-Path $env:TEMP 'wyndow-gestures-monitors.json'
+    $file = Join-Path $folder 'monitors.json'
     Start-Process $Exe -ArgumentList 'query', 'monitors' -RedirectStandardOutput $file -Wait
     foreach ($found in [regex]::Matches([IO.File]::ReadAllText($file), '"(name|internal)"\s*:\s*("[^"]*"|true|false)')) {
         $results.Add('  ' + $found.Value)
     }
-    Remove-Item $file
 }
 finally {
     [IO.File]::WriteAllLines($Out, $results, $utf8)
-    Stop-Wyndow
-    Start-Process $Usual
-    Remove-Item $copy -ErrorAction SilentlyContinue
+    try { Stop-Wyndow } catch { Write-Host "The test build is slow to exit: $_" }
+    # Through Explorer, or closing this window would end it too.
+    Start-Process explorer.exe -ArgumentList "`"$Usual`""
+    Remove-Item $folder -Recurse -ErrorAction SilentlyContinue
     Write-Host "`nYour usual Wyndow is starting again. Results: $Out"
     Write-Host 'Now put your three- and four-finger swipes back in Settings.'
 }
