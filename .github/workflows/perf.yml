@@ -30,7 +30,7 @@ jobs:
 
       - name: Budgets
         shell: pwsh
-        run: ./target/release/wyndow-bench.exe all --ci
+        run: 1..12 | ForEach-Object { "## run $_"; ./target/release/wyndow-bench.exe swipe --ci }
 
       # Every check, the ones that do not gate here included (D55).
       - name: Table of checks

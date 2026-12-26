@@ -421,50 +421,6 @@ pub fn run() -> Result<Vec<Check>, String> {
         "{ name: \"1\" }",
         "{ name: \"1\", layout: scroll, scroll: { column_width: 40% } }",
     );
-    // TEMPORARY: hunt the flake.
-    for round in 0..200 {
-        test.close_all()?;
-        let mut wm = Wm::start_with(&scrolling)?;
-        open_windows(&test, &mut wm, 6)?;
-        // Every starting column, the first one (a spring back) included.
-        for _ in 0..round % 6 {
-            wm.command("focus --direction left")?;
-        }
-        std::thread::sleep(Duration::from_millis([0, 100, 300, 1000][round / 6 % 4]));
-        let all: Vec<Hwnd> = handles(&picture(&wm)?, true).collect();
-        let cloaked = || all.iter().filter(|h| window::is_cloaked(**h)).count();
-        let dump = |label: &str| {
-            println!(
-                "  round {round} {label}: {} windows, {} cloaked",
-                all.len(),
-                cloaked()
-            );
-            for hwnd in &all {
-                println!(
-                    "    DUMP {hwnd:?} cloak {} rect {:?}",
-                    window::cloaked_state(*hwnd),
-                    window::window_rect(*hwnd)
-                );
-            }
-            if let Ok(output) = Command::new(&wm.exe).args(["query", "windows"]).output() {
-                println!("    DUMP {}", String::from_utf8_lossy(&output.stdout));
-            }
-        };
-        for (label, swipe) in [
-            ("end", "debug-swipe 3 40 0 20 lift"),
-            ("cancel", "debug-swipe 3 1 0 30 lift"),
-            ("other", "debug-swipe 3 -40 0 20 lift"),
-        ] {
-            wm.command(swipe)?;
-            pause();
-            if cloaked() < 3 || all.len() != 6 {
-                dump(label);
-                std::thread::sleep(Duration::from_secs(3));
-                dump("3 s LATER");
-            }
-        }
-    }
-    test.close_all()?;
     let mut wm = Wm::start_with(&scrolling)?;
     open_windows(&test, &mut wm, 6)?;
     pause();
@@ -474,9 +430,28 @@ pub fn run() -> Result<Vec<Check>, String> {
         let at = focused(wm)?;
         Ok(!window::is_cloaked(at))
     };
+    // At most two columns of 40 % are wholly in view.
+    let dump = |label: &str| {
+        if hidden().iter().filter(|cloaked| **cloaked).count() >= 4 {
+            return;
+        }
+        println!("  DUMP {label}");
+        for hwnd in &all {
+            println!(
+                "  DUMP {hwnd:?} cloak {} rect {:?}",
+                window::cloaked_state(*hwnd),
+                window::window_rect(*hwnd)
+            );
+        }
+        if let Ok(output) = Command::new(&wm.exe).args(["query", "windows"]).output() {
+            println!("  DUMP {}", String::from_utf8_lossy(&output.stdout));
+        }
+    };
+    dump("before the first strip swipe");
     // Where the columns went depends on the cursor: go to one end first.
     wm.command("debug-swipe 3 40 0 20 lift")?;
     pause();
+    dump("after the first strip swipe");
     let (cloaks, at) = (hidden(), focused(&wm)?);
     check("some columns are out of view", cloaks.contains(&true));
     check("at one end, the focused column is in view", in_view(&wm)?);
