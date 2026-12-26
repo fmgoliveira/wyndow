@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-26)
 
 The first stable release. It includes everything under 1.0.0, which was published only as a release candidate.
 
