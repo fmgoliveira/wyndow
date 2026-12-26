@@ -532,8 +532,9 @@ fn settle() -> Result<Vec<Check>, String> {
 
 fn idle(seconds: u64) -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
-    let mut wm = Wm::start()?;
+    let mut wm = Wm::start_with(&swipe::config())?;
     open_windows(&test, &mut wm, 30)?;
+    Pipe::open()?.round_trip(r#"{"command":"debug-swipe 1 1 0 1"}"#)?;
     // Let the last of the work drain before counting.
     std::thread::sleep(Duration::from_secs(5));
     let pid = wm.child.id();
