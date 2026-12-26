@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use wyndow_core::geom::{Point, Rect};
+use wyndow_platform::shell;
 use wyndow_platform::trace::{Kind, ticks};
 use wyndow_platform::window::{self, Hwnd};
 
@@ -103,6 +104,25 @@ fn opened(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<Vec<Hwnd>, St
     Ok(all)
 }
 
+/// The windows of `query windows` that are cloaked though wholly inside the
+/// work area, or shown though not; empty when there are none.
+fn shown_wrongly(wm: &Wm) -> Result<String, String> {
+    let output = Command::new(&wm.exe)
+        .args(["query", "windows"])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let reply: Value = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let area = work_area()?;
+    let windows = reply["data"]["windows"].as_array().ok_or("no windows")?;
+    let wrong = windows.iter().filter(|w| {
+        let number = |key: &str| w[key].as_i64().unwrap_or(i64::MIN / 2);
+        let (x, width) = (number("x"), number("width"));
+        let whole = x >= i64::from(area.x) && x + width <= i64::from(area.x + area.w);
+        window::is_cloaked(Hwnd(number("handle") as isize)) == whole
+    });
+    Ok(wrong.map(|w| w.to_string()).collect::<Vec<_>>().join(" "))
+}
+
 /// The harness's config with animations on and one scrolling workspace.
 /// Both workspaces: the primary monitor may not be the first one.
 fn scrolling() -> String {
@@ -189,6 +209,24 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
             windows.contains(&focused) && !window::is_cloaked(focused)
         }),
     );
+
+    // Focus jumps between far columns, as with Alt+Tab: the columns that
+    // cross from one side to the other unseen stay hidden.
+    let mut all = windows.clone();
+    all.extend(opened(&test, &mut wm, 4)?);
+    pause(2800);
+    for target in [all[0], all[7], all[0]] {
+        shell::focus(target);
+        pause(2800);
+        let wrong = shown_wrongly(&wm)?;
+        if !wrong.is_empty() {
+            println!("  {wrong}");
+        }
+        failures.check(
+            "after a jump only the columns wholly in view are shown",
+            window::foreground() == target && wrong.is_empty(),
+        );
+    }
 
     wm.command("toggle-layout tree")?;
     pause(2800);
