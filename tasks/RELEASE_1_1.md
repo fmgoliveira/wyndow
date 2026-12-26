@@ -1,6 +1,6 @@
 # Plan for 1.1
 
-Four features, built one after the other, in one pull request (owner, 2026-12-26). It stays unmerged until 1.0.0 is out and the owner says so: `main` is under release-candidate testing until 2027-01-08 at the earliest.
+Four features, built one after the other, in one pull request (owner, 2026-12-26). The owner first held it back until 1.0.0, then decided the same day to release everything together as 1.1.0 (D64).
 
 | Order | Task | Issue | What |
 |---|---|---|---|

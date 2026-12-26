@@ -17,7 +17,10 @@
   <a href="#known-limitations">Known limitations</a>
 </p>
 
-Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to use as little memory and CPU as possible. It is young: read [Known limitations](#known-limitations) before relying on it.
+Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to use as little memory and CPU as possible.
+
+> [!IMPORTANT]
+> **Wyndow is a personal project.** Its releases are stable and meant for daily use, and [what you build on them keeps working within 1.x](docs/STABILITY.md). Still, it is made by one person for their own PC and tested mainly on one laptop. It comes as is, without warranty or guaranteed support: read [Known limitations](#known-limitations) before relying on it.
 
 https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
 
@@ -120,7 +123,7 @@ These come from the [example config](docs/examples/config.yaml). Change them as 
 - [Configuration reference](docs/CONFIG_REFERENCE.md): every key, its default and an example, and every command.
 - [JSON Schema](docs/config.schema.json): for completion in your editor. The example config already points to it.
 - `--config <path>` or the `WYNDOW_CONFIG` variable use another file.
-- [The 1.x promise](docs/STABILITY.md): what will not break between 1.0.0 and 2.0.
+- [The 1.x promise](docs/STABILITY.md): what will not break before 2.0.
 
 ## Command line
 

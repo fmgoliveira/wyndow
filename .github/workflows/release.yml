@@ -96,6 +96,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For the text above the generated notes.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
       - uses: actions/download-artifact@v8
         with:
           name: release
@@ -110,7 +115,8 @@ jobs:
           $candidate = $env:VERSION.Contains('-')
           $flags = if ($candidate) { '--prerelease', '--latest=false' } else { @() }
           gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName `
-            --repo $env:GITHUB_REPOSITORY --title $env:GITHUB_REF_NAME --generate-notes --verify-tag @flags
+            --repo $env:GITHUB_REPOSITORY --title $env:GITHUB_REF_NAME --notes-file .github/release-notes.md `
+            --generate-notes --verify-tag @flags
           if ($LASTEXITCODE -ne 0) { throw "the release was not published" }
           if (-not $candidate) {
             'Now submit it to winget: `.\scripts\winget-submit.ps1`' >> $env:GITHUB_STEP_SUMMARY
