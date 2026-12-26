@@ -3,10 +3,13 @@
 
 #![allow(unsafe_code)]
 
-use windows::Win32::Foundation::CloseHandle;
+use std::os::windows::io::AsRawHandle;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{
     GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY,
@@ -178,6 +181,18 @@ pub fn process(pid: u32) -> Option<Process> {
             offset += info.next_entry_offset as usize;
         }
     }
+}
+
+/// The cycles the process has used so far, and the timestamp counter now:
+/// their differences give its share of one core. Exact, where its user and
+/// kernel times count whole clock ticks of 15.6 ms.
+pub fn cycles(process: &impl AsRawHandle) -> Option<(u64, u64)> {
+    let mut used = 0;
+    // SAFETY: the handle is open for as long as `process` lives.
+    unsafe { QueryProcessCycleTime(HANDLE(process.as_raw_handle()), &mut used) }.ok()?;
+    // SAFETY: the instruction exists on every x64 processor.
+    let now = unsafe { std::arch::x86_64::_rdtsc() };
+    Some((used, now))
 }
 
 /// The thread's name, if it set one.

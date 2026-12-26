@@ -538,8 +538,10 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
     std::thread::sleep(Duration::from_secs(5));
     let pid = wm.child.id();
     let before = system::process(pid).ok_or("wyndow is gone")?;
+    let from = system::cycles(&wm.child).ok_or("wyndow is gone")?;
     let events_before = wm.ring.count();
     std::thread::sleep(Duration::from_secs(seconds));
+    let to = system::cycles(&wm.child).ok_or("wyndow is gone")?;
     let after = system::process(pid).ok_or("wyndow is gone")?;
     let events = wm
         .ring
@@ -572,7 +574,9 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
         "  window events from other processes during the run: {events}; {} threads in all",
         after.threads.len()
     );
-    let cpu = (after.cpu_100ns - before.cpu_100ns) as f64 / 1e7 / seconds as f64 * 100.0;
+    let ticks = (after.cpu_100ns - before.cpu_100ns) as f64 / 1e7 / seconds as f64 * 100.0;
+    let cpu = (to.0 - from.0) as f64 / (to.1 - from.1) as f64 * 100.0;
+    println!("  idle CPU by clock ticks: {ticks:.4} %, by cycles: {cpu:.4} %");
     Ok(vec![
         Check {
             name: "idle wakeups, input thread",
