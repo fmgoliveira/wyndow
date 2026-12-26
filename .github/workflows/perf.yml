@@ -5,7 +5,7 @@ name: Perf budgets
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"] # claude/**: temporary, see tasks/RELEASE_1_1.md
   pull_request:
 
 permissions:

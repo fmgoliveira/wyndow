@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
 ## 1.0.0 (unreleased)
 
 - A promise of stability: config keys, commands, the command line and IPC do not break within 1.x (`docs/STABILITY.md`).
