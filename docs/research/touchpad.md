@@ -33,7 +33,7 @@ A receiver does what the Input thread would do below three fingers: reads the re
 
 **Go** needs the first to be at most 0.5 % of one core with its whole 95 % interval, and the second on average. **No-go** if either interval is wholly above. Otherwise **inconclusive**.
 
-A round is discarded and repeated if the pointer stopped, the pace of the finger differed by more than a quarter between its blocks, or a receiver got no reports.
+A round is discarded and repeated if the pointer stopped, the pace of the finger differed by more than a quarter between its blocks, a receiver got no reports, or the one receiver's cycles read as zero.
 
 The spec asks for 60 s without and then 60 s with. Each condition still gets 60 s, but in alternating blocks: one long block each cannot tell 0.5 % of a core from the machine doing something else.
 

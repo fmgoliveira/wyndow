@@ -568,6 +568,9 @@ fn flaw(round: &[Block; 3]) -> Option<&'static str> {
         Some("the finger's pace changed too much")
     } else if round[1].reports < MOVING || round[2].reports < MOVING {
         Some("the receivers got no reports")
+    } else if round[1].usage.helper <= 0.0 {
+        // It was woken for every report: zero means the counter was not read.
+        Some("the receiver's cycles read as zero")
     } else {
         None
     }
