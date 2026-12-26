@@ -10,6 +10,7 @@ mod daily;
 mod m5;
 mod restart;
 mod screen;
+mod swipe;
 mod system;
 mod windows;
 
@@ -25,7 +26,7 @@ use wyndow_platform::window;
 
 use crate::windows::TestWindows;
 
-const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|startup|layout|all] [--idle-seconds <n>] [--ci]";
+const USAGE: &str = "usage: wyndow-bench [idle|latency|open-close|settle|daily|anim|m5|restart|swipe|startup|layout|all] [--idle-seconds <n>] [--ci]";
 
 const CONFIG: &str = r#"
 general:
@@ -248,6 +249,12 @@ fn percentile(values: &mut [f64], percent: f64) -> f64 {
         .get(rank.saturating_sub(1))
         .copied()
         .unwrap_or(f64::NAN)
+}
+
+/// Whether Wyndow has hidden a window: cloaked, or by `ShowWindow` where the
+/// shell does not know the window yet (D21).
+fn is_hidden(hwnd: window::Hwnd) -> bool {
+    window::is_cloaked(hwnd) || !window::is_visible(hwnd)
 }
 
 fn open_windows(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<(), String> {
@@ -537,8 +544,10 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
     std::thread::sleep(Duration::from_secs(5));
     let pid = wm.child.id();
     let before = system::process(pid).ok_or("wyndow is gone")?;
+    let from = system::cycles(&wm.child).ok_or("wyndow is gone")?;
     let events_before = wm.ring.count();
     std::thread::sleep(Duration::from_secs(seconds));
+    let to = system::cycles(&wm.child).ok_or("wyndow is gone")?;
     let after = system::process(pid).ok_or("wyndow is gone")?;
     let events = wm
         .ring
@@ -571,7 +580,9 @@ fn idle(seconds: u64) -> Result<Vec<Check>, String> {
         "  window events from other processes during the run: {events}; {} threads in all",
         after.threads.len()
     );
-    let cpu = (after.cpu_100ns - before.cpu_100ns) as f64 / 1e7 / seconds as f64 * 100.0;
+    let ticks = (after.cpu_100ns - before.cpu_100ns) as f64 / 1e7 / seconds as f64 * 100.0;
+    let cpu = (to.0 - from.0) as f64 / (to.1 - from.1) as f64 * 100.0;
+    println!("  idle CPU by clock ticks: {ticks:.4} %, by cycles: {cpu:.4} %");
     Ok(vec![
         Check {
             name: "idle wakeups, input thread",
@@ -695,7 +706,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
                     .ok_or(USAGE)?;
             }
             name @ ("idle" | "latency" | "open-close" | "startup" | "layout" | "settle"
-            | "daily" | "anim" | "m5" | "restart" | "all") => {
+            | "daily" | "anim" | "m5" | "restart" | "swipe" | "all") => {
                 what = name;
             }
             _ => return Err(USAGE.into()),
@@ -713,6 +724,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
         "anim",
         "m5",
         "restart",
+        "swipe",
         "idle",
     ] {
         if what != "all" && what != name {
@@ -729,6 +741,7 @@ fn run(arguments: &[String]) -> Result<bool, String> {
             "anim" => anim::run()?,
             "m5" => m5::run()?,
             "restart" => restart::run()?,
+            "swipe" => swipe::run()?,
             _ => idle(idle_seconds)?,
         };
         passed &= report(name, &checks, ci)?;

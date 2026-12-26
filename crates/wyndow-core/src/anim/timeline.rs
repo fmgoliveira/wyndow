@@ -175,6 +175,27 @@ impl<const N: usize> Timeline<N> {
         self.done = false;
     }
 
+    /// Puts it at `value`, set from outside: nothing moves it until
+    /// [`Timeline::release`], and it is not to be sampled.
+    pub fn set(&mut self, value: [f64; N]) {
+        self.value = value;
+        self.velocity = [0.0; N];
+        self.done = false;
+    }
+
+    /// Lets go of a value set from outside: heads for `to`, a spring starting
+    /// with `velocity`, in units a second.
+    pub fn release(&mut self, motion: Motion, to: [f64; N], velocity: [f64; N], now: f64) {
+        self.kind = Self::kind(motion, now);
+        self.from = self.value;
+        self.to = to;
+        self.velocity = match motion {
+            Motion::Spring { .. } => velocity,
+            Motion::Bezier { .. } => [0.0; N],
+        };
+        self.done = false;
+    }
+
     /// Starts the clock at `now`, for a timeline prepared earlier.
     pub fn restart(&mut self, now: f64) {
         match &mut self.kind {
@@ -244,6 +265,22 @@ mod tests {
             timeline.value()[0]
         };
         assert!((at(60.0) - at(240.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_value_set_from_outside_is_let_go_with_its_speed() {
+        let mut timeline = Timeline::new(SNAPPY, [0.0], [1000.0], 0.5, 0.0);
+        timeline.set([400.0]);
+        let frame = 1.0 / 144.0;
+        // Going on up as it is let go, though it is to return to 0.
+        timeline.release(SNAPPY, [0.0], [3000.0], 5.0);
+        assert!(timeline.sample(5.0 + frame, frame)[0] > 400.0);
+        let mut at = 5.0 + frame;
+        while !timeline.done() {
+            at += frame;
+            timeline.sample(at, frame);
+        }
+        assert_eq!(timeline.value(), [0.0]);
     }
 
     #[test]

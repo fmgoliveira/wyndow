@@ -89,10 +89,12 @@ Window = {
   "type": "window", "handle": 197204, "title": "…", "className": "…",
   "processName": "zen", "workspace": "1",
   "state": {"type": "tiling"},
-  "displayState": "shown", "hasFocus": true,
+  "displayState": "shown", "hasFocus": true, "sticky": false,
   "x": 0, "y": 0, "width": 960, "height": 1040
 }
 ```
+
+`sticky` says the window was made sticky (`toggle-sticky`): while it floats it is on whichever workspace its monitor shows. The GlazeWM WebSocket does not report it.
 
 `state` is `{"type": "tiling"}`, `{"type": "floating", "centered": true, "shownOnTop": false}`, `{"type": "fullscreen", "maximized": true, "shownOnTop": false}` or `{"type": "minimized"}`. `displayState` is `shown`, `hidden` (on a workspace that is not displayed) or `minimized`.
 
@@ -105,11 +107,14 @@ Workspace = {
 }
 
 Monitor = {
-  "type": "monitor", "deviceName": "\\\\.\\DISPLAY1", "dpi": 96,
+  "type": "monitor", "deviceName": "\\\\.\\DISPLAY1",
+  "name": "DELL U2723QE", "id": "\\\\?\\DISPLAY#DEL41C5#…", "internal": false, "dpi": 96,
   "primary": true, "hasFocus": true, "children": [Workspace],
   "x": 0, "y": 0, "width": 1920, "height": 1080
 }
 ```
+
+`name` is what Windows' display settings call the monitor (often empty for a laptop's own screen), `id` its device path, and `internal` says it is a laptop's own screen: the values [`bind_to_monitor`](CONFIG_REFERENCE.md#binding-to-monitors) matches. The GlazeWM WebSocket does not report them.
 
 `children` of a workspace is in focus order, most recently focused first.
 

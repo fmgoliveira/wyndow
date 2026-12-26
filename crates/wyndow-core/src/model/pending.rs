@@ -32,7 +32,7 @@ pub enum Enforce {
 }
 
 /// The windows being settled or enforced.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Tracker {
     tracks: SmallVec<[Track; 4]>,
 }

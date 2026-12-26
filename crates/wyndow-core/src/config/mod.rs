@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::command::{Command, ParseError};
+use crate::gesture::Setup;
 use crate::rules::{Matcher, Pattern, WindowRule};
 pub use theme::Theme;
 
@@ -63,13 +64,57 @@ pub struct General {
     pub show_all_in_taskbar: bool,
     pub hold_duration_ms: u32,
     pub restore_workspaces: bool,
+    pub bind_workspaces: bool,
+}
+
+/// One monitor a workspace may be bound to (T50). Text is in lower case.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MonitorRef {
+    /// Counted from 0, left to right then top to bottom.
+    Position(u32),
+    Primary,
+    Internal,
+    /// A part of the device path.
+    Id(String),
+    /// `nth` counts from 1 among monitors of that name.
+    Name {
+        name: String,
+        nth: u32,
+    },
+}
+
+impl MonitorRef {
+    fn parse(text: &str) -> Option<MonitorRef> {
+        let text = text.trim().to_lowercase();
+        if let Some(id) = text.strip_prefix("id:") {
+            return (!id.is_empty()).then(|| MonitorRef::Id(id.to_owned()));
+        }
+        match text.as_str() {
+            "" => None,
+            "primary" => Some(MonitorRef::Primary),
+            "internal" => Some(MonitorRef::Internal),
+            _ => {
+                let (name, nth) = match text.rsplit_once('#') {
+                    Some((name, nth)) if nth.parse::<u32>().is_ok() => {
+                        (name.trim_end(), nth.parse().unwrap_or(0))
+                    }
+                    _ => (text.as_str(), 1),
+                };
+                (!name.is_empty() && nth > 0).then(|| MonitorRef::Name {
+                    name: name.to_owned(),
+                    nth,
+                })
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct WorkspaceConfig {
     pub name: String,
     pub display_name: Option<String>,
-    pub bind_to_monitor: Option<u32>,
+    /// In order of preference; empty when unbound.
+    pub bind_to_monitor: Vec<MonitorRef>,
     pub keep_alive: bool,
     pub layout: raw::WorkspaceLayout,
     pub column_width: f32,
@@ -166,6 +211,10 @@ pub struct Config {
     pub animations_enabled: Option<bool>,
     pub scratchpads: Vec<Scratchpad>,
     pub overlays: raw::Overlays,
+    /// What the touchpad is read for: nothing when off (T52).
+    pub gestures: Setup,
+    /// The content moves with the fingers.
+    pub natural_swipes: bool,
     pub ipc: raw::Ipc,
     pub perf: Perf,
 }
@@ -264,6 +313,29 @@ impl Compiler<'_> {
         parsed.into()
     }
 
+    fn binding(&mut self, index: usize, raw: Option<raw::MonitorBinding>) -> Vec<MonitorRef> {
+        let keys = match raw {
+            None => return Vec::new(),
+            Some(raw::MonitorBinding::One(key)) => vec![key],
+            Some(raw::MonitorBinding::Preference(keys)) => keys,
+        };
+        keys.into_iter()
+            .filter_map(|key| match key {
+                raw::MonitorKey::Position(position) => Some(MonitorRef::Position(position)),
+                raw::MonitorKey::Name(name) => {
+                    let parsed = MonitorRef::parse(&name);
+                    if parsed.is_none() {
+                        self.errors.push(
+                            format!("workspaces[{index}].bind_to_monitor"),
+                            "expected a monitor number, name, `id:<text>`, `internal` or `primary`",
+                        );
+                    }
+                    parsed
+                }
+            })
+            .collect()
+    }
+
     fn keybindings(&mut self, path: &str, bindings: Vec<raw::Keybinding>) -> Vec<Keybinding> {
         let mut compiled = Vec::with_capacity(bindings.len());
         for (index, binding) in bindings.into_iter().enumerate() {
@@ -350,6 +422,30 @@ impl Compiler<'_> {
         compiled
     }
 
+    fn gestures(&mut self, raw: &raw::Gestures) -> Setup {
+        let mut fingers = |name: &str, gesture: raw::Gesture, default: u8| {
+            let fingers = gesture.fingers.unwrap_or(default);
+            if !matches!(fingers, 3 | 4) {
+                self.errors
+                    .push(format!("gestures.{name}.fingers"), "expected 3 or 4");
+            }
+            gesture.enabled.unwrap_or(true).then_some(fingers)
+        };
+        let setup = Setup {
+            workspace: fingers("workspace_switch", raw.workspace_switch, 3),
+            scroll: fingers("scroll", raw.scroll, 3),
+            overview: fingers("overview", raw.overview, 4),
+        };
+        // Both are up and down.
+        if setup.workspace.is_some() && setup.workspace == setup.overview {
+            self.errors.push(
+                "gestures.overview.fingers",
+                "workspace_switch already swipes up and down with as many fingers",
+            );
+        }
+        if raw.enabled { setup } else { Setup::default() }
+    }
+
     fn unique<'n>(&mut self, path: &str, names: impl Iterator<Item = &'n str>) {
         let mut seen: Vec<&str> = Vec::new();
         for (index, name) in names.enumerate() {
@@ -421,6 +517,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         show_all_in_taskbar: raw.general.show_all_in_taskbar,
         hold_duration_ms: raw.general.hold_duration_ms,
         restore_workspaces: raw.general.restore_workspaces,
+        bind_workspaces: raw.general.bind_workspaces,
     };
 
     compiler.unique("workspaces", raw.workspaces.iter().map(|w| w.name.as_str()));
@@ -441,7 +538,7 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
             WorkspaceConfig {
                 name: workspace.name,
                 display_name: workspace.display_name,
-                bind_to_monitor: workspace.bind_to_monitor,
+                bind_to_monitor: compiler.binding(index, workspace.bind_to_monitor),
                 keep_alive: workspace.keep_alive,
                 layout: workspace.layout,
                 column_width,
@@ -509,6 +606,8 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         })
         .collect();
 
+    let gestures = compiler.gestures(&raw.gestures);
+
     let mut device_idle_release = Duration::from_secs(30);
     if let Some(release) = &raw.perf.device_idle_release {
         match value::parse_duration(&release.text()) {
@@ -563,6 +662,8 @@ fn compile(mut raw: raw::Config, errors: &mut Errors, warnings: &mut Vec<String>
         animations_enabled: raw.animations.enabled,
         scratchpads,
         overlays: raw.overlays,
+        gestures,
+        natural_swipes: raw.gestures.natural,
         ipc: raw.ipc,
         perf: Perf {
             device_idle_release,

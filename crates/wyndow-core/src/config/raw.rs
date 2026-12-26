@@ -43,6 +43,7 @@ pub struct Config {
     pub animations: Animations,
     pub scratchpads: Vec<Scratchpad>,
     pub overlays: Overlays,
+    pub gestures: Gestures,
     pub ipc: Ipc,
     pub perf: Perf,
 }
@@ -62,6 +63,8 @@ pub struct General {
     pub hold_duration_ms: u32,
     /// Windows go back to their workspaces after a restart (D52).
     pub restore_workspaces: bool,
+    /// `false` ignores every `bind_to_monitor` (D60).
+    pub bind_workspaces: bool,
 }
 
 // The defaults of an absent key are GlazeWM's.
@@ -78,6 +81,7 @@ impl Default for General {
             show_all_in_taskbar: false,
             hold_duration_ms: 300,
             restore_workspaces: true,
+            bind_workspaces: true,
         }
     }
 }
@@ -258,14 +262,34 @@ pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    /// A position counted from 0, left to right; a monitor's name (`NAME#2` is
+    /// the second of two), `id:<part of its device path>`, `internal` or
+    /// `primary`; or a list of these, the first one connected winning.
     #[serde(default)]
-    pub bind_to_monitor: Option<u32>,
+    pub bind_to_monitor: Option<MonitorBinding>,
     #[serde(default)]
     pub keep_alive: bool,
     #[serde(default)]
     pub layout: WorkspaceLayout,
     #[serde(default)]
     pub scroll: Scroll,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "bind_to_monitor takes a monitor number from 0, a name, `id:<text>`, `internal`, `primary` or a list of these"
+)]
+pub enum MonitorBinding {
+    One(MonitorKey),
+    Preference(Vec<MonitorKey>),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MonitorKey {
+    Position(u32),
+    Name(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -458,11 +482,17 @@ pub struct Overlays {
 pub struct WorkspacePreview {
     /// What is behind shows through the backdrop, blurred.
     pub blur: bool,
+    /// A click on a workspace or a window goes there, and a window can be
+    /// dragged to another workspace.
+    pub interactive: bool,
 }
 
 impl Default for WorkspacePreview {
     fn default() -> Self {
-        Self { blur: true }
+        Self {
+            blur: true,
+            interactive: true,
+        }
     }
 }
 
@@ -477,6 +507,43 @@ impl Default for Overlays {
             toasts: Toasts::Errors,
         }
     }
+}
+
+/// Touchpad swipes that the content follows (T52). Off by default.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Gestures {
+    pub enabled: bool,
+    /// Up and down.
+    pub workspace_switch: Gesture,
+    /// Left and right, on a scrolling workspace.
+    pub scroll: Gesture,
+    /// Up opens the overview, down closes it.
+    pub overview: Gesture,
+    /// The content moves with the fingers. `false` reverses `workspace_switch`
+    /// and `scroll`.
+    pub natural: bool,
+}
+
+impl Default for Gestures {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            workspace_switch: Gesture::default(),
+            scroll: Gesture::default(),
+            overview: Gesture::default(),
+            natural: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Gesture {
+    /// Default `true`.
+    pub enabled: Option<bool>,
+    /// 3 or 4. Default 3, and 4 for the overview.
+    pub fingers: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]

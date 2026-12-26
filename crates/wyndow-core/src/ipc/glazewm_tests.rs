@@ -20,6 +20,9 @@ fn model() -> Model {
     let config = Arc::new(crate::config::load(yaml).unwrap().config);
     let monitor = MonitorInfo {
         device: r"\\.\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(0, 0, 1920, 1080),
         work_area: Rect::new(0, 0, 1920, 1040),
         dpi: 96,

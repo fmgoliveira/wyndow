@@ -76,6 +76,9 @@ pub enum Kind {
     /// Arriving with its workspace, or scrolling into view, hidden already.
     /// Ends: uncloak.
     SwitchIn,
+    /// A sticky window during a switch: its proxy stands where it is, above the
+    /// others, until they are done. The window itself is not touched.
+    Stay,
 }
 
 impl Kind {

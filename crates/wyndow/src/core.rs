@@ -15,12 +15,14 @@ use wyndow_core::config::{Commands, Config};
 
 use wyndow_core::event::{Event, TrayAction};
 use wyndow_core::geom::Rect;
+use wyndow_core::gesture::Swipe;
 use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{
-    Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, Neighbourhood, NewWindow, Placement,
-    WindowState,
+    Board, Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, MonitorInfo, Neighbourhood,
+    NewWindow, Placement, WindowState,
 };
+use wyndow_core::preview::Pointer;
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
 use wyndow_core::session::{self, Session};
@@ -36,6 +38,7 @@ use wyndow_platform::restore::Guard;
 use wyndow_platform::session::Record;
 use wyndow_platform::sign::Sign;
 use wyndow_platform::timer::Timer;
+use wyndow_platform::touchpad::{self, Finger};
 use wyndow_platform::tray::Tray;
 use wyndow_platform::{cloak, cursor, monitor, shell, window};
 
@@ -45,6 +48,9 @@ use crate::effects::Effects;
 use crate::history::{History, What};
 use crate::motion::{Ended, Motions};
 use crate::overlays::Toast;
+#[path = "swipe.rs"]
+mod swipe;
+
 use crate::{borders, inspect, overlays, overview, previews, reload, trace};
 
 /// Focus the system moves right after a window goes is its own idea, not the
@@ -69,6 +75,10 @@ pub enum Message {
     Held(Commands),
     /// The modifiers of the hold that ran were let go.
     Released,
+    /// `Esc`, while the overview has it.
+    Escape,
+    /// A touchpad swipe.
+    Swipe(Swipe),
 }
 
 #[derive(Default)]
@@ -78,6 +88,8 @@ struct Client {
 
 pub struct Core {
     model: Model,
+    /// Read at start and on display changes only (T50).
+    monitor_names: monitor::Identities,
     config_path: PathBuf,
     guard: Guard,
     /// Which window is on which workspace, for the next start (T42).
@@ -95,6 +107,15 @@ pub struct Core {
     batch: Batch,
     filter: Filter,
     input: Option<Input>,
+    /// How far the fingers of a swipe have come.
+    finger: Finger,
+    /// What the Input thread was last told to read.
+    gestures_sent: Option<touchpad::Settings>,
+    /// A swipe not yet let go of.
+    swiping: Option<swipe::Swiping>,
+    /// The scan time of the last made-up frame.
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    debug_scan: u32,
     outbox: Option<Outbox>,
     clients: HashMap<ClientId, Client>,
     glazewm: Option<Outbox>,
@@ -132,6 +153,19 @@ pub struct Core {
     /// A hold opened it, so its release closes it.
     overview_held: bool,
     shown_overview: Option<Overview>,
+    /// What is where in it.
+    overview_board: Option<Board>,
+    /// The window being dragged over it (T48).
+    overview_drag: Option<WindowId>,
+    /// Whether the previews were told of a drag.
+    drag_shown: bool,
+    /// The hold was let go during a drag: the drop closes the overview.
+    close_after_drop: bool,
+    /// Set as something in the overview closes it: it zooms into what this
+    /// monitor shows by then.
+    closing_into: Option<MonitorId>,
+    /// Whether the input thread was told that `Esc` is the overview's.
+    escape_taken: bool,
     /// The thick borders on screen, and the window focused when last stacked.
     borders: Vec<Border>,
     bordered_focus: Option<WindowId>,
@@ -173,9 +207,11 @@ impl Core {
         filter.set_follow_cursor(config.general.focus_follows_cursor);
         let mut guard = guard;
         guard.hide_from_taskbar = !config.general.show_all_in_taskbar;
-        let model = Model::new(config, monitor::monitors());
+        let mut identities = monitor::Identities::default();
+        let model = Model::new(config, named_monitors(&mut identities));
         Core {
             model,
+            monitor_names: identities,
             config_path,
             guard,
             session,
@@ -188,6 +224,11 @@ impl Core {
             batch: Batch::new(),
             filter,
             input: None,
+            finger: Finger::default(),
+            gestures_sent: None,
+            swiping: None,
+            #[cfg(any(debug_assertions, feature = "bench"))]
+            debug_scan: 0,
             outbox,
             clients: HashMap::new(),
             glazewm: None,
@@ -208,6 +249,12 @@ impl Core {
             overview: None,
             overview_held: false,
             shown_overview: None,
+            overview_board: None,
+            overview_drag: None,
+            drag_shown: false,
+            close_after_drop: false,
+            closing_into: None,
+            escape_taken: false,
             toast: None,
             notice: Notice::default(),
             lasting: None,
@@ -345,6 +392,11 @@ impl Core {
                     floating: adoption.floating,
                 },
             );
+            if adoption.sticky
+                && let Some(id) = self.model.window_by_hwnd(adoption.hwnd)
+            {
+                self.model.set_sticky(id, true);
+            }
         }
     }
 
@@ -387,6 +439,7 @@ impl Core {
     pub fn run(mut self, messages: &Receiver<Message>) {
         let startup = self.model.config().general.startup_commands.clone();
         self.run_commands(&startup, None);
+        self.sync_gestures();
         self.apply();
         // For the first run's toast, shown before any message.
         self.arm_timer();
@@ -417,7 +470,18 @@ impl Core {
                 }
                 Message::Released => {
                     if std::mem::take(&mut self.overview_held) {
-                        self.overview = None;
+                        if self.overview_drag.is_some() {
+                            self.close_after_drop = true;
+                        } else {
+                            self.overview = None;
+                        }
+                    }
+                }
+                Message::Swipe(swipe) => self.swiped(swipe),
+                Message::Escape => {
+                    // It ends a drag, and only without one closes.
+                    if self.overview_drag.take().is_none() {
+                        self.close_overview();
                     }
                 }
             }
@@ -465,6 +529,7 @@ impl Core {
     }
 
     fn shut_down(&mut self) {
+        self.abort_swipe();
         let commands = self.model.config().general.shutdown_commands.clone();
         for command in commands.iter() {
             if let Command::ShellExec(line) = command {
@@ -637,7 +702,7 @@ impl Core {
             self.model.ignore(window);
             return;
         }
-        self.run_command(command, Some(window));
+        self.run_beside_swipe(command, Some(window));
     }
 
     /// GlazeWM runs each rule once per window, on managing it and when its title
@@ -709,8 +774,11 @@ impl Core {
                 }
             }
             Event::DisplayChanged => {
+                self.abort_swipe();
                 self.instant = true;
-                let changed = self.model.update_monitors(&monitor::monitors());
+                self.monitor_names = monitor::Identities::read();
+                let found = named_monitors(&mut self.monitor_names);
+                let changed = self.model.update_monitors(&found);
                 if std::mem::take(&mut self.resumed) && !changed {
                     self.model.redraw();
                 }
@@ -719,7 +787,8 @@ impl Core {
             Event::SettingChanged => {
                 self.motion.read_system_setting();
                 self.instant = true;
-                self.model.update_monitors(&monitor::monitors());
+                let found = named_monitors(&mut self.monitor_names);
+                self.model.update_monitors(&found);
             }
             Event::Resumed | Event::SessionUnlocked => self.resumed = true,
             // The modifier's release goes to the lock screen.
@@ -727,6 +796,7 @@ impl Core {
             // Handled by the caller.
             Event::EndSession => {}
             Event::Tray(action) => self.tray_action(action),
+            Event::Overview(pointer) => self.overview_pointer(pointer),
             _ if self.model.paused => {}
             Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
                 self.asking(hwnd);
@@ -1109,6 +1179,13 @@ impl Core {
 
     /// False if the command failed, which ends its list.
     fn run_command(&mut self, command: &Command, subject: Option<WindowId>) -> bool {
+        self.abort_swipe();
+        self.run_beside_swipe(command, subject)
+    }
+
+    /// For a window rule's command, which leaves a swipe on another monitor
+    /// alone: the commit drops one it does touch.
+    fn run_beside_swipe(&mut self, command: &Command, subject: Option<WindowId>) -> bool {
         match crate::commands::run(self, command, subject) {
             Ok(()) => true,
             Err(message) => {
@@ -1129,6 +1206,49 @@ impl Core {
             None => self.model.monitor_at(self.model.cursor),
         };
         self.overview_held = false;
+        self.close_after_drop = false;
+    }
+
+    /// Closes it because of something done in it.
+    fn close_overview(&mut self) {
+        self.closing_into = self.overview.take();
+        self.overview_held = false;
+        self.close_after_drop = false;
+        // What it chose is in place as it zooms into it.
+        self.instant = true;
+    }
+
+    /// The mouse on the overview (T48).
+    fn overview_pointer(&mut self, pointer: Pointer) {
+        if !self.model.config().overlays.workspace_preview.interactive || self.overview.is_none() {
+            return;
+        }
+        let Some(board) = &self.overview_board else {
+            return;
+        };
+        match pointer {
+            Pointer::Click(point) => {
+                if self.overview_drag.is_none() {
+                    self.model.overview_click(board, point);
+                    self.close_overview();
+                }
+            }
+            Pointer::DragStart(point) => {
+                if let Some(id) = self.model.overview_drag(board, point)
+                    && let Some(drag) = overview::drag(&self.model, board, id)
+                {
+                    self.overview_drag = Some(id);
+                    self.drag_shown = true;
+                    self.previews.overview_drag(Some(drag));
+                }
+            }
+            Pointer::Drop(point) => {
+                if let Some(id) = self.overview_drag.take() {
+                    self.model.overview_drop(board, id, point);
+                }
+            }
+            Pointer::Cancel => self.overview_drag = None,
+        }
     }
 
     pub fn request_exit(&mut self) {
@@ -1208,6 +1328,7 @@ impl Core {
         for warning in &loaded.warnings {
             log::warn!("config: {warning}");
         }
+        self.abort_swipe();
         let config = Arc::new(loaded.config);
         self.filter
             .set_follow_cursor(config.general.focus_follows_cursor);
@@ -1231,6 +1352,8 @@ impl Core {
         } else {
             self.show_toast(summary("Config reloaded", &loaded.warnings), true);
         }
+        // Last, so that its warning is the toast that stays.
+        self.sync_gestures();
         self.run_commands(&config.general.config_reload_commands, None);
         Ok(())
     }
@@ -1279,6 +1402,12 @@ impl Core {
                 }
             }
             Request::Command(text) => {
+                #[cfg(any(debug_assertions, feature = "bench"))]
+                if let Some(done) = self.debug_swipe(&text) {
+                    return done
+                        .then(proto::ok)
+                        .unwrap_or_else(|| proto::error("expected fingers, dx, dy and frames"));
+                }
                 #[cfg(debug_assertions)]
                 if let Some(reply) = self.debug_command(&text) {
                     return reply;
@@ -1418,14 +1547,49 @@ impl Core {
 
     /// Brings the workspace preview up to date.
     fn sync_overview(&mut self) {
-        let wanted = self
+        let interactive = self.model.config().overlays.workspace_preview.interactive;
+        if let Some(id) = self.overview_drag
+            && (self.overview.is_none() || !interactive || !self.model.windows.contains_key(id))
+        {
+            self.overview_drag = None;
+        }
+        // Left as it is while a window is dragged over it.
+        if self.overview_drag.is_none() {
+            if std::mem::take(&mut self.close_after_drop) {
+                self.close_overview();
+            }
+            self.show_overview();
+            if std::mem::take(&mut self.drag_shown) {
+                self.previews.overview_drag(None);
+            }
+        }
+        let escape = interactive && self.shown_overview.is_some();
+        if escape != self.escape_taken
+            && let Some(input) = &self.input
+        {
+            input.take_escape(escape);
+            self.escape_taken = escape;
+        }
+    }
+
+    fn show_overview(&mut self) {
+        let into = self.closing_into.take();
+        let (wanted, board) = self
             .overview
             .filter(|_| !self.model.paused)
-            .and_then(|monitor| overview::wanted(&self.model, monitor));
+            .and_then(|monitor| overview::wanted(&self.model, monitor))
+            .unzip();
         if wanted != self.shown_overview {
-            self.previews.overview(wanted.clone());
+            match (&wanted, into) {
+                (None, Some(monitor)) => {
+                    let last = overview::wanted(&self.model, monitor).map(|(last, _)| last);
+                    self.previews.close_overview(last);
+                }
+                _ => self.previews.overview(wanted.clone()),
+            }
             self.shown_overview = wanted;
         }
+        self.overview_board = board;
     }
 
     /// Brings the presel indicator, resize guide, pill and toast up to date.
@@ -1463,6 +1627,9 @@ impl Core {
     fn apply_once(&mut self, animate: bool) -> bool {
         let preselected = self.model.presel().is_some();
         let effects = self.model.commit();
+        if self.disturbs_swipe(&effects) {
+            self.abort_swipe();
+        }
         if preselected && self.model.presel().is_none() {
             log::debug!("presel dropped: the focus moved to another window");
         }
@@ -1491,7 +1658,12 @@ impl Core {
                 Effect::Place(hwnd, Placement::Rect(_))
                     if job(hwnd).is_some_and(|job| job.direct) => {}
                 Effect::Place(hwnd, Placement::Rect(rect)) => {
-                    if job(hwnd).is_none() && !self.motion.is_closing(hwnd) {
+                    // Nor one on its way out of view: it keeps sliding.
+                    let leaving = matches!(
+                        self.motion.running_kind(hwnd),
+                        Some(wyndow_core::anim::Kind::Close | wyndow_core::anim::Kind::SwitchOut)
+                    );
+                    if job(hwnd).is_none() && !leaving {
                         overtaken.push(hwnd);
                     }
                     if let Some(queued) = self.batch.push(hwnd, rect) {
@@ -1616,6 +1788,17 @@ impl Core {
         }
         refused
     }
+}
+
+/// The monitors, named from `names`, which is read again only when it is not of
+/// these monitors.
+fn named_monitors(names: &mut monitor::Identities) -> Vec<MonitorInfo> {
+    let mut found = monitor::monitors();
+    if !names.apply(&mut found) {
+        *names = monitor::Identities::read();
+        names.apply(&mut found);
+    }
+    found
 }
 
 /// Applies the batch, noting the moves it had to correct.

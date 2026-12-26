@@ -25,6 +25,7 @@ const SCROLL: u32 = 4;
 const SCRATCHPAD: u32 = 8;
 const TOGGLED: u32 = 16;
 const FLOATING: u16 = 1;
+const STICKY: u16 = 2;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 #[repr(C)]
@@ -212,6 +213,7 @@ impl Record {
                 workspace: slot.workspace,
                 order: slot.order,
                 floating: slot.flags & FLOATING != 0,
+                sticky: slot.flags & STICKY != 0,
             });
         }
         session
@@ -284,7 +286,8 @@ impl Record {
                     started: window.started,
                     workspace: window.workspace,
                     order: window.order,
-                    flags: if window.floating { FLOATING } else { 0 },
+                    flags: if window.floating { FLOATING } else { 0 }
+                        | if window.sticky { STICKY } else { 0 },
                     reserved: 0,
                 },
             );

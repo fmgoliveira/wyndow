@@ -397,3 +397,21 @@ fn the_reference_page_names_every_key() {
         );
     }
 }
+
+#[test]
+fn every_form_of_a_binding_loads_and_bad_ones_are_named() {
+    let loaded = wyndow_core::config::load(
+        "workspaces: [{name: a, bind_to_monitor: 1}, {name: b, bind_to_monitor: 'DELL U2723QE#2'}, \
+         {name: c, bind_to_monitor: ['id:DEL41C5', internal, primary, 0]}]",
+    )
+    .unwrap();
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    for bad in ["''", "'id:'", "'DELL#0'", "-1", "[[0]]"] {
+        let yaml = format!("workspaces: [{{name: a, bind_to_monitor: {bad}}}]");
+        let error = wyndow_core::config::load(&yaml).expect_err(bad);
+        assert!(
+            error.to_string().contains("bind_to_monitor"),
+            "{bad}: {error}"
+        );
+    }
+}

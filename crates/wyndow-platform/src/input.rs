@@ -17,24 +17,27 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU,
-    VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
-    RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
+    RIDEV_INPUTSINK, RIM_TYPEHID, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, HHOOK, HWND_MESSAGE,
     KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
-    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, RegisterClassW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUIT,
-    WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
+    PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, QS_ALLINPUT, QS_RAWINPUT,
+    QUEUE_STATUS_FLAGS, RegisterClassW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_INPUT, WM_KEYDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEWHEEL, WM_QUIT, WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
 };
 use windows::core::w;
-use wyndow_core::bindings::{Hold, Table};
+use wyndow_core::bindings::{Hold, Table, overview_takes_escape};
 use wyndow_core::config::Commands;
+#[cfg(any(debug_assertions, feature = "bench"))]
+use wyndow_core::gesture::Frame;
+use wyndow_core::gesture::Swipe;
 use wyndow_core::keys::{self, Held};
 
 /// Marks input Wyndow injects itself, which the hook ignores.
@@ -45,14 +48,28 @@ pub(crate) const OWN_INPUT: usize = 0x5759_4E44;
 /// <https://www.autohotkey.com/docs/v2/lib/A_MenuMaskKey.htm>
 const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
+/// How long raw input is left to queue while fewer than three fingers are on the
+/// touchpad, so that the thread does not wake for each report of a moving
+/// pointer (D62). Everything else, hook calls included, still ends the wait.
+const REST: Duration = Duration::from_millis(30);
+
+use crate::touchpad::{self, Finger, Touchpad};
+
 const REFRESH: u32 = WM_APP;
 /// Install the keyboard hook again, ahead of every other.
 const FRONT: u32 = WM_APP + 1;
 
 enum Message {
     Table(Table),
+    /// Whether `Esc` is the overview's.
+    Escape(bool),
     /// For testing the watchdog.
     Unhook,
+    /// Read swipes, or stop: at the start nothing is read.
+    Gestures(Option<(touchpad::Settings, Finger)>),
+    /// A made-up touchpad frame, for tests.
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    Frame(Frame),
 }
 
 /// The key presses the hook has seen and Raw Input has not yet reported.
@@ -99,6 +116,10 @@ pub enum Fired<'a> {
     Held(&'a Commands),
     /// The modifiers of the hold that ran were let go.
     Released,
+    /// `Esc` was pressed while the overview has it.
+    Escape,
+    /// A touchpad swipe did something Core must hear of.
+    Swipe(Swipe),
 }
 
 /// Whether the watchdog judges the hook by this key. Not by the modifiers:
@@ -116,6 +137,10 @@ pub type Sink = Box<dyn Fn(Fired<'_>) + Send>;
 const NOTCH: i32 = 120;
 
 struct State {
+    /// The Raw Input window.
+    window: Option<HWND>,
+    /// Only while gestures are on.
+    touchpad: Option<Box<Touchpad>>,
     table: Table,
     sink: Sink,
     hook: HHOOK,
@@ -128,6 +153,10 @@ struct State {
     /// Wheel travel short of a step, vertical and horizontal.
     travel: [i32; 2],
     hold: Hold,
+    /// The overview is shown: `Esc` closes it (T48).
+    escape: bool,
+    /// The last `Esc` went to the overview: so do its repeats.
+    escaped: bool,
     /// The Windows key now down did something of ours: a launcher must not
     /// take its release for a tap.
     win_used: bool,
@@ -331,7 +360,31 @@ fn on_key(key: u8, down: bool) -> bool {
             state.swallowed[word] &= !bit;
             return (ours, false, mouse);
         }
-        let Some((chord, commands)) = state.table.find(key, held()) else {
+        let found = state.table.find(key, held());
+        if u16::from(key) == VK_ESCAPE.0 {
+            let now = held();
+            let repeat = state.escaped && state.swallowed[word] & bit != 0;
+            let take = repeat
+                || (state.escape
+                    && overview_takes_escape(
+                        now,
+                        state.hold.running(),
+                        found.as_ref().map(|(chord, _)| chord),
+                    ));
+            state.escaped = take;
+            if take {
+                state.swallowed[word] |= bit;
+                if !repeat {
+                    (state.sink)(Fired::Escape);
+                }
+                let uses_win = now.intersects(Held::LWIN | Held::RWIN);
+                if uses_win {
+                    state.use_win();
+                }
+                return (true, uses_win, mouse);
+            }
+        }
+        let Some((chord, commands)) = found else {
             state.swallowed[word] &= !bit;
             state.seen.hooked(key);
             return (false, false, mouse);
@@ -500,12 +553,78 @@ fn check_hook(key: u8) {
     });
 }
 
+/// With gestures on, reads the `WM_INPUT` into their buffer, which is large
+/// enough for touchpad reports. False, nothing done, when they are off.
+fn read_touchpad(input: HRAWINPUT) -> bool {
+    let key = STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return Err(());
+        };
+        let Some(state) = state.as_mut() else {
+            return Err(());
+        };
+        let Some(pad) = state.touchpad.as_mut() else {
+            return Err(());
+        };
+        let mut size = (pad.buffer.len() * 8) as u32;
+        // SAFETY: the buffer holds `size` bytes, aligned for RAWINPUT.
+        let read = unsafe {
+            GetRawInputData(
+                input,
+                RID_INPUT,
+                Some(pad.buffer.as_mut_ptr().cast()),
+                &mut size,
+                size_of::<RAWINPUTHEADER>() as u32,
+            )
+        };
+        if read == u32::MAX {
+            return Ok(None);
+        }
+        let raw = pad.buffer.as_ptr().cast::<RAWINPUT>();
+        // SAFETY: Windows wrote a RAWINPUT there.
+        let kind = unsafe { (*raw).header.dwType };
+        if kind == RIM_TYPEHID.0 {
+            let sink = &state.sink;
+            // SAFETY: the buffer holds the HID input just read.
+            unsafe { pad.read(|swipe| sink(Fired::Swipe(swipe))) };
+            return Ok(None);
+        }
+        // SAFETY: the type says the union holds keyboard data.
+        Ok((kind == RIM_TYPEKEYBOARD.0).then(|| unsafe { (*raw).data.keyboard }))
+    });
+    match key {
+        Ok(Some(keyboard)) => {
+            raw_key(keyboard.Flags, keyboard.VKey);
+            true
+        }
+        Ok(None) => true,
+        Err(()) => false,
+    }
+}
+
+/// A key as Raw Input reports it.
+fn raw_key(flags: u16, vkey: u16) {
+    // Bit 0 of the flags marks a release. Our own mask key does not count, nor
+    // does 255, which is no key.
+    if flags & 1 == 0
+        && vkey != MASK_KEY.0
+        && let Ok(key) = u8::try_from(vkey)
+        && key != 0xFF
+    {
+        check_hook(key);
+    }
+}
+
 unsafe extern "system" fn window_procedure(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message == WM_INPUT && read_touchpad(HRAWINPUT(lparam.0 as *mut _)) {
+        // SAFETY: forwarding the arguments; WM_INPUT must reach DefWindowProc.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
     if message == WM_INPUT {
         let mut data = RAWINPUT::default();
         let mut size = size_of::<RAWINPUT>() as u32;
@@ -522,22 +641,14 @@ unsafe extern "system" fn window_procedure(
         if read != u32::MAX && data.header.dwType == RIM_TYPEKEYBOARD.0 {
             // SAFETY: the type says the union holds keyboard data.
             let keyboard = unsafe { data.data.keyboard };
-            // Bit 0 of the flags marks a release. Our own mask key does not
-            // count, nor does 255, which is no key.
-            if keyboard.Flags & 1 == 0
-                && keyboard.VKey != MASK_KEY.0
-                && let Ok(key) = u8::try_from(keyboard.VKey)
-                && key != 0xFF
-            {
-                check_hook(key);
-            }
+            raw_key(keyboard.Flags, keyboard.VKey);
         }
     }
     // SAFETY: forwarding the arguments; WM_INPUT must reach DefWindowProc.
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-fn listen_raw_input() -> windows::core::Result<()> {
+fn listen_raw_input() -> windows::core::Result<HWND> {
     let class = w!("wyndow.input");
     // SAFETY: static class data; the message-only window lives with the thread.
     unsafe {
@@ -571,7 +682,8 @@ fn listen_raw_input() -> windows::core::Result<()> {
                 hwndTarget: window,
             }],
             size_of::<RAWINPUTDEVICE>() as u32,
-        )
+        )?;
+        Ok(window)
     }
 }
 
@@ -591,6 +703,8 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
     let now = Instant::now();
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
+            window: None,
+            touchpad: None,
             table,
             sink,
             hook,
@@ -600,26 +714,50 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             mouse: None,
             travel: [0; 2],
             hold: Hold::default(),
+            escape: false,
+            escaped: false,
             win_used: false,
         });
     });
-    if let Err(error) = listen_raw_input() {
-        log::warn!("no keyboard hook watchdog: {error}");
+    match listen_raw_input() {
+        Ok(window) => STATE.with_borrow_mut(|state| {
+            if let Some(state) = state.as_mut() {
+                state.window = Some(window);
+            }
+        }),
+        Err(error) => log::warn!("no keyboard hook watchdog: {error}"),
     }
     // SAFETY: no arguments.
     let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
 
+    // Set while raw input is left to queue.
+    let mut rest_until: Option<Instant> = None;
     'outer: loop {
-        // Asleep until a message, or until a held modifier is due.
-        let due = STATE.with_borrow(|state| state.as_ref().and_then(|s| s.hold.deadline()));
-        let timeout = due.map_or(INFINITE, |due| {
+        // Asleep until a message, or until a held modifier or a silent swipe
+        // is due.
+        let due = STATE.with_borrow(|state| {
+            let state = state.as_ref()?;
+            [
+                state.hold.deadline(),
+                state.touchpad.as_ref().and_then(|t| t.deadline()),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+        });
+        let wake = if rest_until.is_some() {
+            QUEUE_STATUS_FLAGS(QS_ALLINPUT.0 & !QS_RAWINPUT.0)
+        } else {
+            QS_ALLINPUT
+        };
+        let timeout = due.into_iter().chain(rest_until).min();
+        let timeout = timeout.map_or(INFINITE, |due| {
             let left = due.saturating_duration_since(Instant::now());
             // Rounded up, so that the wait does not end just short of it.
             u32::try_from(left.as_millis() + 1).unwrap_or(INFINITE)
         });
         // SAFETY: no handles; messages and hook calls end the wait.
-        let woke =
-            unsafe { MsgWaitForMultipleObjectsEx(None, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        let woke = unsafe { MsgWaitForMultipleObjectsEx(None, timeout, wake, MWMO_INPUTAVAILABLE) };
         if woke == WAIT_FAILED {
             log::error!("input thread: {}", io::Error::last_os_error());
             break;
@@ -639,6 +777,26 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
                         if let Some(state) = state.borrow_mut().as_mut() {
                             match update {
                                 Message::Table(table) => state.table = table,
+                                Message::Escape(taken) => state.escape = taken,
+                                Message::Gestures(wanted) => {
+                                    state.touchpad = None;
+                                    if let (Some((settings, finger)), Some(window)) =
+                                        (wanted, state.window)
+                                    {
+                                        state.touchpad =
+                                            Some(Box::new(Touchpad::new(window, settings, finger)));
+                                    }
+                                }
+                                #[cfg(any(debug_assertions, feature = "bench"))]
+                                Message::Frame(frame) => {
+                                    let sink = &state.sink;
+                                    if let Some(pad) = state.touchpad.as_mut() {
+                                        let tuning = pad.test_tuning();
+                                        pad.frame(&frame, &tuning, &mut |swipe| {
+                                            sink(Fired::Swipe(swipe));
+                                        });
+                                    }
+                                }
                                 Message::Unhook => {
                                     // SAFETY: our own hook.
                                     let _ = unsafe { UnhookWindowsHookEx(state.hook) };
@@ -653,6 +811,25 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             // SAFETY: dispatching the message just received.
             unsafe { DispatchMessageW(&message) };
         }
+        let rest = STATE.with_borrow_mut(|state| state.as_mut()?.touchpad.as_mut()?.take_rest());
+        let now = Instant::now();
+        rest_until = match (rest, rest_until) {
+            // A hook call or a message ended the wait early: it goes on.
+            (Some(true), Some(until)) if until > now => Some(until),
+            (Some(true), _) => Some(now + REST),
+            (None, Some(until)) if until > now => Some(until),
+            _ => None,
+        };
+        STATE.with_borrow_mut(|state| {
+            let Some(state) = state.as_mut() else { return };
+            let lost = state
+                .touchpad
+                .as_mut()
+                .and_then(|t| t.expire(Instant::now()));
+            if let Some(swipe) = lost {
+                (state.sink)(Fired::Swipe(swipe));
+            }
+        });
         let on_win = STATE.with_borrow_mut(|state| state.as_mut().is_some_and(State::run_hold));
         if on_win {
             // Or the Windows key's release would open Start.
@@ -710,6 +887,22 @@ impl Input {
 
     pub fn set_table(&self, table: Table) {
         self.send(Message::Table(table));
+    }
+
+    /// Whether `Esc` closes the overview rather than reaching the app (T48).
+    pub fn take_escape(&self, taken: bool) {
+        self.send(Message::Escape(taken));
+    }
+
+    /// Reads touchpad swipes with these settings, or stops reading them.
+    pub fn set_gestures(&self, wanted: Option<(touchpad::Settings, Finger)>) {
+        self.send(Message::Gestures(wanted));
+    }
+
+    /// Takes a made-up frame as if the touchpad had sent it.
+    #[cfg(any(debug_assertions, feature = "bench"))]
+    pub fn inject_frame(&self, frame: Frame) {
+        self.send(Message::Frame(frame));
     }
 
     pub fn remove_hook_for_testing(&self) {

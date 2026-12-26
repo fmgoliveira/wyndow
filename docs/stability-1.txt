@@ -35,6 +35,8 @@ command set-animation proxy
 command set-floating
 command set-floating --centered
 command set-floating --centered false
+command set-sticky
+command set-sticky --off
 command set-tiling
 command settle --ms 200
 command settle --ms 200 --enforce 2000
@@ -50,6 +52,7 @@ command toggle-layout tree
 command toggle-minimized
 command toggle-overview
 command toggle-scratchpad --name term
+command toggle-sticky
 command toggle-tiling
 command toggle-tiling-direction
 command wm-cycle-focus
@@ -92,6 +95,7 @@ config gaps.outer_gap.top: null | number | string
 config gaps.outer_gap: null | object
 config gaps.scale_with_dpi: boolean
 config gaps: object
+config general.bind_workspaces: boolean
 config general.config_reload_commands: array
 config general.config_reload_commands[]: string
 config general.cursor_jump.enabled: boolean
@@ -108,6 +112,18 @@ config general.startup_commands: array
 config general.startup_commands[]: string
 config general.toggle_workspace_on_refocus: boolean
 config general: object
+config gestures.enabled: boolean
+config gestures.natural: boolean
+config gestures.overview.enabled: boolean | null
+config gestures.overview.fingers: integer | null
+config gestures.overview: object
+config gestures.scroll.enabled: boolean | null
+config gestures.scroll.fingers: integer | null
+config gestures.scroll: object
+config gestures.workspace_switch.enabled: boolean | null
+config gestures.workspace_switch.fingers: integer | null
+config gestures.workspace_switch: object
+config gestures: object
 config ipc.glazewm_compat: boolean
 config ipc.pipe: boolean
 config ipc: object
@@ -127,6 +143,7 @@ config overlays.resize_guide: boolean
 config overlays.scroll_previews: boolean
 config overlays.toasts: "all" | "errors" | "none"
 config overlays.workspace_preview.blur: boolean
+config overlays.workspace_preview.interactive: boolean
 config overlays.workspace_preview: object
 config overlays: object
 config perf.device_idle_release: null | number | string
@@ -204,7 +221,8 @@ config window_rules[].match[].window_title: null | object
 config window_rules[].match[]: object
 config window_rules[]: object
 config workspaces: array
-config workspaces[].bind_to_monitor: integer | null
+config workspaces[].bind_to_monitor: array | integer | null | string
+config workspaces[].bind_to_monitor[]: integer | string
 config workspaces[].display_name: null | string
 config workspaces[].keep_alive: boolean
 config workspaces[].layout: "scroll" | "tree"

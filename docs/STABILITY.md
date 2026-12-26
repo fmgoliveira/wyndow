@@ -1,6 +1,6 @@
 # The 1.x promise
 
-From 1.0.0, what you build on Wyndow keeps working until 2.0.
+From 1.1.0, the first stable release, what you build on Wyndow keeps working until 2.0. Wyndow is a personal project: this is an intention, not a warranty.
 
 ## Will not break in 1.x
 

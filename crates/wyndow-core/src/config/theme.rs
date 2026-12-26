@@ -13,7 +13,7 @@ use crate::geom::Length;
 const TOKENS: &str = include_str!("../../../../docs/design/tokens.yaml");
 
 /// Event names of the `events` section, in a fixed order.
-pub const EVENTS: [&str; 11] = [
+pub const EVENTS: [&str; 12] = [
     "window_open",
     "window_close",
     "window_move",
@@ -25,6 +25,7 @@ pub const EVENTS: [&str; 11] = [
     "focus_border",
     "overview_open",
     "overview_close",
+    "gesture_settle",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +40,20 @@ pub struct EventAnim {
     /// Scale and opacity at the start (open) or end (close).
     pub from: Option<(f32, f32)>,
     pub to: Option<(f32, f32)>,
+}
+
+/// The `gesture.*` tokens. Shares are 0..=1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureTokens {
+    pub lock: f32,
+    pub step: f32,
+    pub commit: f32,
+    /// Steps a second.
+    pub flick: f32,
+    pub speed_window: Duration,
+    pub give: f32,
+    pub catch_up: Duration,
+    pub lost: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +99,7 @@ pub struct Theme {
     /// Between the previewed windows.
     pub preview_spacing: Length,
     pub preview_corners: raw::CornerStyle,
+    pub gesture: GestureTokens,
     pub text_family: String,
     pub text_size: Length,
     pub spring_rest_px: f32,
@@ -530,6 +546,18 @@ pub(super) fn build(
         resize_guide: read.length("overlay.resize_guide"),
         pill_height: read.length("overlay.pill_height"),
         toast_timeout: read.duration("overlay.toast_timeout"),
+        gesture: GestureTokens {
+            lock: read.fraction("gesture.lock"),
+            step: read.fraction("gesture.step"),
+            commit: read.fraction("gesture.commit"),
+            flick: read.read("gesture.flick", "a number above 0", 1.0, |value| {
+                value.as_f64().filter(|n| *n > 0.0).map(|n| n as f32)
+            }),
+            speed_window: read.duration("gesture.speed_window"),
+            give: read.fraction("gesture.give"),
+            catch_up: read.duration("gesture.catch_up"),
+            lost: read.duration("gesture.lost"),
+        },
         scroll_preview_scrim: read.color("overlay.scroll_preview_scrim"),
         preview_backdrop: read.color("overlay.preview_backdrop"),
         preview_row: read.length("overlay.preview_row"),

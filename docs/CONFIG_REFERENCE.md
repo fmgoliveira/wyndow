@@ -53,6 +53,7 @@ Value syntaxes used below:
 | `show_all_in_taskbar` | `false` | `true` keeps the taskbar buttons of hidden windows |
 | `hold_duration_ms` | `300` | How long a `..` binding is held when it names no duration |
 | `restore_workspaces` | `true` | After any restart, windows that are still open go back to their workspaces |
+| `bind_workspaces` | `true` | `false` ignores every [`bind_to_monitor`](#binding-to-monitors) |
 
 With `restore_workspaces`, each monitor shows the workspace it showed before, with the layout kind `toggle-layout` gave it (otherwise the config's), and tiles return in the same order. Split directions, ratios, stacked columns and column widths are not kept. Floating windows stay where they are, and scratchpad windows go back into their scratchpad. `false` turns this off and clears what was recorded.
 
@@ -144,7 +145,7 @@ A list. With none, each monitor gets a numbered one.
 |---|---|---|
 | `name` | required | What commands and keybindings call it. Names must differ |
 | `display_name` | none | What a bar shows instead |
-| `bind_to_monitor` | none | Monitor number, counted from `0`, left to right then top to bottom |
+| `bind_to_monitor` | none | The monitor it belongs on: see [below](#binding-to-monitors) |
 | `keep_alive` | `false` | Keep it when it is empty |
 | `layout` | `tree` | `tree`: new windows split the tile under the cursor. `scroll`: a scrolling strip of columns |
 | `scroll.column_width` | `50%` | Width of a new column, `10%` to `100%` |
@@ -163,6 +164,29 @@ workspaces:
 ```
 
 In a scrolling workspace a column that is partly off screen shows as a dimmed preview, and clicking it scrolls to it.
+
+### Binding to monitors
+
+`bind_to_monitor` takes a number, a name, or a list of these in order of preference. The first that is connected wins; if none is, the workspace counts as unbound.
+
+| Value | The monitor |
+|---|---|
+| `0`, `1`, … | By position, counted left to right, then top to bottom, as in GlazeWM. Docking or moving a screen changes these |
+| `"DELL U2723QE"` | By the name Windows' display settings show, ignoring case |
+| `"DELL U2723QE#2"` | The second of that name, from the left |
+| `"id:DEL41C5"` | Part of its device path, which holds the model and the connection |
+| `internal` | A laptop's own screen |
+| `primary` | The main display |
+
+`wyndow query monitors` shows each monitor's `name`, `id` and `internal`. A device path has backslashes, so quote an `id:` value with single quotes.
+
+```yaml
+workspaces:
+  - name: "1"
+    bind_to_monitor: ["DELL U2723QE", internal]
+```
+
+Whenever a monitor connects or disconnects, each open bound workspace goes to its best connected match, and to the primary only if none matches. When a monitor only disconnects, a number moves no workspace off a monitor that is still there, although the positions are counted anew. Rearranging screens or changing the main one moves nothing. A workspace moved by hand with `move-workspace` stays until monitors next connect or disconnect. Reloading the config moves no open workspace.
 
 ## `window_rules`
 
@@ -185,9 +209,11 @@ window_rules:
   - commands: [ignore]
     match:
       - window_process: { equals: zebar }
-      - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
       - window_process: { equals: EXCEL }
         window_class: { not_regex: XLMAIN }
+  - commands: ["set-floating", "set-sticky"]
+    match:
+      - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
   - commands: ["toggle-floating --centered"]
     match:
       - window_title: { includes: Calculator }
@@ -196,13 +222,56 @@ window_rules:
       - window_process: { equals: mpv }
 ```
 
+## Sticky windows
+
+A sticky window is a floating window shown on whichever workspace its monitor displays. It stays on its monitor, and does not move or animate when the workspace changes. Neither command has a default binding.
+
+- `set-sticky` on a tiled window floats it first. On a fullscreen or minimized window it applies once the window floats again. A scratchpad window cannot be sticky.
+- `set-sticky --off` leaves the window floating. `toggle-tiling`, `set-tiling`, `toggle-floating` back to a tile, `move --workspace` and `move --scratchpad` end the stickiness too. `move --direction` to another monitor keeps it, on that monitor.
+- After a workspace change the new workspace's window has the focus, not the sticky one, unless there is no other.
+- A workspace holding only a sticky window counts as empty.
+- In the overview it is shown on the displayed workspace only. A click on it focuses it. Dragged onto another workspace it moves there and is no longer sticky; let go on its own workspace, nothing changes.
+- It is always on top, whatever `state_defaults.floating.shown_on_top` says, or the next tile to get the focus would cover it. When it stops being sticky, and when Wyndow exits or is killed, it gets back the place it had; a window that was top-most by itself, such as a browser's picture-in-picture, stays so.
+- It stays sticky after a restart (`general.restore_workspaces`).
+
+## Touchpad swipes
+
+To have the content follow your fingers, see [`gestures`](#gestures). Without it, Windows can turn a three- or four-finger swipe into a keyboard shortcut, and a shortcut can be a Wyndow binding. It is one step per swipe: nothing follows the fingers.
+
+1. In Windows Settings, open Bluetooth & devices, Touchpad, then Advanced gestures.
+2. For each swipe, choose Custom shortcut, record the keys and stop recording.
+3. Bind the same keys in Wyndow. Keys without the Windows key are used here, so that Windows does not act on them while you record.
+
+| Three-finger swipe | Record | Command |
+|---|---|---|
+| Up | `ctrl+alt+shift+up` | `focus --next-workspace` |
+| Down | `ctrl+alt+shift+down` | `focus --prev-workspace` |
+| Left | `ctrl+alt+shift+left` | `focus --direction right` |
+| Right | `ctrl+alt+shift+right` | `focus --direction left` |
+
+Four-finger swipe up can be `ctrl+alt+shift+o` with `toggle-overview`.
+
+```yaml
+keybindings:
+  - commands: ["focus --next-workspace"]
+    bindings: ["ctrl+alt+shift+up"]
+  - commands: ["focus --prev-workspace"]
+    bindings: ["ctrl+alt+shift+down"]
+  - commands: ["focus --direction right"]
+    bindings: ["ctrl+alt+shift+left"]
+  - commands: ["focus --direction left"]
+    bindings: ["ctrl+alt+shift+right"]
+  - commands: ["toggle-overview"]
+    bindings: ["ctrl+alt+shift+o"]
+```
+
 ## `keybindings`
 
 A list. There are no built-in bindings.
 
 A binding that ends in `..` is a hold: the modifiers before it, held alone. `lwin..300` is the left Windows key for 300 ms; `lwin..` takes `general.hold_duration_ms`. Only modifiers can be held, up to 10000 ms. Any other key or the wheel pressed first cancels it. Its commands run once; an overview a hold opened closes when a held key is let go.
 
-`toggle-overview` shows or closes the workspace overview of the monitor under the cursor. On a chord it stays until the command runs again.
+`toggle-overview` shows or closes the workspace overview of the monitor under the cursor. On a chord it stays until the command runs again. A click on a workspace or a window goes there, a window can be dragged to another workspace or beside another window, and `Esc` closes it (`overlays.workspace_preview.interactive`).
 
 ```yaml
 keybindings:
@@ -274,6 +343,7 @@ Used in `keybindings`, `window_rules`, the `*_commands` lists, and from the comm
 | `resize --width <±n%\|±npx>`, `--height <...>` | Resize the window, or its column in a strip |
 | `toggle-floating [--centered]`, `set-floating [--centered]` | Float |
 | `toggle-tiling`, `set-tiling` | Tile |
+| `toggle-sticky`, `set-sticky [--off]` | Keep a window on screen across workspaces; see [sticky windows](#sticky-windows) |
 | `toggle-fullscreen`, `toggle-minimized` | |
 | `close` | Close the window |
 | `toggle-tiling-direction` | Choose where the next window splits the focused one |
@@ -359,7 +429,7 @@ overlays:
 | `enabled` | Windows' "Animation effects" setting | |
 | `events.<event>` | see below | Overrides for one event |
 
-Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspace_switch`, `scroll`, `scratchpad_in`, `scratchpad_out`, `focus_border`, `overview_open`, `overview_close`.
+Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspace_switch`, `scroll`, `scratchpad_in`, `scratchpad_out`, `focus_border`, `overview_open`, `overview_close`, `gesture_settle`.
 
 | Event key | Meaning |
 |---|---|
@@ -430,6 +500,29 @@ theme:
   duration.fast: 100ms
 ```
 
+## `gestures`
+
+Touchpad swipes that the content follows. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
+
+```yaml
+gestures:
+  enabled: true
+  workspace_switch: { enabled: true, fingers: 3 }   # up and down
+  scroll: { enabled: true, fingers: 3 }             # left and right, on a scrolling workspace
+  overview: { enabled: true, fingers: 4 }           # up opens, down closes
+  natural: true
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Read the touchpad for swipes |
+| `workspace_switch.enabled`, `.fingers` | `true`, `3` | Swipe up or down to change workspace, in config order, without wrapping round |
+| `scroll.enabled`, `.fingers` | `true`, `3` | Swipe left or right to move along a scrolling workspace: the strip follows the fingers, a quarter of the touchpad for one screen width, and lands on a column, which gets the focus |
+| `overview.enabled`, `.fingers` | `true`, `4` | Swipe up for the overview, down to close it. It zooms with the fingers |
+| `natural` | `true` | The content moves with the fingers. `false` reverses `workspace_switch` and `scroll` |
+
+`fingers` is 3 or 4. `workspace_switch` and `overview` cannot use the same number. Turn Windows' own swipes for that number off first: Settings, Bluetooth & devices, Touchpad, set the swipes to Nothing. Wyndow says so if they are on, and does not change the setting.
+
 ## `ipc`
 
 | Key | Default | Meaning |
@@ -473,5 +566,6 @@ keybindings:
 | Key | Default | Meaning |
 |---|---|---|
 | `blur` | `true` | What is behind shows through the backdrop, blurred. Windows draws it plain when its transparency effects are off |
+| `interactive` | `true` | A click on a workspace or a window goes there; a window can be dragged to another workspace or onto a window to split its tile; `Esc` closes the overview. `false`: clicks do nothing and `Esc` goes to the app |
 
 Its look is set by `theme:` tokens `overlay.preview_backdrop` (`#101114@55%`), `overlay.preview_spacing` (`8px`), `overlay.preview_corners` (`rounded`), `overlay.preview_row` (`28%`), `overlay.preview_gap` (`24px`), `overlay.preview_edge` (`3px`) and `color.accent`, `color.surface`.

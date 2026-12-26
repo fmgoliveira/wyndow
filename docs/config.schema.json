@@ -251,6 +251,11 @@
     },
     "General": {
       "properties": {
+        "bind_workspaces": {
+          "default": true,
+          "description": "`false` ignores every `bind_to_monitor` (D60).",
+          "type": "boolean"
+        },
         "config_reload_commands": {
           "default": [],
           "items": {
@@ -301,6 +306,57 @@
         "toggle_workspace_on_refocus": {
           "default": true,
           "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Gesture": {
+      "properties": {
+        "enabled": {
+          "default": null,
+          "description": "Default `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fingers": {
+          "default": null,
+          "description": "3 or 4. Default 3, and 4 for the overview.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Gestures": {
+      "description": "Touchpad swipes that the content follows (T52). Off by default.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "natural": {
+          "default": true,
+          "description": "The content moves with the fingers. `false` reverses `workspace_switch`\nand `scroll`.",
+          "type": "boolean"
+        },
+        "overview": {
+          "$ref": "#/$defs/Gesture",
+          "description": "Up opens the overview, down closes it."
+        },
+        "scroll": {
+          "$ref": "#/$defs/Gesture",
+          "description": "Left and right, on a scrolling workspace."
+        },
+        "workspace_switch": {
+          "$ref": "#/$defs/Gesture",
+          "description": "Up and down."
         }
       },
       "type": "object"
@@ -442,6 +498,31 @@
         }
       },
       "type": "object"
+    },
+    "MonitorBinding": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MonitorKey"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/MonitorKey"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "MonitorKey": {
+      "anyOf": [
+        {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
     },
     "OuterGap": {
       "properties": {
@@ -832,13 +913,15 @@
     "Workspace": {
       "properties": {
         "bind_to_monitor": {
-          "default": null,
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MonitorBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A position counted from 0, left to right; a monitor's name (`NAME#2` is\nthe second of two), `id:<part of its device path>`, `internal` or\n`primary`; or a list of these, the first one connected winning."
         },
         "display_name": {
           "default": null,
@@ -880,6 +963,11 @@
           "default": true,
           "description": "What is behind shows through the backdrop, blurred.",
           "type": "boolean"
+        },
+        "interactive": {
+          "default": true,
+          "description": "A click on a workspace or a window goes there, and a window can be\ndragged to another workspace.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -901,6 +989,9 @@
     },
     "general": {
       "$ref": "#/$defs/General"
+    },
+    "gestures": {
+      "$ref": "#/$defs/Gestures"
     },
     "ipc": {
       "$ref": "#/$defs/Ipc"

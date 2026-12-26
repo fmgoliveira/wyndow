@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use wyndow_core::geom::{Point, Rect};
+use wyndow_platform::shell;
 use wyndow_platform::trace::{Kind, ticks};
 use wyndow_platform::window::{self, Hwnd};
 
-use crate::screen::{Curtain, Picture, click, drag, raise, work_area};
+use crate::restart::picture;
+use crate::screen::{Curtain, Picture, click, drag, point_at, raise, work_area};
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Pipe, Wm, milliseconds, open_windows, system};
 
@@ -102,6 +104,25 @@ fn opened(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<Vec<Hwnd>, St
     Ok(all)
 }
 
+/// The windows of `query windows` that are cloaked though wholly inside the
+/// work area, or shown though not; empty when there are none.
+fn shown_wrongly(wm: &Wm) -> Result<String, String> {
+    let output = Command::new(&wm.exe)
+        .args(["query", "windows"])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let reply: Value = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let area = work_area()?;
+    let windows = reply["data"]["windows"].as_array().ok_or("no windows")?;
+    let wrong = windows.iter().filter(|w| {
+        let number = |key: &str| w[key].as_i64().unwrap_or(i64::MIN / 2);
+        let (x, width) = (number("x"), number("width"));
+        let whole = x >= i64::from(area.x) && x + width <= i64::from(area.x + area.w);
+        crate::is_hidden(Hwnd(number("handle") as isize)) == whole
+    });
+    Ok(wrong.map(|w| w.to_string()).collect::<Vec<_>>().join(" "))
+}
+
 /// The harness's config with animations on and one scrolling workspace.
 /// Both workspaces: the primary monitor may not be the first one.
 fn scrolling() -> String {
@@ -136,7 +157,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
     );
     let hidden = windows
         .iter()
-        .filter(|hwnd| window::is_cloaked(**hwnd))
+        .filter(|hwnd| crate::is_hidden(**hwnd))
         .count();
     println!("  4 columns of 40 %: {hidden} hidden");
     failures.check("columns out of view are hidden", hidden >= 1);
@@ -160,7 +181,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
         click(rect.center())?;
         let scrolled = within(1500, || {
             let now = window::foreground();
-            now != before && windows.contains(&now) && !window::is_cloaked(now)
+            now != before && windows.contains(&now) && !crate::is_hidden(now)
         });
         pause(600);
         shot("scroll-after-preview-click")?;
@@ -185,15 +206,33 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
         "the focused window is in view after scrolling",
         within(1000, || {
             let focused = window::foreground();
-            windows.contains(&focused) && !window::is_cloaked(focused)
+            windows.contains(&focused) && !crate::is_hidden(focused)
         }),
     );
+
+    // Focus jumps between far columns, as with Alt+Tab: the columns that
+    // cross from one side to the other unseen stay hidden.
+    let mut all = windows.clone();
+    all.extend(opened(&test, &mut wm, 4)?);
+    pause(2800);
+    for target in [all[0], all[7], all[0]] {
+        shell::focus(target);
+        pause(2800);
+        let wrong = shown_wrongly(&wm)?;
+        if !wrong.is_empty() {
+            println!("  {wrong}");
+        }
+        failures.check(
+            "after a jump only the columns wholly in view are shown",
+            window::foreground() == target && wrong.is_empty(),
+        );
+    }
 
     wm.command("toggle-layout tree")?;
     pause(2800);
     failures.check(
         "back in the tree every window shows and no preview is left",
-        windows.iter().all(|hwnd| !window::is_cloaked(*hwnd))
+        windows.iter().all(|hwnd| !crate::is_hidden(*hwnd))
             && own(&wm, "wyndow.preview").is_empty(),
     );
     Ok(())
@@ -217,7 +256,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(600);
     failures.check(
         "a window moved to a scratchpad is hidden",
-        window::is_cloaked(focused),
+        crate::is_hidden(focused),
     );
 
     wm.command("toggle-scratchpad --name term")?;
@@ -229,7 +268,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     println!("  scratchpad window at {shown:?} of {area:?}");
     failures.check(
         "the scratchpad shows centred at 70 %",
-        !window::is_cloaked(focused)
+        !crate::is_hidden(focused)
             && (shown.w - area.w * 7 / 10).abs() <= 8
             && (shown.center().x - area.center().x).abs() <= 8,
     );
@@ -239,7 +278,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(800);
     failures.check(
         "toggled again it is hidden, backdrop gone",
-        window::is_cloaked(focused) && own(&wm, "wyndow.preview").is_empty(),
+        crate::is_hidden(focused) && own(&wm, "wyndow.preview").is_empty(),
     );
 
     // Warm: the Animator and its devices are already there.
@@ -270,7 +309,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(600);
     failures.check(
         "asking for the workspace behind hides it",
-        window::is_cloaked(focused),
+        crate::is_hidden(focused),
     );
 
     wm.command("toggle-scratchpad --name term")?;
@@ -285,7 +324,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(500);
     failures.check(
         "a kill with a scratchpad shown leaves every window visible",
-        recovered && windows.iter().all(|hwnd| !window::is_cloaked(*hwnd)),
+        recovered && windows.iter().all(|hwnd| !crate::is_hidden(*hwnd)),
     );
     Ok(times.get(times.len() / 2).copied().unwrap_or(f64::INFINITY))
 }
@@ -609,6 +648,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     overlays(&mut failures)?;
     dragging(&mut failures)?;
     beside(&mut failures)?;
+    let (drag_cpu, open_cpu) = overview(&mut failures)?;
     Ok(vec![
         Check {
             name: "M5 behaviour checks failed",
@@ -622,5 +662,200 @@ pub fn run() -> Result<Vec<Check>, String> {
             budget: 16.0,
             unit: "ms",
         },
+        Check {
+            name: "overview drag, CPU of one core",
+            value: drag_cpu,
+            budget: 3.0,
+            unit: "%",
+        },
+        Check {
+            name: "overview open and the mouse still, CPU of one core",
+            value: open_cpu,
+            budget: 0.5,
+            unit: "%",
+        },
     ])
+}
+
+/// The overview's thumbnail windows, top to bottom and left to right: those of
+/// its windows that hold no other.
+fn thumbnails(wm: &Wm) -> Result<Vec<Rect>, String> {
+    let area = work_area()?;
+    let panes: Vec<Rect> = own(wm, "wyndow.overview")
+        .into_iter()
+        .map(|(_, rect)| rect)
+        .filter(|rect| (rect.w, rect.h) != (area.w, area.h))
+        .collect();
+    let holds = |outer: &Rect, inner: &Rect| {
+        outer != inner
+            && outer.x <= inner.x
+            && outer.y <= inner.y
+            && outer.right() >= inner.right()
+            && outer.bottom() >= inner.bottom()
+    };
+    let mut leaves: Vec<Rect> = panes
+        .iter()
+        .filter(|pane| !panes.iter().any(|other| holds(pane, other)))
+        .copied()
+        .collect();
+    leaves.sort_by_key(|rect| (rect.y, rect.x));
+    Ok(leaves)
+}
+
+fn cpu_100ns(wm: &Wm) -> Result<u64, String> {
+    Ok(system::process(wm.child.id())
+        .ok_or("wyndow is gone")?
+        .cpu_100ns)
+}
+
+/// Percent of one core used over `run`.
+fn cpu(wm: &Wm, run: impl FnOnce()) -> Result<f64, String> {
+    let (before, started) = (cpu_100ns(wm)?, Instant::now());
+    let from = system::cycles(&wm.child).ok_or("wyndow is gone")?;
+    run();
+    let to = system::cycles(&wm.child).ok_or("wyndow is gone")?;
+    let ticks = (cpu_100ns(wm)? - before) as f64 / 1e7 / started.elapsed().as_secs_f64();
+    let cpu = (to.0 - from.0) as f64 / (to.1 - from.1) as f64 * 100.0;
+    println!(
+        "  CPU by clock ticks: {:.3} %, by cycles: {cpu:.3} %",
+        ticks * 100.0
+    );
+    Ok(cpu)
+}
+
+/// The names of the shown and of the focused workspace, and of the one each
+/// window is on.
+fn places(wm: &Wm) -> Result<(String, Vec<(String, i64)>), String> {
+    let picture = picture(wm)?;
+    let focused = picture
+        .iter()
+        .find(|(_, _, focused, ..)| *focused)
+        .map(|(name, ..)| name.clone())
+        .unwrap_or_default();
+    let windows = picture
+        .iter()
+        .flat_map(|(name, .., windows)| windows.iter().map(|(hwnd, _)| (name.clone(), *hwnd)))
+        .collect();
+    Ok((focused, windows))
+}
+
+fn on(windows: &[(String, i64)], name: &str) -> usize {
+    windows.iter().filter(|(of, _)| of == name).count()
+}
+
+/// T48: a drag and clicks on the overview with the mouse, checked over the
+/// pipe. Returns the CPU used while dragging and while nothing moves.
+fn overview(failures: &mut Failures) -> Result<(f64, f64), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start_with(&CONFIG.replace(
+        "animations: { enabled: false }",
+        "animations: { enabled: true }",
+    ))?;
+    let area = work_area()?;
+    let backdrop = Point {
+        x: area.x + 5,
+        y: area.y + 5,
+    };
+    click(Point {
+        x: area.right() - 5,
+        y: area.y + area.h / 2,
+    })?;
+    opened(&test, &mut wm, 3)?;
+    wm.command("move --workspace 2")?;
+    pause(500);
+    let toggle = |wm: &Wm| -> Result<(), String> {
+        wm.command("toggle-overview")?;
+        pause(900);
+        Ok(())
+    };
+
+    toggle(&wm)?;
+    shot("overview-interactive")?;
+    let tiles = thumbnails(&wm)?;
+    println!("  thumbnails: {tiles:?}");
+    if tiles.len() != 3 {
+        failures.check("the overview shows three windows", false);
+        return Ok((f64::NAN, f64::NAN));
+    }
+    point_at(backdrop)?;
+    pause(500);
+    let open_cpu = cpu(&wm, || pause(5000))?;
+
+    // Workspace 1's first window, onto the left of the one on workspace 2.
+    let from = tiles[0].center();
+    let to = Point {
+        x: tiles[2].x + tiles[2].w / 8,
+        y: tiles[2].center().y,
+    };
+    let mut carried = Vec::new();
+    let mut indicated = false;
+    let mut drag_cpu = Ok(f64::NAN);
+    drag(from, to, || {
+        let _ = shot("overview-dragging");
+        carried = own(&wm, "wyndow.overview");
+        indicated = !own(&wm, "wyndow.sign").is_empty();
+        // Five seconds of a mouse at 125 Hz over both cards.
+        drag_cpu = cpu(&wm, || {
+            for step in 0..625 {
+                let at = if step / 100 % 2 == 0 { to } else { from };
+                let _ = point_at(Point {
+                    x: at.x + step % 40,
+                    y: at.y + step % 10,
+                });
+                pause(8);
+            }
+        });
+        let _ = point_at(to);
+        pause(100);
+    })?;
+    pause(800);
+    shot("overview-dropped")?;
+    failures.check(
+        "a dragged window follows the cursor",
+        carried
+            .iter()
+            .any(|(_, rect)| rect.contains(to) && rect.w == tiles[0].w),
+    );
+    failures.check("a drag shows where the window would land", indicated);
+    failures.check(
+        "the preview goes on release",
+        own(&wm, "wyndow.sign").is_empty(),
+    );
+    let (focused, windows) = places(&wm)?;
+    println!("  after the drop: focus {focused}, {windows:?}");
+    failures.check(
+        "the drop moves the window and the focus stays",
+        focused == "1" && on(&windows, "1") == 1 && on(&windows, "2") == 2,
+    );
+    failures.check(
+        "the overview stays open after a drop",
+        thumbnails(&wm)?.len() == 3,
+    );
+
+    // A click on a window of workspace 2 goes to it.
+    let tiles = thumbnails(&wm)?;
+    if let Some(&tile) = tiles.last() {
+        click(tile.center())?;
+        pause(900);
+    }
+    let (focused, _) = places(&wm)?;
+    failures.check(
+        "a click on a window goes to its workspace",
+        focused == "2" && own(&wm, "wyndow.overview").is_empty(),
+    );
+
+    toggle(&wm)?;
+    system::chord(&[0x1b])?;
+    pause(900);
+    failures.check("Esc closes it", own(&wm, "wyndow.overview").is_empty());
+
+    toggle(&wm)?;
+    click(backdrop)?;
+    pause(900);
+    failures.check(
+        "a click beside every card closes it",
+        own(&wm, "wyndow.overview").is_empty() && places(&wm)?.0 == "2",
+    );
+    Ok((drag_cpu?, open_cpu))
 }

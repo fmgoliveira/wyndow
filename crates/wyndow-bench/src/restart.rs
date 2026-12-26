@@ -5,16 +5,16 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
-use wyndow_platform::window::{self, Hwnd};
+use wyndow_platform::window::Hwnd;
 
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Wm, open_windows};
 
 /// Per workspace: whether it is shown and focused, its layout, and its windows
 /// with their states.
-type Picture = BTreeSet<(String, bool, bool, String, BTreeSet<(i64, String)>)>;
+pub(crate) type Picture = BTreeSet<(String, bool, bool, String, BTreeSet<(i64, String)>)>;
 
-fn picture(wm: &Wm) -> Result<Picture, String> {
+pub(crate) fn picture(wm: &Wm) -> Result<Picture, String> {
     let output = Command::new(&wm.exe)
         .args(["query", "workspaces"])
         .output()
@@ -53,7 +53,7 @@ fn cloaked(picture: &Picture) -> usize {
         .iter()
         .filter(|(_, displayed, ..)| *displayed)
         .flat_map(|(.., windows)| windows)
-        .filter(|(handle, _)| window::is_cloaked(Hwnd(*handle as isize)))
+        .filter(|(handle, _)| crate::is_hidden(Hwnd(*handle as isize)))
         .count()
 }
 

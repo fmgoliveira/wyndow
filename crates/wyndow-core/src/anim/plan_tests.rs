@@ -14,6 +14,9 @@ fn model_on(yaml: &str, width: i32, height: i32) -> Model {
     let config = Arc::new(crate::config::load(&yaml).unwrap().config);
     let monitor = MonitorInfo {
         device: "\\\\.\\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(0, 0, width, height),
         work_area: Rect::new(0, 0, width, height - 40),
         dpi: 96,
@@ -289,6 +292,9 @@ fn a_scroll_slides_columns_out_and_in_on_their_own_monitor() {
     let config = Arc::new(crate::config::load(yaml).unwrap().config);
     let monitor = MonitorInfo {
         device: "\\\\.\\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(0, 0, 1920, 1080),
         work_area: AREA,
         dpi: 96,
@@ -361,6 +367,9 @@ animations: {events: {workspace_switch: {style: slide, axis: horizontal}}}")
     );
     let monitor = |index: i32| MonitorInfo {
         device: format!("\\\\.\\DISPLAY{}", index + 1),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(index * 1920, 0, 1920, 1080),
         work_area: Rect::new(index * 1920, 0, 1920, 1040),
         dpi: 96,
@@ -395,4 +404,68 @@ animations: {events: {workspace_switch: {style: slide, axis: horizontal}}}")
     let jobs = world.switch("1");
     assert_eq!(jobs[0].kind, Kind::SwitchIn);
     assert_eq!(jobs[0].clip, Some(right));
+}
+
+#[test]
+fn a_sticky_window_stands_still_above_a_switch() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.open(2);
+    let id = world.model.window_by_hwnd(Hwnd(2)).unwrap();
+    world.model.set_state(
+        id,
+        WindowState::Floating {
+            centered: true,
+            on_top: false,
+        },
+    );
+    world.model.set_sticky(id, true);
+    let before = shown(&world.model);
+    world.step(&before, &[]);
+    // Onto an empty workspace and back, where only the tiled window moves.
+    for name in ["2", "1"] {
+        let at = world.screen[&Hwnd(2)];
+        let jobs = world.switch(name);
+        let still: Vec<&AnimJob> = jobs.iter().filter(|job| job.kind == Kind::Stay).collect();
+        assert_eq!(still.len(), 1, "{jobs:?}");
+        assert_eq!(still[0].hwnd, Hwnd(2));
+        assert_eq!((still[0].from, still[0].to), (Pose::at(at), Pose::at(at)));
+        assert_eq!(jobs.last().map(|job| job.kind), Some(Kind::Stay));
+        assert!(jobs.iter().filter(|job| job.hwnd == Hwnd(2)).count() == 1);
+    }
+}
+
+/// A job ends by showing its window, unless it is a `SwitchOut`.
+#[test]
+fn a_column_that_stays_hidden_is_never_shown_by_a_job() {
+    let yaml = "workspaces: [{name: '1', layout: scroll}]\ngaps: {inner_gap: 0px}";
+    let config = Arc::new(crate::config::load(yaml).unwrap().config);
+    let monitor = MonitorInfo {
+        device: "\\\\.\\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
+        rect: Rect::new(0, 0, 1920, 1080),
+        work_area: AREA,
+        dpi: 96,
+        primary: true,
+    };
+    let mut world = World::new(Model::new(config, vec![monitor]));
+    for hwnd in 1..=6 {
+        world.open(hwnd);
+    }
+    // From one end to the other and back: columns cross from one side of the
+    // view to the other without being seen, and are placed anew.
+    for hwnd in [1, 6, 1, 3, 5, 2] {
+        let target = world.model.window_by_hwnd(Hwnd(hwnd)).unwrap();
+        let before = shown(&world.model);
+        world.model.focus_window(target);
+        for job in world.step(&before, &[]) {
+            let id = world.model.window_by_hwnd(job.hwnd).unwrap();
+            assert!(
+                !world.model.is_cloaked(id) || job.kind == Kind::SwitchOut,
+                "focus {hwnd}: {job:?}"
+            );
+        }
+    }
 }

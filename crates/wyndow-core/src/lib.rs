@@ -6,6 +6,7 @@ pub mod command;
 pub mod config;
 pub mod event;
 pub mod geom;
+pub mod gesture;
 pub mod ipc;
 pub mod keys;
 pub mod layout;

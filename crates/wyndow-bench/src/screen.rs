@@ -280,6 +280,12 @@ pub fn drag(from: Point, to: Point, held: impl FnOnce()) -> Result<(), String> {
     send(button(MOUSEEVENTF_LEFTUP))
 }
 
+/// Puts the cursor at a screen point, which the window under it is told.
+pub fn point_at(point: Point) -> Result<(), String> {
+    // SAFETY: plain call.
+    unsafe { SetCursorPos(point.x, point.y) }.map_err(|error| error.to_string())
+}
+
 /// Windows' "Show window contents while dragging".
 pub fn drags_full_windows() -> bool {
     let mut enabled = windows::core::BOOL(1);

@@ -283,9 +283,16 @@ impl Events {
                     let _ = picked.send(Message::Event(Event::Tray(action)));
                 });
                 let clicked = messages.clone();
-                previews.register(&mut registry, move |hwnd| {
-                    let _ = clicked.send(Message::Event(Event::PreviewClicked(hwnd)));
-                });
+                let pointed = messages.clone();
+                previews.register(
+                    &mut registry,
+                    move |hwnd| {
+                        let _ = clicked.send(Message::Event(Event::PreviewClicked(hwnd)));
+                    },
+                    move |pointer| {
+                        let _ = pointed.send(Message::Event(Event::Overview(pointer)));
+                    },
+                );
                 let fired = messages.clone();
                 timer.register(&mut registry, move || {
                     let _ = fired.send(Message::Event(Event::Timer));
@@ -468,6 +475,8 @@ fn run(options: Options) -> ExitCode {
                 }
                 Fired::Held(commands) => bound.try_send(Message::Held(commands.clone())),
                 Fired::Released => bound.try_send(Message::Released),
+                Fired::Escape => bound.try_send(Message::Escape),
+                Fired::Swipe(swipe) => bound.try_send(Message::Swipe(swipe)),
             };
         }),
     );

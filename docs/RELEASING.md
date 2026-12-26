@@ -2,7 +2,7 @@
 
 A release is an unsigned Inno Setup installer, built from `packaging/installer/wyndow.iss` (D39, D40). `.github/workflows/release.yml` builds it, tests it and publishes the GitHub release. It goes to [winget](https://github.com/microsoft/winget-pkgs) by hand, from the maintainer's PC.
 
-For 1.0.0, follow [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md): release candidates first.
+For 1.1.0, follow [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md): a release candidate first. The text above each release's generated notes is `.github/release-notes.md`.
 
 ## Once, before the first release
 
@@ -35,7 +35,7 @@ For 1.0.0, follow [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md): release candidat
 
 ## Release candidates
 
-A version with a `-`, such as `1.0.0-rc.1` with the tag `v1.0.0-rc.1`, is published as a pre-release and never becomes the latest release. It does not go to winget: stop after step 4.
+A version with a `-`, such as `1.1.0-rc.1` with the tag `v1.1.0-rc.1`, is published as a pre-release and never becomes the latest release. It does not go to winget: stop after step 4.
 
 ## Installer
 

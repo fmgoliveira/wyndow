@@ -177,6 +177,7 @@ pub fn window(model: &Model, id: WindowId) -> Value {
         "processName": &*window.process,
         "workspace": &*workspace.name,
         "state": state(window.state),
+        "sticky": window.sticky,
         "displayState": display,
         "hasFocus": focused,
         "x": rect.x,
@@ -246,6 +247,9 @@ fn monitor(model: &Model, id: MonitorId) -> Value {
     json!({
         "type": "monitor",
         "deviceName": &*monitor.device,
+        "name": &*monitor.name,
+        "id": &*monitor.id,
+        "internal": monitor.internal,
         "dpi": monitor.dpi,
         "primary": monitor.primary,
         "hasFocus": focused,
@@ -416,6 +420,9 @@ mod tests {
             Arc::new(config.config),
             vec![MonitorInfo {
                 device: r"\\.\DISPLAY1".into(),
+                name: String::new(),
+                id: String::new(),
+                internal: false,
                 rect: screen,
                 work_area: screen,
                 dpi: 96,

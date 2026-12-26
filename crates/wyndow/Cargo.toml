@@ -7,8 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Trace spans for `wyndow-bench`; not in release builds by default.
-bench = []
+# Trace spans and made-up touchpad frames for `wyndow-bench`; not in release
+# builds.
+bench = ["wyndow-platform/bench"]
 
 [dependencies]
 crossbeam-channel = "0.5"

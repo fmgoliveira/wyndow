@@ -14,7 +14,7 @@ pub const NO_ORDER: u16 = u16::MAX;
 pub struct SavedWorkspace {
     /// [`workspace_hash`] or [`scratchpad_hash`] of its name.
     pub name: u64,
-    /// [`hash`] of its monitor's device name.
+    /// [`hash`] of its monitor's device path, or of its device name.
     pub monitor: u64,
     pub displayed: bool,
     pub focused: bool,
@@ -36,6 +36,7 @@ pub struct SavedWindow {
     /// Its place among the tiles of its workspace.
     pub order: u16,
     pub floating: bool,
+    pub sticky: bool,
 }
 
 #[derive(Debug, Default)]
@@ -85,7 +86,7 @@ pub fn snapshot(model: &Model, out: &mut Session) {
         };
         out.workspaces.push(SavedWorkspace {
             name,
-            monitor: hash(&monitor.device),
+            monitor: hash(monitor.key()),
             displayed: !workspace.scratchpad && model.displayed(workspace.monitor) == Some(id),
             focused: id == focused,
             scroll: workspace.tiling.strip().is_some(),
@@ -104,6 +105,7 @@ pub fn snapshot(model: &Model, out: &mut Session) {
                 started: 0,
                 workspace: name,
                 order: order(&tiles, *window),
+                sticky: entry.sticky,
                 floating: matches!(
                     entry.state,
                     WindowState::Floating { .. }
@@ -138,6 +140,7 @@ pub struct Adoption {
     pub hwnd: Hwnd,
     pub workspace: WorkspaceId,
     pub floating: bool,
+    pub sticky: bool,
 }
 
 /// The recorded windows that are still the same ones, in the order to manage
@@ -157,6 +160,7 @@ pub fn adoptions(
                 hwnd: window.hwnd,
                 workspace: model.restored_workspace(window.workspace)?,
                 floating: window.floating,
+                sticky: window.sticky,
             };
             Some((window.workspace, window.order, adoption))
         })

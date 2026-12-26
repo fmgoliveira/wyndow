@@ -1,6 +1,7 @@
 //! What the platform tells Core. All small and `Copy`.
 
 use crate::model::Hwnd;
+use crate::preview::Pointer;
 
 /// What the tray menu asks of Core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub enum Event {
     CursorEntered(Hwnd),
     /// The edge preview of this window was clicked (D8).
     PreviewClicked(Hwnd),
+    /// The mouse on the workspace overview (T48).
+    Overview(Pointer),
     DisplayChanged,
     SettingChanged,
     Suspended,

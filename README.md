@@ -17,7 +17,10 @@
   <a href="#known-limitations">Known limitations</a>
 </p>
 
-Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to use as little memory and CPU as possible. It is young: read [Known limitations](#known-limitations) before relying on it.
+Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to use as little memory and CPU as possible.
+
+> [!IMPORTANT]
+> **Wyndow is a personal project.** Its releases are stable and meant for daily use, and [what you build on them keeps working within 1.x](docs/STABILITY.md). Still, it is made by one person for their own PC and tested mainly on one laptop. It comes as is, without warranty or guaranteed support: read [Known limitations](#known-limitations) before relying on it.
 
 https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
 
@@ -27,14 +30,17 @@ https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
 
 - **No layout modes.** A new window splits the tile under the cursor, Hyprland dwindle style.
 - **Drag to rearrange.** Drag a tiled window by its title bar to re-insert it somewhere else.
+- **Workspaces bound to monitors.** By position, by name (`"DELL U2723QE"`, `internal`, `primary`) or a list in order of preference, so docking does not scramble them.
 - **Scrolling workspaces.** Any workspace can switch to a strip of columns, and each monitor scrolls on its own.
 - **Scratchpads**, floating and ignore rules, presel, equalize and rotate.
+- **Sticky windows.** A video or a timer can stay on screen across workspaces (`toggle-sticky`).
 
 ### Workspaces
 
 - **Vertical, as in niri.** A later workspace comes in from below. The earlier one sinks back behind it, shrunk and shadowed.
 - **Overview.** Hold `Win` to see the monitor's workspaces stacked, live, over a blurred background. It zooms out of the current one and back.
 - **Mouse wheel bindings**, for example `Win` + wheel to change workspace and `Win` + `Shift` + wheel to scroll a strip.
+- **Touchpad gestures.** Three fingers change workspace or scroll the strip, four open the overview, and the content follows them. Off by default (`gestures.enabled`).
 - **Hold bindings.** `lwin..` or `lwin..300` runs commands when a modifier is held alone.
 
 ### Animations
@@ -102,7 +108,7 @@ These come from the [example config](docs/examples/config.yaml). Change them as 
 | `Win` + `Shift` + arrows | Move the focus |
 | `Win` + `1`…`9` | Show a workspace |
 | `Win` + `Shift` + `1`…`9` | Send the window to a workspace |
-| Hold `Win` | Workspace overview |
+| Hold `Win` | Workspace overview: click a workspace or window to go there, drag windows between workspaces, `Esc` to close |
 | `Win` + `Shift` + `Space` | Float the window |
 | `Win` + `T` | Tile the window |
 | `Win` + `F` | Fullscreen |
@@ -117,7 +123,7 @@ These come from the [example config](docs/examples/config.yaml). Change them as 
 - [Configuration reference](docs/CONFIG_REFERENCE.md): every key, its default and an example, and every command.
 - [JSON Schema](docs/config.schema.json): for completion in your editor. The example config already points to it.
 - `--config <path>` or the `WYNDOW_CONFIG` variable use another file.
-- [The 1.x promise](docs/STABILITY.md): what will not break between 1.0.0 and 2.0.
+- [The 1.x promise](docs/STABILITY.md): what will not break before 2.0.
 
 ## Command line
 

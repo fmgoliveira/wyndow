@@ -6,12 +6,18 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Made-up touchpad frames for `wyndow-bench`; not in release builds.
+bench = []
+
 [dependencies]
 crossbeam-channel = "0.5"
 log = "0.4"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 wyndow-core = { path = "../wyndow-core" }
 windows = { version = "0.62", features = [
+    "Win32_Devices_Display",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",

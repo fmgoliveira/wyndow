@@ -6,6 +6,7 @@ use crate::command::AnimationMode;
 use crate::config::raw::{Edge, SwitchAxis, SwitchStyle};
 use crate::config::theme::EventAnim;
 use crate::geom::Rect;
+use crate::layout::WindowId;
 use crate::layout::strip::{self, Visibility};
 use crate::model::{Effect, Hwnd, Model, MonitorId, Placement, WindowState, WorkspaceId};
 
@@ -107,7 +108,55 @@ pub fn plan(scene: &Scene, effects: &[Effect]) -> Vec<AnimJob> {
             jobs.insert(0, job);
         }
     }
+    for entry in scene.before {
+        stay(scene, entry, &mut jobs);
+    }
     jobs
+}
+
+/// Proxies are top-most, so those of a switch would cover a sticky window, which
+/// stays on its monitor: one that stands still keeps it in sight.
+fn stay(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
+    let model = scene.model;
+    let Some(now) = model.displayed(entry.monitor) else {
+        return;
+    };
+    if now == entry.workspace {
+        return;
+    }
+    let work = model.monitors[entry.monitor].work_area;
+    let Some(motion) = jobs
+        .iter()
+        .find(|job| job.clip == Some(work) && matches!(job.kind, Kind::SwitchIn | Kind::SwitchOut))
+        .map(|job| job.motion)
+    else {
+        return;
+    };
+    for &id in &model.workspaces[now].windows {
+        let hwnd = model.windows[id].hwnd;
+        if !model.is_sticky(id)
+            || model.is_pending(id)
+            || (scene.opening)(hwnd)
+            || (scene.running)(hwnd) == Some(Kind::Close)
+        {
+            continue;
+        }
+        let Some(at) = (scene.visual)(hwnd) else {
+            continue;
+        };
+        jobs.push(AnimJob {
+            hwnd,
+            kind: Kind::Stay,
+            from: Pose::at(at),
+            to: Pose::at(at),
+            motion,
+            direct: false,
+            clip: None,
+            border: None,
+            depth: None,
+            desktop: None,
+        });
+    }
 }
 
 /// A workspace with nothing to show has no proxy, so a switch from or to it
@@ -124,14 +173,7 @@ fn empty_side(scene: &Scene, entry: &Shown) -> Option<AnimJob> {
     if style == SwitchStyle::None {
         return None;
     }
-    let windows = |id: WorkspaceId| {
-        model
-            .workspaces
-            .get(id)
-            .into_iter()
-            .flat_map(|workspace| &workspace.windows)
-            .map(|id| &model.windows[*id].state)
-    };
+    let windows = |id: WorkspaceId| model.own_windows(id).map(|id| &model.windows[id].state);
     // Proxies are top-most: they would cover a fullscreen window.
     if windows(now)
         .chain(windows(entry.workspace))
@@ -276,6 +318,40 @@ fn scrolled(scene: &Scene, entry: &Shown, jobs: &mut Vec<AnimJob>) {
             desktop: None,
         });
     }
+}
+
+/// The jobs of a strip the fingers drag (T52): from where each window is to
+/// where it would be `width` further along. A window wholly in view is left as
+/// in a switch, any other arrives.
+pub fn strip(model: &Model, windows: &[(WindowId, Rect, bool)], width: i32) -> Vec<AnimJob> {
+    // The fingers set the pace: the motion only fills the field.
+    let motion = Motion::Spring {
+        stiffness: 1000.0,
+        damping: 1.0,
+    };
+    windows
+        .iter()
+        .filter_map(|&(id, rect, seen)| {
+            let window = model.windows.get(id)?;
+            let (how, monitor) = mode(model, window.hwnd)?;
+            (how == AnimationMode::Proxy && !model.is_pending(id)).then(|| AnimJob {
+                hwnd: window.hwnd,
+                kind: if seen {
+                    Kind::SwitchOut
+                } else {
+                    Kind::SwitchIn
+                },
+                from: Pose::at(rect),
+                to: Pose::at(Rect::new(rect.x - width, rect.y, rect.w, rect.h)),
+                motion,
+                direct: false,
+                clip: Some(model.monitors[monitor].work_area),
+                border: None,
+                depth: None,
+                desktop: None,
+            })
+        })
+        .collect()
 }
 
 /// Whether the window may be animated at all, and how.
@@ -430,7 +506,14 @@ fn job(scene: &Scene, effects: &[Effect], hwnd: Hwnd) -> Option<AnimJob> {
         return Some(build(Kind::Open, from, Pose::at(target), motion, None));
     }
 
-    if hides || shows || model.is_pending(id) || !matches!(placed, Some(Placement::Rect(_))) {
+    // A column out of view is placed anew without being shown, and a job would
+    // show it at its end.
+    if hides
+        || shows
+        || model.is_cloaked(id)
+        || model.is_pending(id)
+        || !matches!(placed, Some(Placement::Rect(_)))
+    {
         return None;
     }
     let from = (scene.visual)(hwnd)?;
@@ -483,6 +566,53 @@ fn outside(rect: Rect, edge: Edge, pad: Rect, work: Rect) -> Pose {
         }
     }
     pose
+}
+
+/// The jobs of a swipe past the first or the last workspace (T52): what
+/// `monitor` shows moves a whole screen, `sign` 1 downwards or to the right.
+/// The swipe lets it go only a little of the way.
+pub fn edge(
+    model: &Model,
+    monitor: MonitorId,
+    sign: i32,
+    visual: &dyn Fn(Hwnd) -> Option<Rect>,
+) -> Vec<AnimJob> {
+    let (Some(workspace), Some((event, motion))) =
+        (model.displayed(monitor), event(model, "workspace_switch"))
+    else {
+        return Vec::new();
+    };
+    let area = model.monitors[monitor].rect;
+    let work = model.monitors[monitor].work_area;
+    let axis = event.axis.unwrap_or_default();
+    model
+        .own_windows(workspace)
+        .filter_map(|id| {
+            let hwnd = model.windows[id].hwnd;
+            let (AnimationMode::Proxy, _) = mode(model, hwnd)? else {
+                return None;
+            };
+            let from = Pose::at(visual(hwnd)?);
+            let mut to = from;
+            if axis == SwitchAxis::Horizontal {
+                to.rect.x += sign * area.w;
+            } else {
+                to.rect.y += sign * area.h;
+            }
+            Some(AnimJob {
+                hwnd,
+                kind: Kind::SwitchOut,
+                from,
+                to,
+                motion,
+                direct: false,
+                clip: Some(work),
+                border: None,
+                depth: None,
+                desktop: None,
+            })
+        })
+        .collect()
 }
 
 /// The job for the `close` command, if the window can be animated.

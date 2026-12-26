@@ -19,12 +19,13 @@ Everything in `docs/reference/glazewm-config.yaml` must load and behave as in Gl
 | `general.toggle_workspace_on_refocus` | Supported | |
 | `general.cursor_jump.enabled`, `.trigger` | Supported | `monitor_focus` / `window_focus` |
 | `general.restore_workspaces` | Supported (Wyndow key) | Default `true`: after any restart, open windows go back to their workspaces (T42, D52). `false` turns it off and clears the record |
+| `general.bind_workspaces` | Supported (Wyndow key) | Default `true`. `false` ignores every `bind_to_monitor` (T50, D60) |
 | `general.hide_method` | Supported | `cloak`; `hide` accepted, treated as `cloak`, warning |
 | `general.show_all_in_taskbar` | Supported | `true`: cloaked windows stay in the taskbar; `false`: their buttons are removed with `ITaskbarList` while hidden (D29) |
 | `gaps.scale_with_dpi`, `inner_gap`, `outer_gap` | Supported | Feed `gap.*` tokens |
 | `window_effects.focused_window.*`, `other_windows.*` (`border`, `hide_title_bar`, `corner_style`, `transparency`) | Supported | Feed `color.*`, `corner.style`, `opacity.*` tokens (T19) |
 | `window_behavior.initial_state`, `state_defaults.floating.{centered, shown_on_top}`, `state_defaults.fullscreen.{maximized, shown_on_top}` | Supported | |
-| `workspaces[].name` | Supported | Plus optional GlazeWM keys `display_name`, `bind_to_monitor`, `keep_alive`; plus Wyndow keys `layout`, `scroll` |
+| `workspaces[].name` | Supported | Plus optional GlazeWM keys `display_name`, `bind_to_monitor` (a position as in GlazeWM; Wyndow also takes a name, `id:`, `internal`, `primary` or a list, see [the reference](CONFIG_REFERENCE.md#binding-to-monitors)), `keep_alive`; plus Wyndow keys `layout`, `scroll` |
 | `window_rules[].commands`, `.match[]` with `window_process`, `window_class`, `window_title` and `equals`/`includes`/`regex`/`not_equals`/`not_regex` | Supported | First matching `ignore` wins; other commands run in order |
 | `binding_modes[]` | Supported | |
 | `keybindings[]` | Supported | Key names as GlazeWM (`lwin`, `shift`, `alt`, `ctrl`, letters, digits, arrows, `space`, `enter`, `escape`, `f1`–`f24`, ...) |
@@ -44,6 +45,7 @@ GlazeWM syntax. Unknown command in a keybinding or rule → warning, that bindin
 | `move-workspace --direction <dir>` | GlazeWM | T12 |
 | `resize --width <±n%\|±npx>`, `--height ...` | GlazeWM | T11 |
 | `toggle-floating [--centered]`, `toggle-tiling`, `toggle-fullscreen`, `toggle-minimized`, `set-floating`, `set-tiling` | GlazeWM | T11 |
+| `toggle-sticky`, `set-sticky [--off]` | Wyndow ([sticky windows](CONFIG_REFERENCE.md#sticky-windows)) | T49 |
 | `close` | GlazeWM | T11 (animated in T26) |
 | `ignore` (rules only) | GlazeWM | T10 |
 | `toggle-tiling-direction` | GlazeWM, mapped | T21: presel on the axis opposite to the focused window's parent split |
@@ -99,10 +101,18 @@ overlays:
   toasts: errors             # errors (failed reloads and warnings) | all (also success) | none
   workspace_preview:
     blur: true               # what is behind shows through the backdrop, blurred
+    interactive: true        # clicks go there, and windows can be dragged (T48)
 
 ipc:
   pipe: true                 # \\.\pipe\wyndow             (T13)
   glazewm_compat: true       # WebSocket 127.0.0.1:6123 for Nutch (T22, D17)
+
+gestures:                             # touchpad swipes that the content follows (T52)
+  enabled: false                      # off: the touchpad is not read
+  workspace_switch: { enabled: true, fingers: 3 }  # up and down; fingers 3 or 4
+  scroll: { enabled: true, fingers: 3 }            # left and right, on a scrolling workspace
+  overview: { enabled: true, fingers: 4 }          # up opens, down closes; not the same fingers as workspace_switch
+  natural: true                       # the content moves with the fingers
 
 perf:
   device_idle_release: 30s
@@ -128,7 +138,7 @@ With `scroll.expand_lone_window` (the default) a window alone on a strip takes t
 
 Wheel bindings: `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right` are key names in `keybindings` and binding modes, and need a modifier. One step of the wheel runs the commands once, and the app under the cursor does not see it. The mouse is watched only while a wheel binding's modifiers are held.
 
-Workspace overview: `toggle-overview` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. Bind it to a hold (`lwin..`) to see it while the key is down. It zooms out of the displayed workspace and back into it (events `overview_open`, `overview_close`). A scrolling workspace shows its columns side by side as they are, including those off screen. While it is shown, shortcuts keep working and it follows (changes under it do not animate). Clicks on it do nothing.
+Workspace overview: `toggle-overview` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. Bind it to a hold (`lwin..`) to see it while the key is down. It zooms out of the displayed workspace and back into it (events `overview_open`, `overview_close`). A scrolling workspace shows its columns side by side as they are, including those off screen. While it is shown, shortcuts keep working and it follows (changes under it do not animate). A click on a workspace or a window closes it and goes there; a column of a strip is scrolled into view. A window dragged onto another workspace's card moves there without changing what is displayed, and the overview stays open; dragged onto a window, on any card, it splits that tile as a title-bar drag does, and the preview shows where it would land. A floating or fullscreen window only changes workspace. A click beside every card closes it, and so does `Esc`, which is the overview's while it is shown, unless a binding with other modifiers has it. During a drag, `Esc` or letting go outside every card cancels, and a held overview whose key is released closes after the drop. It covers one monitor, so there is no dragging to another. With `overlays.workspace_preview.interactive: false` clicks do nothing and `Esc` goes to the app.
 
 `center_focused`: `never` scrolls only as far as needed to see the focused column; `always` keeps it in the middle; `on_overflow` centres it when it cannot be seen together with the column focused before it.
 

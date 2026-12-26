@@ -40,6 +40,9 @@ mod disabled {
         Go,
         Received,
         Managed,
+        SwipeBegin,
+        SwipeDrawn,
+        SwipeCloned,
     }
 
     #[inline(always)]

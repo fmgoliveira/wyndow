@@ -14,6 +14,9 @@ fn monitor(index: i32) -> MonitorInfo {
     let rect = Rect::new(index * 1920, 0, 1920, 1080);
     MonitorInfo {
         device: format!("\\\\.\\DISPLAY{}", index + 1),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect,
         work_area: Rect::new(rect.x, 0, 1920, 1040),
         dpi: 96,
