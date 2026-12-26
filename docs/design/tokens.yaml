@@ -56,6 +56,16 @@ text:
   family: "Segoe UI Variable"
   size: 12px
 
+gesture:                       # touchpad swipes (T52)
+  lock: 3%                     # travel before the axis is chosen, of the touchpad's side
+  step: 25%                    # travel for one whole workspace, of the touchpad's side
+  commit: 35%                  # of a step: a slow swipe this far goes through
+  flick: 1.0                   # steps a second that goes through whatever the distance
+  speed_window: 80ms           # over which the speed at letting go is measured
+  give: 8%                     # of the screen: the most the content moves past an end
+  catch_up: 80ms               # time constant with which late content reaches the fingers
+  lost: 300ms                  # this long without a report ends a swipe
+
 curve:
   standard:   [0.2, 0.0, 0.0, 1.0]
   emphasized: [0.05, 0.7, 0.1, 1.0]
@@ -82,6 +92,7 @@ events:
   scroll:           { curve: spring.snappy }
   scratchpad_in:    { curve: decelerate, duration: base }
   scratchpad_out:   { curve: accelerate, duration: base }
+  gesture_settle:   { curve: spring.snappy }   # after the fingers let go
   overview_open:    { curve: emphasized, duration: slow }
   overview_close:   { curve: emphasized, duration: base }
   focus_border:     { curve: linear, duration: "$border.fade_ms" }

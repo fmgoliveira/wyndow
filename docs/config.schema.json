@@ -310,6 +310,57 @@
       },
       "type": "object"
     },
+    "Gesture": {
+      "properties": {
+        "enabled": {
+          "default": null,
+          "description": "Default `true`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fingers": {
+          "default": null,
+          "description": "3 or 4. Default 3, and 4 for the overview.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Gestures": {
+      "description": "Touchpad swipes that the content follows (T52). Off by default.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "natural": {
+          "default": true,
+          "description": "The content moves with the fingers. `false` reverses `workspace_switch`\nand `scroll`.",
+          "type": "boolean"
+        },
+        "overview": {
+          "$ref": "#/$defs/Gesture",
+          "description": "Up opens the overview, down closes it."
+        },
+        "scroll": {
+          "$ref": "#/$defs/Gesture",
+          "description": "Left and right, on a scrolling workspace."
+        },
+        "workspace_switch": {
+          "$ref": "#/$defs/Gesture",
+          "description": "Up and down."
+        }
+      },
+      "type": "object"
+    },
     "HideMethod": {
       "enum": [
         "cloak",
@@ -938,6 +989,9 @@
     },
     "general": {
       "$ref": "#/$defs/General"
+    },
+    "gestures": {
+      "$ref": "#/$defs/Gestures"
     },
     "ipc": {
       "$ref": "#/$defs/Ipc"

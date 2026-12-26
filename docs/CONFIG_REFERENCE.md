@@ -429,7 +429,7 @@ overlays:
 | `enabled` | Windows' "Animation effects" setting | |
 | `events.<event>` | see below | Overrides for one event |
 
-Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspace_switch`, `scroll`, `scratchpad_in`, `scratchpad_out`, `focus_border`, `overview_open`, `overview_close`.
+Events: `window_open`, `window_close`, `window_move`, `window_resize`, `workspace_switch`, `scroll`, `scratchpad_in`, `scratchpad_out`, `focus_border`, `overview_open`, `overview_close`, `gesture_settle`.
 
 | Event key | Meaning |
 |---|---|
@@ -499,6 +499,29 @@ theme:
   overlay.toast_timeout: 6s
   duration.fast: 100ms
 ```
+
+## `gestures`
+
+Touchpad swipes that the content follows. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
+
+```yaml
+gestures:
+  enabled: true
+  workspace_switch: { enabled: true, fingers: 3 }   # up and down
+  scroll: { enabled: true, fingers: 3 }             # left and right, on a scrolling workspace
+  overview: { enabled: true, fingers: 4 }           # up opens, down closes
+  natural: true
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Read the touchpad for swipes |
+| `workspace_switch.enabled`, `.fingers` | `true`, `3` | Swipe up or down to change workspace, in config order, without wrapping round |
+| `scroll.enabled`, `.fingers` | `true`, `3` | Swipe left or right to scroll the strip |
+| `overview.enabled`, `.fingers` | `true`, `4` | Swipe up for the overview, down to close it |
+| `natural` | `true` | The content moves with the fingers. `false` reverses `workspace_switch` and `scroll` |
+
+`fingers` is 3 or 4. `workspace_switch` and `overview` cannot use the same number. Turn Windows' own swipes for that number off first: Settings, Bluetooth & devices, Touchpad, set the swipes to Nothing. Wyndow says so if they are on, and does not change the setting.
 
 ## `ipc`
 

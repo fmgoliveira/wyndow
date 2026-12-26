@@ -43,6 +43,7 @@ pub struct Config {
     pub animations: Animations,
     pub scratchpads: Vec<Scratchpad>,
     pub overlays: Overlays,
+    pub gestures: Gestures,
     pub ipc: Ipc,
     pub perf: Perf,
 }
@@ -506,6 +507,43 @@ impl Default for Overlays {
             toasts: Toasts::Errors,
         }
     }
+}
+
+/// Touchpad swipes that the content follows (T52). Off by default.
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Gestures {
+    pub enabled: bool,
+    /// Up and down.
+    pub workspace_switch: Gesture,
+    /// Left and right, on a scrolling workspace.
+    pub scroll: Gesture,
+    /// Up opens the overview, down closes it.
+    pub overview: Gesture,
+    /// The content moves with the fingers. `false` reverses `workspace_switch`
+    /// and `scroll`.
+    pub natural: bool,
+}
+
+impl Default for Gestures {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            workspace_switch: Gesture::default(),
+            scroll: Gesture::default(),
+            overview: Gesture::default(),
+            natural: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Gesture {
+    /// Default `true`.
+    pub enabled: Option<bool>,
+    /// 3 or 4. Default 3, and 4 for the overview.
+    pub fingers: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]
