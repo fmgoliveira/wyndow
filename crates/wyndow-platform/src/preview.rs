@@ -33,10 +33,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 use wyndow_core::geom::Rect;
+use wyndow_core::preview::Pointer;
 
 use crate::border::{Border, Frame};
 use crate::dwm;
 use crate::overview::{self, Overview};
+use crate::overview_pointer::{self, Drag};
 use crate::sign::{self, Drawn, Sign};
 use crate::thumbnail::Thumbnail;
 use crate::wait::{Keep, Registry};
@@ -85,6 +87,9 @@ struct Wanted {
     signs: Vec<Sign>,
     borders: Vec<Border>,
     overview: Option<Overview>,
+    /// What the overview zooms into as it closes.
+    closing: Option<Overview>,
+    drag: Option<Arc<Drag>>,
     /// Counts the times the borders were told to take their places in the
     /// z-order again.
     restack: u32,
@@ -175,7 +180,24 @@ impl Previews {
 
     /// Shows, redraws or closes the workspace preview (T40).
     pub fn overview(&self, wanted: Option<Overview>) {
-        self.change(|all| all.overview = wanted);
+        self.change(|all| {
+            all.overview = wanted;
+            all.closing = None;
+        });
+    }
+
+    /// Closes the workspace preview, zooming into `last` (T48).
+    pub fn close_overview(&self, last: Option<Overview>) {
+        self.change(|all| {
+            all.overview = None;
+            all.closing = last;
+        });
+    }
+
+    /// What the window being dragged over the preview would do, or that
+    /// nothing is being dragged (T48).
+    pub fn overview_drag(&self, drag: Option<Drag>) {
+        self.change(|all| all.drag = drag.map(Arc::new));
     }
 
     /// Makes the thick borders exactly these (T35). With `restack`, each is put
@@ -198,8 +220,15 @@ impl Previews {
     }
 
     /// Serves the previews on the thread running the registry; `clicked` is
-    /// told the window whose preview was clicked.
-    pub fn register(&self, registry: &mut Registry, clicked: impl Fn(Hwnd) + 'static) {
+    /// told the window whose preview was clicked, and `pointed` what the mouse
+    /// does on the workspace preview.
+    pub fn register(
+        &self,
+        registry: &mut Registry,
+        clicked: impl Fn(Hwnd) + 'static,
+        pointed: impl Fn(Pointer) + 'static,
+    ) {
+        overview_pointer::listen(pointed);
         STAGE.with_borrow_mut(|stage| stage.clicked = Some(Box::new(clicked)));
         let shared = self.0.clone();
         registry.add(
@@ -215,7 +244,8 @@ impl Previews {
                 apply_signs(&wanted.signs);
                 apply_borders(&wanted.borders, wanted.restack);
                 let had = STAGE.with_borrow_mut(|stage| stage.overview.take());
-                let open = overview::apply(had, wanted.overview.as_ref());
+                let open = overview::apply(had, wanted.overview.as_ref(), wanted.closing.as_ref());
+                overview::drag(open.as_ref(), wanted.drag.as_ref());
                 STAGE.with_borrow_mut(|stage| stage.overview = open);
                 shared.backdrop.store(window, Ordering::Release);
                 // SAFETY: the handle lives as long as `shared`.

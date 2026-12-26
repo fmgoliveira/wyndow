@@ -880,6 +880,11 @@
           "default": true,
           "description": "What is behind shows through the backdrop, blurred.",
           "type": "boolean"
+        },
+        "interactive": {
+          "default": true,
+          "description": "A click on a workspace or a window goes there, and a window can be\ndragged to another workspace.",
+          "type": "boolean"
         }
       },
       "type": "object"

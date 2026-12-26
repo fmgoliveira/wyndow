@@ -1,7 +1,7 @@
 //! Where everything goes in the workspace preview (T40): the workspaces of one
 //! monitor stacked top to bottom, each a scaled copy of its own layout.
 
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::model::Hwnd;
 
 /// The part of a window shown, as its logical pixels: where it starts within
@@ -18,14 +18,90 @@ pub struct Tile {
     /// Relative to the overlay.
     pub rect: Rect,
     pub part: Part,
+    /// The index of its workspace's screen.
+    pub row: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the mouse did on the overview, at points relative to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    Click(Point),
+    /// The button went down here and has since moved far enough to drag.
+    DragStart(Point),
+    Drop(Point),
+    /// The drag ended without a drop.
+    Cancel,
+}
+
+/// What is under a point of the overview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Backdrop,
+    Workspace(usize),
+    Window { window: Hwnd, row: usize },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arranged {
     /// Where each workspace's screen is, relative to the overlay.
     pub screens: Vec<Rect>,
     /// In the order they are to be drawn.
     pub tiles: Vec<Tile>,
+    /// The area laid out, in screen coordinates.
+    pub area: Rect,
+    /// A screen's size over the area's.
+    pub scale: f32,
+}
+
+impl Arranged {
+    /// What is at `point`, relative to the overlay. A workspace's card reaches
+    /// `margin` beyond its screen; a strip's column beside it is still its
+    /// window.
+    pub fn hit(&self, point: Point, margin: i32) -> Hit {
+        // The last drawn is on top.
+        if let Some(tile) = self.tiles.iter().rev().find(|t| t.rect.contains(point)) {
+            return Hit::Window {
+                window: tile.window,
+                row: tile.row,
+            };
+        }
+        self.screens
+            .iter()
+            .position(|&screen| card(screen, margin).contains(point))
+            .map_or(Hit::Backdrop, Hit::Workspace)
+    }
+
+    /// Where on screen `point` of the overlay is on the workspace of `row`.
+    pub fn to_screen(&self, row: usize, point: Point) -> Point {
+        let screen = self.screens[row];
+        let back = |value: i32| (value as f32 / self.scale).floor() as i32;
+        Point {
+            x: self.area.x + back(point.x - screen.x),
+            y: self.area.y + back(point.y - screen.y),
+        }
+    }
+
+    /// Where in the overlay `rect`, on the screen, is shown in `row`.
+    pub fn to_overlay(&self, row: usize, rect: Rect) -> Rect {
+        let screen = self.screens[row];
+        let scaled = |value: i32| (value as f32 * self.scale).round() as i32;
+        // Edges are scaled, not sizes, so that neighbours stay flush.
+        let left = screen.x + scaled(rect.x - self.area.x);
+        let right = screen.x + scaled(rect.right() - self.area.x);
+        let upper = screen.y + scaled(rect.y - self.area.y);
+        let lower = screen.y + scaled(rect.bottom() - self.area.y);
+        Rect::new(left, upper, right - left, lower - upper)
+    }
+}
+
+/// The card around a workspace's screen.
+pub fn card(screen: Rect, margin: i32) -> Rect {
+    Rect::new(
+        screen.x - margin,
+        screen.y - margin,
+        screen.w + 2 * margin,
+        screen.h + 2 * margin,
+    )
 }
 
 /// Lays `rows`, each a workspace's windows in screen coordinates, out in an
@@ -44,19 +120,18 @@ pub fn arrange(area: Rect, rows: &[Vec<(Hwnd, Rect)>], height: f32, gap: i32) ->
     let scale = row as f32 / area.h as f32;
     let width = (area.w as f32 * scale).round() as i32;
     let top = (area.h - (row * count + gap * (count - 1))) / 2;
+    arranged.area = area;
+    arranged.scale = scale;
     let bounds = Rect::new(0, 0, area.w, area.h);
-    let scaled = |value: i32| (value as f32 * scale).round() as i32;
     let mut y = top;
-    for windows in rows {
+    for (index, windows) in rows.iter().enumerate() {
         let screen = Rect::new((area.w - width) / 2, y, width, row);
         arranged.screens.push(screen);
         y += row + gap;
         for &(window, rect) in windows {
-            // Edges are scaled, not sizes, so that neighbours stay flush.
-            let left = screen.x + scaled(rect.x - area.x);
-            let right = screen.x + scaled(rect.right() - area.x);
-            let upper = screen.y + scaled(rect.y - area.y);
-            let lower = screen.y + scaled(rect.bottom() - area.y);
+            let whole = arranged.to_overlay(index, rect);
+            let (left, upper) = (whole.x, whole.y);
+            let (right, lower) = (whole.right(), whole.bottom());
             let x0 = left.max(bounds.x);
             let x1 = right.min(bounds.right());
             let y0 = upper.max(bounds.y);
@@ -78,6 +153,7 @@ pub fn arrange(area: Rect, rows: &[Vec<(Hwnd, Rect)>], height: f32, gap: i32) ->
                     shown,
                     of: (rect.w, rect.h),
                 },
+                row: index,
             });
         }
     }
@@ -158,6 +234,63 @@ mod tests {
         for tile in &arranged.tiles {
             assert!(tile.rect.x >= 0);
             assert!(tile.part.shown.x > 0 && tile.part.shown.w < tile.part.of.0);
+        }
+    }
+
+    #[test]
+    fn a_point_is_a_window_a_card_or_the_backdrop() {
+        let half = |x| Rect::new(1000 + x, 0, 500, 800);
+        // A strip with a column beyond the screen, above an empty workspace.
+        let rows = [
+            vec![
+                (Hwnd(1), half(0)),
+                (Hwnd(2), half(500)),
+                (Hwnd(3), half(1000)),
+            ],
+            vec![],
+        ];
+        let arranged = arrange(AREA, &rows, 0.25, 20);
+        let at = |x, y| arranged.hit(Point { x, y }, 4);
+        let window = |window| Hit::Window {
+            window: Hwnd(window),
+            row: 0,
+        };
+        assert_eq!(at(400, 200), window(1));
+        assert_eq!(at(510, 200), window(2));
+        // Beside the card, still its window.
+        assert_eq!(at(700, 200), window(3));
+        assert_eq!(at(400, 500), Hit::Workspace(1));
+        // The card's edge around the screen.
+        assert_eq!(at(372, 500), Hit::Workspace(1));
+        assert_eq!(at(370, 500), Hit::Backdrop);
+        assert_eq!(at(400, 400), Hit::Backdrop);
+        assert_eq!(at(800, 200), Hit::Backdrop);
+    }
+
+    #[test]
+    fn shrunken_rows_scale_back_to_the_screen() {
+        let rows = vec![vec![(Hwnd(1), AREA)]; 10];
+        let arranged = arrange(AREA, &rows, 0.25, 10);
+        for row in [0, 9] {
+            let screen = arranged.screens[row];
+            let start = arranged.to_screen(
+                row,
+                Point {
+                    x: screen.x,
+                    y: screen.y,
+                },
+            );
+            assert_eq!(start, Point { x: 1000, y: 0 });
+            let last = arranged.to_screen(
+                row,
+                Point {
+                    x: screen.right() - 1,
+                    y: screen.bottom() - 1,
+                },
+            );
+            assert!(AREA.contains(last), "{last:?}");
+            assert!(last.x > 1970 && last.y > 770, "{last:?}");
+            assert_eq!(arranged.to_overlay(row, AREA), screen);
         }
     }
 }

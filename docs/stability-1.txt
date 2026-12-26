@@ -127,6 +127,7 @@ config overlays.resize_guide: boolean
 config overlays.scroll_previews: boolean
 config overlays.toasts: "all" | "errors" | "none"
 config overlays.workspace_preview.blur: boolean
+config overlays.workspace_preview.interactive: boolean
 config overlays.workspace_preview: object
 config overlays: object
 config perf.device_idle_release: null | number | string

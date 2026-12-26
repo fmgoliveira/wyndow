@@ -99,6 +99,7 @@ overlays:
   toasts: errors             # errors (failed reloads and warnings) | all (also success) | none
   workspace_preview:
     blur: true               # what is behind shows through the backdrop, blurred
+    interactive: true        # clicks go there, and windows can be dragged (T48)
 
 ipc:
   pipe: true                 # \\.\pipe\wyndow             (T13)
@@ -128,7 +129,7 @@ With `scroll.expand_lone_window` (the default) a window alone on a strip takes t
 
 Wheel bindings: `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right` are key names in `keybindings` and binding modes, and need a modifier. One step of the wheel runs the commands once, and the app under the cursor does not see it. The mouse is watched only while a wheel binding's modifiers are held.
 
-Workspace overview: `toggle-overview` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. Bind it to a hold (`lwin..`) to see it while the key is down. It zooms out of the displayed workspace and back into it (events `overview_open`, `overview_close`). A scrolling workspace shows its columns side by side as they are, including those off screen. While it is shown, shortcuts keep working and it follows (changes under it do not animate). Clicks on it do nothing.
+Workspace overview: `toggle-overview` covers the monitor under the cursor with its active workspaces, top to bottom in config order, as live thumbnails, the displayed one framed. Bind it to a hold (`lwin..`) to see it while the key is down. It zooms out of the displayed workspace and back into it (events `overview_open`, `overview_close`). A scrolling workspace shows its columns side by side as they are, including those off screen. While it is shown, shortcuts keep working and it follows (changes under it do not animate). A click on a workspace or a window closes it and goes there; a column of a strip is scrolled into view. A window dragged onto another workspace's card moves there without changing what is displayed, and the overview stays open; dragged onto a window, on any card, it splits that tile as a title-bar drag does, and the preview shows where it would land. A floating or fullscreen window only changes workspace. A click beside every card closes it, and so does `Esc`, which is the overview's while it is shown, unless a binding with other modifiers has it. During a drag, `Esc` or letting go outside every card cancels, and a held overview whose key is released closes after the drop. It covers one monitor, so there is no dragging to another. With `overlays.workspace_preview.interactive: false` clicks do nothing and `Esc` goes to the app.
 
 `center_focused`: `never` scrolls only as far as needed to see the focused column; `always` keeps it in the middle; `on_overflow` centres it when it cannot be seen together with the column focused before it.
 

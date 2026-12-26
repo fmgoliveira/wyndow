@@ -42,6 +42,10 @@ bitflags::bitflags! {
 }
 
 impl Chord {
+    pub fn has_modifiers(&self) -> bool {
+        self.sides().iter().any(|(side, ..)| *side != Side::None)
+    }
+
     fn sides(&self) -> [(Side, Held, Held); 4] {
         [
             (self.shift, Held::LSHIFT, Held::RSHIFT),

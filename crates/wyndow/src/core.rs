@@ -18,9 +18,10 @@ use wyndow_core::geom::Rect;
 use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{
-    Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, Neighbourhood, NewWindow, Placement,
-    WindowState,
+    Board, Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, Neighbourhood, NewWindow,
+    Placement, WindowState,
 };
+use wyndow_core::preview::Pointer;
 use wyndow_core::rules::manageable::{Verdict, manageable};
 use wyndow_core::rules::{WindowFacts, matching_commands};
 use wyndow_core::session::{self, Session};
@@ -69,6 +70,8 @@ pub enum Message {
     Held(Commands),
     /// The modifiers of the hold that ran were let go.
     Released,
+    /// `Esc`, while the overview has it.
+    Escape,
 }
 
 #[derive(Default)]
@@ -132,6 +135,19 @@ pub struct Core {
     /// A hold opened it, so its release closes it.
     overview_held: bool,
     shown_overview: Option<Overview>,
+    /// What is where in it.
+    overview_board: Option<Board>,
+    /// The window being dragged over it (T48).
+    overview_drag: Option<WindowId>,
+    /// Whether the previews were told of a drag.
+    drag_shown: bool,
+    /// The hold was let go during a drag: the drop closes the overview.
+    close_after_drop: bool,
+    /// Set as something in the overview closes it: it zooms into what this
+    /// monitor shows by then.
+    closing_into: Option<MonitorId>,
+    /// Whether the input thread was told that `Esc` is the overview's.
+    escape_taken: bool,
     /// The thick borders on screen, and the window focused when last stacked.
     borders: Vec<Border>,
     bordered_focus: Option<WindowId>,
@@ -208,6 +224,12 @@ impl Core {
             overview: None,
             overview_held: false,
             shown_overview: None,
+            overview_board: None,
+            overview_drag: None,
+            drag_shown: false,
+            close_after_drop: false,
+            closing_into: None,
+            escape_taken: false,
             toast: None,
             notice: Notice::default(),
             lasting: None,
@@ -417,7 +439,17 @@ impl Core {
                 }
                 Message::Released => {
                     if std::mem::take(&mut self.overview_held) {
-                        self.overview = None;
+                        if self.overview_drag.is_some() {
+                            self.close_after_drop = true;
+                        } else {
+                            self.overview = None;
+                        }
+                    }
+                }
+                Message::Escape => {
+                    // It ends a drag, and only without one closes.
+                    if self.overview_drag.take().is_none() {
+                        self.close_overview();
                     }
                 }
             }
@@ -727,6 +759,7 @@ impl Core {
             // Handled by the caller.
             Event::EndSession => {}
             Event::Tray(action) => self.tray_action(action),
+            Event::Overview(pointer) => self.overview_pointer(pointer),
             _ if self.model.paused => {}
             Event::Shown(hwnd) | Event::Uncloaked(hwnd) => {
                 self.asking(hwnd);
@@ -1129,6 +1162,49 @@ impl Core {
             None => self.model.monitor_at(self.model.cursor),
         };
         self.overview_held = false;
+        self.close_after_drop = false;
+    }
+
+    /// Closes it because of something done in it.
+    fn close_overview(&mut self) {
+        self.closing_into = self.overview.take();
+        self.overview_held = false;
+        self.close_after_drop = false;
+        // What it chose is in place as it zooms into it.
+        self.instant = true;
+    }
+
+    /// The mouse on the overview (T48).
+    fn overview_pointer(&mut self, pointer: Pointer) {
+        if !self.model.config().overlays.workspace_preview.interactive || self.overview.is_none() {
+            return;
+        }
+        let Some(board) = &self.overview_board else {
+            return;
+        };
+        match pointer {
+            Pointer::Click(point) => {
+                if self.overview_drag.is_none() {
+                    self.model.overview_click(board, point);
+                    self.close_overview();
+                }
+            }
+            Pointer::DragStart(point) => {
+                if let Some(id) = self.model.overview_drag(board, point)
+                    && let Some(drag) = overview::drag(&self.model, board, id)
+                {
+                    self.overview_drag = Some(id);
+                    self.drag_shown = true;
+                    self.previews.overview_drag(Some(drag));
+                }
+            }
+            Pointer::Drop(point) => {
+                if let Some(id) = self.overview_drag.take() {
+                    self.model.overview_drop(board, id, point);
+                }
+            }
+            Pointer::Cancel => self.overview_drag = None,
+        }
     }
 
     pub fn request_exit(&mut self) {
@@ -1418,14 +1494,49 @@ impl Core {
 
     /// Brings the workspace preview up to date.
     fn sync_overview(&mut self) {
-        let wanted = self
+        let interactive = self.model.config().overlays.workspace_preview.interactive;
+        if let Some(id) = self.overview_drag
+            && (self.overview.is_none() || !interactive || !self.model.windows.contains_key(id))
+        {
+            self.overview_drag = None;
+        }
+        // Left as it is while a window is dragged over it.
+        if self.overview_drag.is_none() {
+            if std::mem::take(&mut self.close_after_drop) {
+                self.close_overview();
+            }
+            self.show_overview();
+            if std::mem::take(&mut self.drag_shown) {
+                self.previews.overview_drag(None);
+            }
+        }
+        let escape = interactive && self.shown_overview.is_some();
+        if escape != self.escape_taken
+            && let Some(input) = &self.input
+        {
+            input.take_escape(escape);
+            self.escape_taken = escape;
+        }
+    }
+
+    fn show_overview(&mut self) {
+        let into = self.closing_into.take();
+        let (wanted, board) = self
             .overview
             .filter(|_| !self.model.paused)
-            .and_then(|monitor| overview::wanted(&self.model, monitor));
+            .and_then(|monitor| overview::wanted(&self.model, monitor))
+            .unzip();
         if wanted != self.shown_overview {
-            self.previews.overview(wanted.clone());
+            match (&wanted, into) {
+                (None, Some(monitor)) => {
+                    let last = overview::wanted(&self.model, monitor).map(|(last, _)| last);
+                    self.previews.close_overview(last);
+                }
+                _ => self.previews.overview(wanted.clone()),
+            }
             self.shown_overview = wanted;
         }
+        self.overview_board = board;
     }
 
     /// Brings the presel indicator, resize guide, pill and toast up to date.
