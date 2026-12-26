@@ -118,7 +118,7 @@ fn shown_wrongly(wm: &Wm) -> Result<String, String> {
         let number = |key: &str| w[key].as_i64().unwrap_or(i64::MIN / 2);
         let (x, width) = (number("x"), number("width"));
         let whole = x >= i64::from(area.x) && x + width <= i64::from(area.x + area.w);
-        window::is_cloaked(Hwnd(number("handle") as isize)) == whole
+        crate::is_hidden(Hwnd(number("handle") as isize)) == whole
     });
     Ok(wrong.map(|w| w.to_string()).collect::<Vec<_>>().join(" "))
 }
@@ -157,7 +157,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
     );
     let hidden = windows
         .iter()
-        .filter(|hwnd| window::is_cloaked(**hwnd))
+        .filter(|hwnd| crate::is_hidden(**hwnd))
         .count();
     println!("  4 columns of 40 %: {hidden} hidden");
     failures.check("columns out of view are hidden", hidden >= 1);
@@ -181,7 +181,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
         click(rect.center())?;
         let scrolled = within(1500, || {
             let now = window::foreground();
-            now != before && windows.contains(&now) && !window::is_cloaked(now)
+            now != before && windows.contains(&now) && !crate::is_hidden(now)
         });
         pause(600);
         shot("scroll-after-preview-click")?;
@@ -206,7 +206,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
         "the focused window is in view after scrolling",
         within(1000, || {
             let focused = window::foreground();
-            windows.contains(&focused) && !window::is_cloaked(focused)
+            windows.contains(&focused) && !crate::is_hidden(focused)
         }),
     );
 
@@ -232,7 +232,7 @@ fn scroll(failures: &mut Failures) -> Result<(), String> {
     pause(2800);
     failures.check(
         "back in the tree every window shows and no preview is left",
-        windows.iter().all(|hwnd| !window::is_cloaked(*hwnd))
+        windows.iter().all(|hwnd| !crate::is_hidden(*hwnd))
             && own(&wm, "wyndow.preview").is_empty(),
     );
     Ok(())
@@ -256,7 +256,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(600);
     failures.check(
         "a window moved to a scratchpad is hidden",
-        window::is_cloaked(focused),
+        crate::is_hidden(focused),
     );
 
     wm.command("toggle-scratchpad --name term")?;
@@ -268,7 +268,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     println!("  scratchpad window at {shown:?} of {area:?}");
     failures.check(
         "the scratchpad shows centred at 70 %",
-        !window::is_cloaked(focused)
+        !crate::is_hidden(focused)
             && (shown.w - area.w * 7 / 10).abs() <= 8
             && (shown.center().x - area.center().x).abs() <= 8,
     );
@@ -278,7 +278,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(800);
     failures.check(
         "toggled again it is hidden, backdrop gone",
-        window::is_cloaked(focused) && own(&wm, "wyndow.preview").is_empty(),
+        crate::is_hidden(focused) && own(&wm, "wyndow.preview").is_empty(),
     );
 
     // Warm: the Animator and its devices are already there.
@@ -309,7 +309,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(600);
     failures.check(
         "asking for the workspace behind hides it",
-        window::is_cloaked(focused),
+        crate::is_hidden(focused),
     );
 
     wm.command("toggle-scratchpad --name term")?;
@@ -324,7 +324,7 @@ fn scratchpad(failures: &mut Failures) -> Result<f64, String> {
     pause(500);
     failures.check(
         "a kill with a scratchpad shown leaves every window visible",
-        recovered && windows.iter().all(|hwnd| !window::is_cloaked(*hwnd)),
+        recovered && windows.iter().all(|hwnd| !crate::is_hidden(*hwnd)),
     );
     Ok(times.get(times.len() / 2).copied().unwrap_or(f64::INFINITY))
 }

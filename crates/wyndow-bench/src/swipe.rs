@@ -76,8 +76,8 @@ fn handles(picture: &Picture, shown: bool) -> impl Iterator<Item = Hwnd> + '_ {
 
 /// The shown workspace's windows can all be seen, and no other window can.
 fn settled(picture: &Picture) -> bool {
-    handles(picture, true).all(|hwnd| !window::is_cloaked(hwnd))
-        && handles(picture, false).all(window::is_cloaked)
+    handles(picture, true).all(|hwnd| !crate::is_hidden(hwnd))
+        && handles(picture, false).all(crate::is_hidden)
 }
 
 fn focused(wm: &Wm) -> Result<Hwnd, String> {
@@ -138,7 +138,7 @@ fn shown_wrongly(wm: &Wm) -> Result<String, String> {
         let number = |key: &str| w[key].as_i64().unwrap_or(i64::MIN / 2);
         let (x, width) = (number("x"), number("width"));
         let whole = x >= i64::from(area.x) && x + width <= i64::from(area.x + area.w);
-        window::is_cloaked(Hwnd(number("handle") as isize)) == whole
+        crate::is_hidden(Hwnd(number("handle") as isize)) == whole
     });
     Ok(wrong.map(|w| w.to_string()).collect::<Vec<_>>().join(" "))
 }
@@ -304,7 +304,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     drop(wm);
     check(
         "none left cloaked after wm-exit",
-        !all.iter().any(|hwnd| window::is_cloaked(*hwnd)),
+        !all.iter().any(|hwnd| crate::is_hidden(*hwnd)),
     );
 
     // A window opening under the fingers drops the swipe at once.
@@ -479,10 +479,10 @@ pub fn run() -> Result<Vec<Check>, String> {
     open_windows(&test, &mut wm, 6)?;
     pause();
     let all: Vec<Hwnd> = handles(&picture(&wm)?, true).collect();
-    let hidden = || -> Vec<bool> { all.iter().map(|hwnd| window::is_cloaked(*hwnd)).collect() };
+    let hidden = || -> Vec<bool> { all.iter().map(|hwnd| crate::is_hidden(*hwnd)).collect() };
     let in_view = |wm: &Wm| -> Result<bool, String> {
         let at = focused(wm)?;
-        Ok(!window::is_cloaked(at))
+        Ok(!crate::is_hidden(at))
     };
     // Where the columns went depends on the cursor: go to one end first.
     wm.command("debug-swipe 3 40 0 20 lift")?;
@@ -498,8 +498,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     if !wrong.is_empty() {
         for (hwnd, cloaked) in all.iter().zip(&cloaks) {
             println!(
-                "  {hwnd:?} cloaked {cloaked} visible {} rect {:?}",
-                window::is_visible(*hwnd),
+                "  {hwnd:?} hidden {cloaked} rect {:?}",
                 window::window_rect(*hwnd)
             );
         }
@@ -544,7 +543,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     drop(wm);
     check(
         "strip: none left cloaked after wm-exit",
-        !all.iter().any(|hwnd| window::is_cloaked(*hwnd)),
+        !all.iter().any(|hwnd| crate::is_hidden(*hwnd)),
     );
 
     // A one-finger report leaves the Input thread resting: keys must not wait.

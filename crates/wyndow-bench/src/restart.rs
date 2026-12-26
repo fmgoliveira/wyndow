@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
-use wyndow_platform::window::{self, Hwnd};
+use wyndow_platform::window::Hwnd;
 
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Wm, open_windows};
@@ -53,7 +53,7 @@ fn cloaked(picture: &Picture) -> usize {
         .iter()
         .filter(|(_, displayed, ..)| *displayed)
         .flat_map(|(.., windows)| windows)
-        .filter(|(handle, _)| window::is_cloaked(Hwnd(*handle as isize)))
+        .filter(|(handle, _)| crate::is_hidden(Hwnd(*handle as isize)))
         .count()
 }
 

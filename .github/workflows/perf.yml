@@ -14,10 +14,6 @@ permissions:
 jobs:
   budgets:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
 
@@ -30,20 +26,11 @@ jobs:
           cargo build --release -p wyndow-bench
 
       - name: Layout bench
-        run: echo skipped
+        run: cargo bench -p wyndow-core --bench layout
 
       - name: Budgets
         shell: pwsh
-        run: |
-          $bad = 0
-          foreach ($i in 1..7) {
-            "## run $i"
-            Remove-Item "$env:LOCALAPPDATA/wyndow/wyndow.log" -ErrorAction SilentlyContinue
-            ./target/release/wyndow-bench.exe swipe --ci
-            if ($LASTEXITCODE) { $bad++; Get-Content "$env:LOCALAPPDATA/wyndow/wyndow.log" -Tail 150 }
-            "fallbacks: $(@(Select-String 'hiding it instead' "$env:LOCALAPPDATA/wyndow/wyndow.log").Count)"
-          }
-          if ($bad) { exit 1 }
+        run: ./target/release/wyndow-bench.exe all --ci
 
       # Every check, the ones that do not gate here included (D55).
       - name: Table of checks
@@ -64,6 +51,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bench-${{ matrix.n }}
+          name: bench
           path: target/bench/*.json
           if-no-files-found: ignore

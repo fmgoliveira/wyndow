@@ -251,6 +251,12 @@ fn percentile(values: &mut [f64], percent: f64) -> f64 {
         .unwrap_or(f64::NAN)
 }
 
+/// Whether Wyndow has hidden a window: cloaked, or by `ShowWindow` where the
+/// shell does not know the window yet (D21).
+fn is_hidden(hwnd: window::Hwnd) -> bool {
+    window::is_cloaked(hwnd) || !window::is_visible(hwnd)
+}
+
 fn open_windows(test: &TestWindows, wm: &mut Wm, count: usize) -> Result<(), String> {
     for _ in 0..count {
         let hwnd = test.open(false)?;
