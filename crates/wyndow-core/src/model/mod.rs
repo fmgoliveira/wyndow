@@ -11,6 +11,7 @@ mod drag;
 mod lifecycle;
 mod min_size;
 mod monitors;
+mod overview;
 mod pending;
 mod scratchpad;
 mod scroll;
@@ -30,6 +31,7 @@ use crate::layout::{Gaps, Slot, Tiling, WindowId};
 
 pub use drag::DropPlan;
 pub use lifecycle::{Neighbourhood, NewWindow};
+pub use overview::{Board, Zone};
 pub use pending::{Enforce, Tracker};
 pub use sync::{Effect, ModelEvent, Placement};
 pub use tree_ops::Presel;

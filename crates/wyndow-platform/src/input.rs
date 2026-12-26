@@ -17,8 +17,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU,
-    VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SYSKEYDOWN, WM_USER, WNDCLASSW,
 };
 use windows::core::w;
-use wyndow_core::bindings::{Hold, Table};
+use wyndow_core::bindings::{Hold, Table, overview_takes_escape};
 use wyndow_core::config::Commands;
 use wyndow_core::keys::{self, Held};
 
@@ -51,6 +51,8 @@ const FRONT: u32 = WM_APP + 1;
 
 enum Message {
     Table(Table),
+    /// Whether `Esc` is the overview's.
+    Escape(bool),
     /// For testing the watchdog.
     Unhook,
 }
@@ -99,6 +101,8 @@ pub enum Fired<'a> {
     Held(&'a Commands),
     /// The modifiers of the hold that ran were let go.
     Released,
+    /// `Esc` was pressed while the overview has it.
+    Escape,
 }
 
 /// Whether the watchdog judges the hook by this key. Not by the modifiers:
@@ -128,6 +132,10 @@ struct State {
     /// Wheel travel short of a step, vertical and horizontal.
     travel: [i32; 2],
     hold: Hold,
+    /// The overview is shown: `Esc` closes it (T48).
+    escape: bool,
+    /// The last `Esc` went to the overview: so do its repeats.
+    escaped: bool,
     /// The Windows key now down did something of ours: a launcher must not
     /// take its release for a tap.
     win_used: bool,
@@ -331,7 +339,31 @@ fn on_key(key: u8, down: bool) -> bool {
             state.swallowed[word] &= !bit;
             return (ours, false, mouse);
         }
-        let Some((chord, commands)) = state.table.find(key, held()) else {
+        let found = state.table.find(key, held());
+        if u16::from(key) == VK_ESCAPE.0 {
+            let now = held();
+            let repeat = state.escaped && state.swallowed[word] & bit != 0;
+            let take = repeat
+                || (state.escape
+                    && overview_takes_escape(
+                        now,
+                        state.hold.running(),
+                        found.as_ref().map(|(chord, _)| chord),
+                    ));
+            state.escaped = take;
+            if take {
+                state.swallowed[word] |= bit;
+                if !repeat {
+                    (state.sink)(Fired::Escape);
+                }
+                let uses_win = now.intersects(Held::LWIN | Held::RWIN);
+                if uses_win {
+                    state.use_win();
+                }
+                return (true, uses_win, mouse);
+            }
+        }
+        let Some((chord, commands)) = found else {
             state.swallowed[word] &= !bit;
             state.seen.hooked(key);
             return (false, false, mouse);
@@ -600,6 +632,8 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
             mouse: None,
             travel: [0; 2],
             hold: Hold::default(),
+            escape: false,
+            escaped: false,
             win_used: false,
         });
     });
@@ -639,6 +673,7 @@ fn run(messages: Receiver<Message>, ready: Sender<Result<u32, String>>, sink: Si
                         if let Some(state) = state.borrow_mut().as_mut() {
                             match update {
                                 Message::Table(table) => state.table = table,
+                                Message::Escape(taken) => state.escape = taken,
                                 Message::Unhook => {
                                     // SAFETY: our own hook.
                                     let _ = unsafe { UnhookWindowsHookEx(state.hook) };
@@ -710,6 +745,11 @@ impl Input {
 
     pub fn set_table(&self, table: Table) {
         self.send(Message::Table(table));
+    }
+
+    /// Whether `Esc` closes the overview rather than reaching the app (T48).
+    pub fn take_escape(&self, taken: bool) {
+        self.send(Message::Escape(taken));
     }
 
     pub fn remove_hook_for_testing(&self) {

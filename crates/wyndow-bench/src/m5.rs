@@ -11,7 +11,8 @@ use wyndow_core::geom::{Point, Rect};
 use wyndow_platform::trace::{Kind, ticks};
 use wyndow_platform::window::{self, Hwnd};
 
-use crate::screen::{Curtain, Picture, click, drag, raise, work_area};
+use crate::restart::picture;
+use crate::screen::{Curtain, Picture, click, drag, point_at, raise, work_area};
 use crate::windows::TestWindows;
 use crate::{CONFIG, Check, Pipe, Wm, milliseconds, open_windows, system};
 
@@ -609,6 +610,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     overlays(&mut failures)?;
     dragging(&mut failures)?;
     beside(&mut failures)?;
+    let (drag_cpu, open_cpu) = overview(&mut failures)?;
     Ok(vec![
         Check {
             name: "M5 behaviour checks failed",
@@ -622,5 +624,193 @@ pub fn run() -> Result<Vec<Check>, String> {
             budget: 16.0,
             unit: "ms",
         },
+        Check {
+            name: "overview drag, CPU of one core",
+            value: drag_cpu,
+            budget: 3.0,
+            unit: "%",
+        },
+        Check {
+            name: "overview open and the mouse still, CPU of one core",
+            value: open_cpu,
+            budget: 0.5,
+            unit: "%",
+        },
     ])
+}
+
+/// The overview's thumbnail windows, top to bottom and left to right: those of
+/// its windows that hold no other.
+fn thumbnails(wm: &Wm) -> Result<Vec<Rect>, String> {
+    let area = work_area()?;
+    let panes: Vec<Rect> = own(wm, "wyndow.overview")
+        .into_iter()
+        .map(|(_, rect)| rect)
+        .filter(|rect| (rect.w, rect.h) != (area.w, area.h))
+        .collect();
+    let holds = |outer: &Rect, inner: &Rect| {
+        outer != inner
+            && outer.x <= inner.x
+            && outer.y <= inner.y
+            && outer.right() >= inner.right()
+            && outer.bottom() >= inner.bottom()
+    };
+    let mut leaves: Vec<Rect> = panes
+        .iter()
+        .filter(|pane| !panes.iter().any(|other| holds(pane, other)))
+        .copied()
+        .collect();
+    leaves.sort_by_key(|rect| (rect.y, rect.x));
+    Ok(leaves)
+}
+
+fn cpu_100ns(wm: &Wm) -> Result<u64, String> {
+    Ok(system::process(wm.child.id())
+        .ok_or("wyndow is gone")?
+        .cpu_100ns)
+}
+
+/// Percent of one core used over `run`.
+fn cpu(wm: &Wm, run: impl FnOnce()) -> Result<f64, String> {
+    let (before, started) = (cpu_100ns(wm)?, Instant::now());
+    run();
+    let used = (cpu_100ns(wm)? - before) as f64 / 1e7;
+    Ok(used / started.elapsed().as_secs_f64() * 100.0)
+}
+
+/// The names of the shown and of the focused workspace, and of the one each
+/// window is on.
+fn places(wm: &Wm) -> Result<(String, Vec<(String, i64)>), String> {
+    let picture = picture(wm)?;
+    let focused = picture
+        .iter()
+        .find(|(_, _, focused, ..)| *focused)
+        .map(|(name, ..)| name.clone())
+        .unwrap_or_default();
+    let windows = picture
+        .iter()
+        .flat_map(|(name, .., windows)| windows.iter().map(|(hwnd, _)| (name.clone(), *hwnd)))
+        .collect();
+    Ok((focused, windows))
+}
+
+fn on(windows: &[(String, i64)], name: &str) -> usize {
+    windows.iter().filter(|(of, _)| of == name).count()
+}
+
+/// T48: a drag and clicks on the overview with the mouse, checked over the
+/// pipe. Returns the CPU used while dragging and while nothing moves.
+fn overview(failures: &mut Failures) -> Result<(f64, f64), String> {
+    let _curtain = Curtain::new()?;
+    let test = TestWindows::new()?;
+    let mut wm = Wm::start_with(&CONFIG.replace(
+        "animations: { enabled: false }",
+        "animations: { enabled: true }",
+    ))?;
+    let area = work_area()?;
+    let backdrop = Point {
+        x: area.x + 5,
+        y: area.y + 5,
+    };
+    click(Point {
+        x: area.right() - 5,
+        y: area.y + area.h / 2,
+    })?;
+    opened(&test, &mut wm, 3)?;
+    wm.command("move --workspace 2")?;
+    pause(500);
+    let toggle = |wm: &Wm| -> Result<(), String> {
+        wm.command("toggle-overview")?;
+        pause(900);
+        Ok(())
+    };
+
+    toggle(&wm)?;
+    shot("overview-interactive")?;
+    let tiles = thumbnails(&wm)?;
+    println!("  thumbnails: {tiles:?}");
+    if tiles.len() != 3 {
+        failures.check("the overview shows three windows", false);
+        return Ok((f64::NAN, f64::NAN));
+    }
+    point_at(backdrop)?;
+    pause(500);
+    let open_cpu = cpu(&wm, || pause(5000))?;
+
+    // Workspace 1's first window, onto the left of the one on workspace 2.
+    let from = tiles[0].center();
+    let to = Point {
+        x: tiles[2].x + tiles[2].w / 8,
+        y: tiles[2].center().y,
+    };
+    let mut carried = Vec::new();
+    let mut indicated = false;
+    let mut drag_cpu = Ok(f64::NAN);
+    drag(from, to, || {
+        let _ = shot("overview-dragging");
+        carried = own(&wm, "wyndow.overview");
+        indicated = !own(&wm, "wyndow.sign").is_empty();
+        // Five seconds of a mouse at 125 Hz over both cards.
+        drag_cpu = cpu(&wm, || {
+            for step in 0..625 {
+                let at = if step / 100 % 2 == 0 { to } else { from };
+                let _ = point_at(Point {
+                    x: at.x + step % 40,
+                    y: at.y + step % 10,
+                });
+                pause(8);
+            }
+        });
+        let _ = point_at(to);
+        pause(100);
+    })?;
+    pause(800);
+    shot("overview-dropped")?;
+    failures.check(
+        "a dragged window follows the cursor",
+        carried
+            .iter()
+            .any(|(_, rect)| rect.contains(to) && rect.w == tiles[0].w),
+    );
+    failures.check("a drag shows where the window would land", indicated);
+    failures.check(
+        "the preview goes on release",
+        own(&wm, "wyndow.sign").is_empty(),
+    );
+    let (focused, windows) = places(&wm)?;
+    println!("  after the drop: focus {focused}, {windows:?}");
+    failures.check(
+        "the drop moves the window and the focus stays",
+        focused == "1" && on(&windows, "1") == 1 && on(&windows, "2") == 2,
+    );
+    failures.check(
+        "the overview stays open after a drop",
+        thumbnails(&wm)?.len() == 3,
+    );
+
+    // A click on a window of workspace 2 goes to it.
+    let tiles = thumbnails(&wm)?;
+    if let Some(&tile) = tiles.last() {
+        click(tile.center())?;
+        pause(900);
+    }
+    let (focused, _) = places(&wm)?;
+    failures.check(
+        "a click on a window goes to its workspace",
+        focused == "2" && own(&wm, "wyndow.overview").is_empty(),
+    );
+
+    toggle(&wm)?;
+    system::chord(&[0x1b])?;
+    pause(900);
+    failures.check("Esc closes it", own(&wm, "wyndow.overview").is_empty());
+
+    toggle(&wm)?;
+    click(backdrop)?;
+    pause(900);
+    failures.check(
+        "a click beside every card closes it",
+        own(&wm, "wyndow.overview").is_empty() && places(&wm)?.0 == "2",
+    );
+    Ok((drag_cpu?, open_cpu))
 }

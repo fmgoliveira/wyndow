@@ -12,9 +12,9 @@ use crate::{CONFIG, Check, Wm, open_windows};
 
 /// Per workspace: whether it is shown and focused, its layout, and its windows
 /// with their states.
-type Picture = BTreeSet<(String, bool, bool, String, BTreeSet<(i64, String)>)>;
+pub(crate) type Picture = BTreeSet<(String, bool, bool, String, BTreeSet<(i64, String)>)>;
 
-fn picture(wm: &Wm) -> Result<Picture, String> {
+pub(crate) fn picture(wm: &Wm) -> Result<Picture, String> {
     let output = Command::new(&wm.exe)
         .args(["query", "workspaces"])
         .output()

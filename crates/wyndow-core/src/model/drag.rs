@@ -50,8 +50,18 @@ impl Model {
             return None;
         }
         let workspace = self.workspace_at(cursor)?;
+        self.drop_plan_on(window, workspace, cursor)
+    }
+
+    /// [`Model::drop_plan`] on a workspace that need not be on screen.
+    pub(super) fn drop_plan_on(
+        &self,
+        window: WindowId,
+        workspace: WorkspaceId,
+        cursor: Point,
+    ) -> Option<DropPlan> {
         // Over its own tile, where it came from: back it goes.
-        let origin = entry.workspace;
+        let origin = self.windows[window].workspace;
         let own = self
             .tiled_rects(origin)
             .into_iter()
@@ -60,6 +70,18 @@ impl Model {
         if workspace == origin && own.is_some_and(|rect| rect.contains(cursor)) {
             return None;
         }
+        self.insertion(window, workspace, cursor)
+    }
+
+    /// Where the tiled `window` would be inserted with the cursor there,
+    /// wherever it is now.
+    pub(super) fn insertion(
+        &self,
+        window: WindowId,
+        workspace: WorkspaceId,
+        cursor: Point,
+    ) -> Option<DropPlan> {
+        let origin = self.windows[window].workspace;
         // The layout as it is without the window, which is where it goes.
         let mut tiling = self.workspaces[workspace].tiling.clone();
         if workspace == origin {

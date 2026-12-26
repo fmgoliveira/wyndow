@@ -458,11 +458,17 @@ pub struct Overlays {
 pub struct WorkspacePreview {
     /// What is behind shows through the backdrop, blurred.
     pub blur: bool,
+    /// A click on a workspace or a window goes there, and a window can be
+    /// dragged to another workspace.
+    pub interactive: bool,
 }
 
 impl Default for WorkspacePreview {
     fn default() -> Self {
-        Self { blur: true }
+        Self {
+            blur: true,
+            interactive: true,
+        }
     }
 }
 

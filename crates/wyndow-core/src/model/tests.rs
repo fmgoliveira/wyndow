@@ -1173,3 +1173,217 @@ fn borderless_fullscreen_stays_on_its_monitor_and_moves_whole() {
     let there = model.monitors[second].rect;
     assert!(places(&model.commit()).contains(&(1, Placement::Rect(there))));
 }
+
+fn board(model: &Model) -> Board {
+    model
+        .overview_board(model.monitor_order[0], 0.25, 20, 4)
+        .unwrap()
+}
+
+/// The middle of a window's tile in the overview.
+fn in_overview(board: &Board, hwnd: isize) -> Point {
+    let tile = board
+        .arranged
+        .tiles
+        .iter()
+        .find(|tile| tile.window == Hwnd(hwnd))
+        .unwrap();
+    tile.rect.center()
+}
+
+fn workspace_of(model: &Model, window: WindowId) -> &str {
+    name_of(model, model.windows[window].workspace)
+}
+
+/// Two windows side by side on workspace 1, shown, and one on workspace 2.
+fn overview_model() -> (Model, WindowId, WindowId, WindowId) {
+    let mut model = model("", 1);
+    to(&mut model, "2");
+    let c = open(&mut model, 3);
+    to(&mut model, "1");
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    (model, a, b, c)
+}
+
+#[test]
+fn a_click_in_the_overview_goes_to_what_is_there() {
+    let (mut model, a, _, c) = overview_model();
+    let shown = board(&model);
+    model.overview_click(&shown, in_overview(&shown, 1));
+    assert_eq!(model.focused_window(), Some(a));
+
+    model.overview_click(&shown, in_overview(&shown, 3));
+    model.commit();
+    assert_eq!(focused_name(&model), "2");
+    assert_eq!(model.focused_window(), Some(c));
+
+    // The empty part of the other card, and then the backdrop.
+    let shown = board(&model);
+    let screen = shown.arranged.screens[0];
+    let card_edge = Point {
+        x: screen.x - 2,
+        y: screen.y + 2,
+    };
+    model.overview_click(&shown, card_edge);
+    model.commit();
+    assert_eq!(focused_name(&model), "1");
+    model.overview_click(&shown, Point { x: 5, y: 5 });
+    assert!(model.commit().is_empty());
+    // A click on the workspace already focused does not go back to the last.
+    model.overview_click(&board(&model), card_edge);
+    model.commit();
+    assert_eq!(focused_name(&model), "1");
+}
+
+#[test]
+fn a_drop_on_a_window_splits_it_on_the_side_of_the_cursor() {
+    let (mut model, a, b, c) = overview_model();
+    let shown = board(&model);
+    let target = shown
+        .arranged
+        .tiles
+        .iter()
+        .find(|tile| tile.window == Hwnd(3))
+        .unwrap()
+        .rect;
+    let left = Point {
+        x: target.x + target.w / 8,
+        y: target.center().y,
+    };
+    assert_eq!(model.overview_drag(&shown, in_overview(&shown, 1)), Some(a));
+    model.overview_drop(&shown, a, left);
+    model.commit();
+    assert_eq!(workspace_of(&model, a), "2");
+    let two = model.windows[c].workspace;
+    let rects = model.tiled_rects(two);
+    let of = |id| rects.iter().find(|(w, _)| *w == id).unwrap().1;
+    assert!(of(a).x < of(c).x);
+    // What is displayed and focused stays.
+    assert_eq!(focused_name(&model), "1");
+    assert_eq!(model.focused_window(), Some(b));
+}
+
+#[test]
+fn a_drop_on_an_empty_part_moves_and_outside_every_card_does_nothing() {
+    let (mut model, a, _, _) = overview_model();
+    let shown = board(&model);
+    model.overview_drop(&shown, a, Point { x: 5, y: 5 });
+    assert!(model.commit().is_empty());
+
+    let screen = shown.arranged.screens[1];
+    let edge = Point {
+        x: screen.x - 2,
+        y: screen.center().y,
+    };
+    model.overview_drop(&shown, a, edge);
+    model.commit();
+    assert_eq!(workspace_of(&model, a), "2");
+
+    // On its own card's empty part it stays.
+    let shown = board(&model);
+    let screen = shown.arranged.screens[1];
+    model.overview_drop(
+        &shown,
+        a,
+        Point {
+            x: screen.x - 2,
+            y: screen.center().y,
+        },
+    );
+    assert!(model.commit().is_empty());
+}
+
+#[test]
+fn a_drop_rearranges_within_a_workspace() {
+    let (mut model, a, b, _) = overview_model();
+    let shown = board(&model);
+    let target = shown
+        .arranged
+        .tiles
+        .iter()
+        .find(|tile| tile.window == Hwnd(1))
+        .unwrap()
+        .rect;
+    let left = Point {
+        x: target.x + target.w / 8,
+        y: target.center().y,
+    };
+    model.overview_drop(&shown, b, left);
+    model.commit();
+    let rects = model.tiled_rects(model.windows[a].workspace);
+    let of = |id| rects.iter().find(|(w, _)| *w == id).unwrap().1;
+    assert!(of(b).x < of(a).x);
+    assert_eq!(model.focused_window(), Some(b));
+}
+
+#[test]
+fn zones_agree_with_what_a_drop_does() {
+    let (model, a, _, c) = overview_model();
+    let shown = board(&model);
+    let zones = model.overview_zones(&shown, a);
+    let at = |point| zones.iter().find(|zone| zone.hit.contains(point));
+    let tile = |hwnd| {
+        shown
+            .arranged
+            .tiles
+            .iter()
+            .find(|tile| tile.window == Hwnd(hwnd))
+            .unwrap()
+            .rect
+    };
+    // Over itself: nothing.
+    let own = at(tile(1).center()).unwrap();
+    assert_eq!((own.card, own.preview), (None, None));
+    // The left of the window on the other card.
+    let target = tile(3);
+    let point = Point {
+        x: target.x + target.w / 8,
+        y: target.y + target.h / 4,
+    };
+    let zone = at(point).unwrap();
+    assert!(zone.card.is_some_and(|card| card.contains(point)));
+    let preview = zone.preview.unwrap();
+    assert!(preview.x == target.x && preview.w < target.w);
+    let (mut dropped, ..) = overview_model();
+    dropped.overview_drop(&shown, a, point);
+    dropped.commit();
+    let rects = dropped.tiled_rects(dropped.windows[c].workspace);
+    let landed = rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    assert_eq!(shown.arranged.to_overlay(1, landed), preview);
+    assert_eq!(at(Point { x: 5, y: 5 }), None);
+}
+
+#[test]
+fn drops_in_a_strip_reach_columns_beside_the_screen() {
+    let yaml = "workspaces: [{name: '1', layout: scroll, scroll: {column_width: 60%}}, {name: '2'}]\n\
+                gaps: {inner_gap: 0px}";
+    let mut model = model(yaml, 1);
+    let a = open(&mut model, 1);
+    let b = open(&mut model, 2);
+    let c = open(&mut model, 3);
+    let shown = board(&model);
+    let screen = shown.arranged.screens[0];
+    let column = |hwnd| {
+        shown
+            .arranged
+            .tiles
+            .iter()
+            .find(|tile| tile.window == Hwnd(hwnd))
+            .unwrap()
+            .rect
+    };
+    // The first column has scrolled off, beside the card.
+    let off = column(1);
+    assert!(off.x < screen.x);
+    let point = Point {
+        x: off.x + off.w / 8,
+        y: off.center().y,
+    };
+    assert_eq!(model.overview_drag(&shown, point), Some(a));
+    model.overview_drop(&shown, c, point);
+    model.commit();
+    let rects = model.tiled_rects(model.windows[a].workspace);
+    let of = |id| rects.iter().find(|(w, _)| *w == id).unwrap().1;
+    assert!(of(c).x < of(a).x && of(a).x < of(b).x);
+}

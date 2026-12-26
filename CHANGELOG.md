@@ -2,6 +2,8 @@
 
 ## 1.1.0 (unreleased)
 
+- The overview takes the mouse: click a workspace or a window to go there, drag a window to another workspace or beside another window, and `Esc` closes it. `overlays.workspace_preview.interactive: false` turns this off.
+
 ## 1.0.0 (unreleased)
 
 - A promise of stability: config keys, commands, the command line and IPC do not break within 1.x (`docs/STABILITY.md`).

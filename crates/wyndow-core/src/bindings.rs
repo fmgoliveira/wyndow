@@ -102,6 +102,14 @@ pub fn active_table(config: &Config, modes: &[String], paused: bool) -> Table {
     )
 }
 
+/// Whether `Esc`, pressed with `held` down while the overview is shown, closes
+/// it (T48). It does with nothing but the Windows key and the modifiers of the
+/// hold that opened it, unless a binding with modifiers has the chord.
+pub fn overview_takes_escape(held: Held, hold: Option<Held>, bound: Option<&Chord>) -> bool {
+    let others = held - (Held::LWIN | Held::RWIN | hold.unwrap_or_default());
+    others.is_empty() && !bound.is_some_and(Chord::has_modifiers)
+}
+
 /// Modifiers held alone, as the Input thread sees them.
 #[derive(Debug, Default)]
 pub struct Hold {
@@ -129,6 +137,11 @@ impl Hold {
     /// Another key or the wheel: not a hold alone. One that ran stays.
     pub fn interrupted(&mut self) {
         self.due = None;
+    }
+
+    /// The modifiers of the hold that ran, while they are held.
+    pub fn running(&self) -> Option<Held> {
+        self.ran
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -163,6 +176,21 @@ mod tests {
         assert!(!hold.released(Held::LWIN));
         assert!(hold.released(Held::empty()));
         assert!(!hold.released(Held::empty()));
+    }
+
+    #[test]
+    fn escape_is_the_overviews_unless_modifiers_say_otherwise() {
+        let chord = |text: &str| crate::keys::parse_chord(text).unwrap();
+        let takes = overview_takes_escape;
+        assert!(takes(Held::empty(), None, None));
+        // Held open by the Windows key, or by another modifier.
+        assert!(takes(Held::LWIN, Some(Held::LWIN), None));
+        assert!(takes(Held::LALT, Some(Held::LALT), None));
+        // Task Manager, and a binding with modifiers, keep it.
+        assert!(!takes(Held::LCTRL | Held::LSHIFT, None, None));
+        assert!(!takes(Held::LWIN, None, Some(&chord("lwin+escape"))));
+        // A bare binding, as one that leaves a binding mode, waits its turn.
+        assert!(takes(Held::empty(), None, Some(&chord("escape"))));
     }
 
     #[test]

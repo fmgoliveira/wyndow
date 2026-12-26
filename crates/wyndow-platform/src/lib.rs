@@ -14,6 +14,7 @@ pub mod input;
 pub mod monitor;
 pub mod overlay;
 pub mod overview;
+pub mod overview_pointer;
 pub mod pipe;
 pub mod place;
 pub mod preview;

@@ -102,7 +102,7 @@ These come from the [example config](docs/examples/config.yaml). Change them as 
 | `Win` + `Shift` + arrows | Move the focus |
 | `Win` + `1`…`9` | Show a workspace |
 | `Win` + `Shift` + `1`…`9` | Send the window to a workspace |
-| Hold `Win` | Workspace overview |
+| Hold `Win` | Workspace overview: click a workspace or window to go there, drag windows between workspaces, `Esc` to close |
 | `Win` + `Shift` + `Space` | Float the window |
 | `Win` + `T` | Tile the window |
 | `Win` + `F` | Fullscreen |

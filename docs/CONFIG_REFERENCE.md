@@ -202,7 +202,7 @@ A list. There are no built-in bindings.
 
 A binding that ends in `..` is a hold: the modifiers before it, held alone. `lwin..300` is the left Windows key for 300 ms; `lwin..` takes `general.hold_duration_ms`. Only modifiers can be held, up to 10000 ms. Any other key or the wheel pressed first cancels it. Its commands run once; an overview a hold opened closes when a held key is let go.
 
-`toggle-overview` shows or closes the workspace overview of the monitor under the cursor. On a chord it stays until the command runs again.
+`toggle-overview` shows or closes the workspace overview of the monitor under the cursor. On a chord it stays until the command runs again. A click on a workspace or a window goes there, a window can be dragged to another workspace or beside another window, and `Esc` closes it (`overlays.workspace_preview.interactive`).
 
 ```yaml
 keybindings:
@@ -473,5 +473,6 @@ keybindings:
 | Key | Default | Meaning |
 |---|---|---|
 | `blur` | `true` | What is behind shows through the backdrop, blurred. Windows draws it plain when its transparency effects are off |
+| `interactive` | `true` | A click on a workspace or a window goes there; a window can be dragged to another workspace or onto a window to split its tile; `Esc` closes the overview. `false`: clicks do nothing and `Esc` goes to the app |
 
 Its look is set by `theme:` tokens `overlay.preview_backdrop` (`#101114@55%`), `overlay.preview_spacing` (`8px`), `overlay.preview_corners` (`rounded`), `overlay.preview_row` (`28%`), `overlay.preview_gap` (`24px`), `overlay.preview_edge` (`3px`) and `color.accent`, `color.surface`.

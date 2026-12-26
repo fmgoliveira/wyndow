@@ -27,7 +27,7 @@ fn scaled(model: &Model, monitor: MonitorId, length: Length) -> i32 {
 }
 
 /// A filled half of a tile with an edge around it.
-fn indicator(model: &Model, rect: Rect) -> Option<Sign> {
+pub(crate) fn indicator(model: &Model, rect: Rect) -> Option<Sign> {
     let monitor = model.monitor_for_rect(rect)?;
     let theme = &model.config().theme;
     let edge = scaled(model, monitor, theme.presel_edge).max(1);
