@@ -60,3 +60,16 @@ One session on the owner's laptop, 2026-12-26: Lenovo 83E2 (Windows calls the fa
 - **Cost charged elsewhere is probably small.** In the eight rounds without the worst noise (1 to 6, 11 and 12), the `System` process grew by 0.03 % of a core per receiver of eight (standard error 0.03). These rounds were picked after seeing the data. Added to the first row it gives about 0.46 %, still inside, with less certainty than the first row suggests.
 - **The cost exists only while a finger is on the touchpad.** Without touch there are no reports.
 - **Reading the setting.** On Nothing, `ThreeFingerSlideEnabled` and `FourFingerSlideEnabled` are 0. Before the session both were 0xffff, with key codes in the `*KeyParams` values, which looks like custom shortcuts.
+
+### The finished feature
+
+`feature-check.ps1` on the same laptop, 2026-12-26, one finger circling, blocks of 10 s, all of `wyndow.exe`:
+
+| Gestures | Blocks, % of one core | Mean |
+|---|---|---|
+| off | 0.764, 0.859, 1.079, 0.748 | 0.862 |
+| on | 1.672, 1.639, 1.974, 1.851 | 1.784 |
+
+- **They cost 0.92 ± 0.27 % of one core more, over the limit of D61.** The receiver of the spike took 0.44 %. It was measured while other programs kept the processor busy, and its loop is simpler; which of the two makes the difference is not known.
+- **The 0.86 % with gestures off is not from the touchpad reports.** Windows sends a `LOCATIONCHANGE` event for every move of the cursor, and the Events thread wakes for each, also with `focus_follows_cursor` off. This is so in 1.0.0-rc.1 and with any mouse.
+- **Feel:** the owner found every gesture right, the scrolling strip and the overview included.
