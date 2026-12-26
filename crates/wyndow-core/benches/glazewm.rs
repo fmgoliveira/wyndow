@@ -17,6 +17,9 @@ fn model(windows: isize) -> Model {
     let rect = Rect::new(0, 0, 3840, 2160);
     let monitor = MonitorInfo {
         device: r"\\.\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect,
         work_area: rect,
         dpi: 96,

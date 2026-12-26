@@ -91,6 +91,16 @@ impl Home {
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    fn monitors(&self) -> String {
+        let output = self
+            .command()
+            .args(["query", "monitors"])
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
     fn has_workspace(&self, name: &str) -> bool {
         self.workspaces()
             .is_some_and(|reply| reply.contains(&format!("\"name\":\"{name}\"")))
@@ -225,6 +235,11 @@ fn first_run_broken_config_and_message_box() {
     within("record once a config loads", || {
         fs::read(&record).unwrap() != kept
     });
+    // T50: what `bind_to_monitor` matches is there to copy.
+    let monitors = home.monitors();
+    println!("{monitors}");
+    assert!(monitors.contains(r#""internal":"#), "{monitors}");
+    assert!(monitors.contains(r#""id":"\\\\?\\DISPLAY"#), "{monitors}");
     running.exit();
     fs::remove_dir_all(home.root.join("local")).unwrap();
 

@@ -95,6 +95,7 @@ config gaps.outer_gap.top: null | number | string
 config gaps.outer_gap: null | object
 config gaps.scale_with_dpi: boolean
 config gaps: object
+config general.bind_workspaces: boolean
 config general.config_reload_commands: array
 config general.config_reload_commands[]: string
 config general.cursor_jump.enabled: boolean
@@ -208,7 +209,8 @@ config window_rules[].match[].window_title: null | object
 config window_rules[].match[]: object
 config window_rules[]: object
 config workspaces: array
-config workspaces[].bind_to_monitor: integer | null
+config workspaces[].bind_to_monitor: array | integer | null | string
+config workspaces[].bind_to_monitor[]: integer | string
 config workspaces[].display_name: null | string
 config workspaces[].keep_alive: boolean
 config workspaces[].layout: "scroll" | "tree"

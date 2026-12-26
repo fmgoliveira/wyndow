@@ -14,7 +14,7 @@ pub const NO_ORDER: u16 = u16::MAX;
 pub struct SavedWorkspace {
     /// [`workspace_hash`] or [`scratchpad_hash`] of its name.
     pub name: u64,
-    /// [`hash`] of its monitor's device name.
+    /// [`hash`] of its monitor's device path, or of its device name.
     pub monitor: u64,
     pub displayed: bool,
     pub focused: bool,
@@ -86,7 +86,7 @@ pub fn snapshot(model: &Model, out: &mut Session) {
         };
         out.workspaces.push(SavedWorkspace {
             name,
-            monitor: hash(&monitor.device),
+            monitor: hash(monitor.key()),
             displayed: !workspace.scratchpad && model.displayed(workspace.monitor) == Some(id),
             focused: id == focused,
             scroll: workspace.tiling.strip().is_some(),

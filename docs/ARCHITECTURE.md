@@ -57,7 +57,7 @@ Moves Wyndow caused are recorded (hwnd + target rect + deadline) so their `EVENT
 | Frame clock | `DCompositionWaitForCompositorClock`, `DCompositionGetFrameStatistics` |
 | Config watch | `ReadDirectoryChangesW` (overlapped) on the config's folder |
 | IPC | Named pipe `\\.\pipe\wyndow` (overlapped), WebSocket on `127.0.0.1:6123` via `tungstenite` over a non-blocking socket registered with `WSAEventSelect` |
-| Crash recovery | A 4 KB memory-mapped file `%LOCALAPPDATA%\wyndow\restore.bin` with every cloaked/moved hwnd and its original rect. A second, 16 KB one, `session.bin`, holds each window's workspace, so a restart puts it back (T42): workspaces and monitors by name hash, windows by handle, process id and start time |
+| Crash recovery | A 4 KB memory-mapped file `%LOCALAPPDATA%\wyndow\restore.bin` with every cloaked/moved hwnd and its original rect. A second, 16 KB one, `session.bin`, holds each window's workspace, so a restart puts it back (T42): workspaces by name hash and monitors by device path hash, windows by handle, process id and start time |
 
 ## Budgets
 
