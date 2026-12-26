@@ -711,9 +711,16 @@ fn cpu_100ns(wm: &Wm) -> Result<u64, String> {
 /// Percent of one core used over `run`.
 fn cpu(wm: &Wm, run: impl FnOnce()) -> Result<f64, String> {
     let (before, started) = (cpu_100ns(wm)?, Instant::now());
+    let from = system::cycles(&wm.child).ok_or("wyndow is gone")?;
     run();
-    let used = (cpu_100ns(wm)? - before) as f64 / 1e7;
-    Ok(used / started.elapsed().as_secs_f64() * 100.0)
+    let to = system::cycles(&wm.child).ok_or("wyndow is gone")?;
+    let ticks = (cpu_100ns(wm)? - before) as f64 / 1e7 / started.elapsed().as_secs_f64();
+    let cpu = (to.0 - from.0) as f64 / (to.1 - from.1) as f64 * 100.0;
+    println!(
+        "  CPU by clock ticks: {:.3} %, by cycles: {cpu:.3} %",
+        ticks * 100.0
+    );
+    Ok(cpu)
 }
 
 /// The names of the shown and of the focused workspace, and of the one each
