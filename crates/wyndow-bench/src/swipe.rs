@@ -227,7 +227,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     drop(wm);
 
     // Four fingers: the overview.
-    let mut wm = Wm::start_with(&config())?;
+    let wm = Wm::start_with(&config())?;
     pause();
     let first = displayed(&picture(&wm)?);
     let steps: [(&str, &str, bool); 6] = [
