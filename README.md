@@ -29,6 +29,7 @@ https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
 - **Drag to rearrange.** Drag a tiled window by its title bar to re-insert it somewhere else.
 - **Scrolling workspaces.** Any workspace can switch to a strip of columns, and each monitor scrolls on its own.
 - **Scratchpads**, floating and ignore rules, presel, equalize and rotate.
+- **Sticky windows.** A video or a timer can stay on screen across workspaces (`toggle-sticky`).
 
 ### Workspaces
 

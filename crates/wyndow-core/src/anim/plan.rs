@@ -107,8 +107,9 @@ pub fn plan(scene: &Scene, effects: &[Effect]) -> Vec<AnimJob> {
             jobs.insert(0, job);
         }
     }
-    // Left out for one CI run, to measure what a switch does without it.
-    let _ = stay;
+    for entry in scene.before {
+        stay(scene, entry, &mut jobs);
+    }
     jobs
 }
 

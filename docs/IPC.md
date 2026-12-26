@@ -89,10 +89,12 @@ Window = {
   "type": "window", "handle": 197204, "title": "…", "className": "…",
   "processName": "zen", "workspace": "1",
   "state": {"type": "tiling"},
-  "displayState": "shown", "hasFocus": true,
+  "displayState": "shown", "hasFocus": true, "sticky": false,
   "x": 0, "y": 0, "width": 960, "height": 1040
 }
 ```
+
+`sticky` says the window was made sticky (`toggle-sticky`): while it floats it is on whichever workspace its monitor shows. The GlazeWM WebSocket does not report it.
 
 `state` is `{"type": "tiling"}`, `{"type": "floating", "centered": true, "shownOnTop": false}`, `{"type": "fullscreen", "maximized": true, "shownOnTop": false}` or `{"type": "minimized"}`. `displayState` is `shown`, `hidden` (on a workspace that is not displayed) or `minimized`.
 

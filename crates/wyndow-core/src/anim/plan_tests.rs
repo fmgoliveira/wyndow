@@ -396,3 +396,32 @@ animations: {events: {workspace_switch: {style: slide, axis: horizontal}}}")
     assert_eq!(jobs[0].kind, Kind::SwitchIn);
     assert_eq!(jobs[0].clip, Some(right));
 }
+
+#[test]
+fn a_sticky_window_stands_still_above_a_switch() {
+    let mut world = World::new(model(""));
+    world.open(1);
+    world.open(2);
+    let id = world.model.window_by_hwnd(Hwnd(2)).unwrap();
+    world.model.set_state(
+        id,
+        WindowState::Floating {
+            centered: true,
+            on_top: false,
+        },
+    );
+    world.model.set_sticky(id, true);
+    let before = shown(&world.model);
+    world.step(&before, &[]);
+    // Onto an empty workspace and back, where only the tiled window moves.
+    for name in ["2", "1"] {
+        let at = world.screen[&Hwnd(2)];
+        let jobs = world.switch(name);
+        let still: Vec<&AnimJob> = jobs.iter().filter(|job| job.kind == Kind::Stay).collect();
+        assert_eq!(still.len(), 1, "{jobs:?}");
+        assert_eq!(still[0].hwnd, Hwnd(2));
+        assert_eq!((still[0].from, still[0].to), (Pose::at(at), Pose::at(at)));
+        assert_eq!(jobs.last().map(|job| job.kind), Some(Kind::Stay));
+        assert!(jobs.iter().filter(|job| job.hwnd == Hwnd(2)).count() == 1);
+    }
+}

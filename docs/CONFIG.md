@@ -44,6 +44,7 @@ GlazeWM syntax. Unknown command in a keybinding or rule → warning, that bindin
 | `move-workspace --direction <dir>` | GlazeWM | T12 |
 | `resize --width <±n%\|±npx>`, `--height ...` | GlazeWM | T11 |
 | `toggle-floating [--centered]`, `toggle-tiling`, `toggle-fullscreen`, `toggle-minimized`, `set-floating`, `set-tiling` | GlazeWM | T11 |
+| `toggle-sticky`, `set-sticky [--off]` | Wyndow ([sticky windows](CONFIG_REFERENCE.md#sticky-windows)) | T49 |
 | `close` | GlazeWM | T11 (animated in T26) |
 | `ignore` (rules only) | GlazeWM | T10 |
 | `toggle-tiling-direction` | GlazeWM, mapped | T21: presel on the axis opposite to the focused window's parent split |

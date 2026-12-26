@@ -185,9 +185,11 @@ window_rules:
   - commands: [ignore]
     match:
       - window_process: { equals: zebar }
-      - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
       - window_process: { equals: EXCEL }
         window_class: { not_regex: XLMAIN }
+  - commands: ["set-floating", "set-sticky"]
+    match:
+      - window_title: { regex: "[Pp]icture.in.[Pp]icture" }
   - commands: ["toggle-floating --centered"]
     match:
       - window_title: { includes: Calculator }
@@ -195,6 +197,18 @@ window_rules:
     match:
       - window_process: { equals: mpv }
 ```
+
+## Sticky windows
+
+A sticky window is a floating window shown on whichever workspace its monitor displays. It stays on its monitor, and does not move or animate when the workspace changes. Neither command has a default binding.
+
+- `set-sticky` on a tiled window floats it first. On a fullscreen or minimized window it applies once the window floats again. A scratchpad window cannot be sticky.
+- `set-sticky --off` leaves the window floating. `toggle-tiling`, `set-tiling`, `toggle-floating` back to a tile, `move --workspace` and `move --scratchpad` end the stickiness too. `move --direction` to another monitor keeps it, on that monitor.
+- After a workspace change the new workspace's window has the focus, not the sticky one, unless there is no other.
+- A workspace holding only a sticky window counts as empty.
+- In the overview it is shown on the displayed workspace only. A click on it focuses it. Dragged onto another workspace it moves there and is no longer sticky; let go on its own workspace, nothing changes.
+- It is kept above other windows only as any floating window is (`state_defaults.floating.shown_on_top`).
+- It stays sticky after a restart (`general.restore_workspaces`).
 
 ## `keybindings`
 
@@ -274,6 +288,7 @@ Used in `keybindings`, `window_rules`, the `*_commands` lists, and from the comm
 | `resize --width <±n%\|±npx>`, `--height <...>` | Resize the window, or its column in a strip |
 | `toggle-floating [--centered]`, `set-floating [--centered]` | Float |
 | `toggle-tiling`, `set-tiling` | Tile |
+| `toggle-sticky`, `set-sticky [--off]` | Keep a window on screen across workspaces; see [sticky windows](#sticky-windows) |
 | `toggle-fullscreen`, `toggle-minimized` | |
 | `close` | Close the window |
 | `toggle-tiling-direction` | Choose where the next window splits the focused one |
