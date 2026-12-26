@@ -97,12 +97,16 @@ impl Model {
             .monitor_order
             .iter()
             .copied()
-            .find(|id| hash(&self.monitors[*id].device) == record.monitor);
-        let monitor = own
+            .find(|id| hash(self.monitors[*id].key()) == record.monitor)
+            // A record of 1.0 names it by device.
             .or_else(|| {
-                let bound = self.config.workspaces[index].bind_to_monitor?;
-                self.monitor_order.get(bound as usize).copied()
-            })
+                self.monitor_order
+                    .iter()
+                    .copied()
+                    .find(|id| hash(&self.monitors[*id].device) == record.monitor)
+            });
+        let monitor = own
+            .or_else(|| self.bound_monitor(index))
             .or_else(|| self.primary_monitor())?;
         let active = self.workspace_by_name(&self.config.workspaces[index].name);
         let id = match active {

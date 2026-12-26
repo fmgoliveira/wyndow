@@ -15,6 +15,9 @@ fn model() -> Model {
         Arc::new(config),
         vec![MonitorInfo {
             device: "DISPLAY1".into(),
+            name: String::new(),
+            id: String::new(),
+            internal: false,
             rect: Rect::new(0, 0, 1000, 600),
             work_area: Rect::new(0, 0, 1000, 560),
             dpi: 96,

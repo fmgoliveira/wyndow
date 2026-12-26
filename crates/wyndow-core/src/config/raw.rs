@@ -62,6 +62,8 @@ pub struct General {
     pub hold_duration_ms: u32,
     /// Windows go back to their workspaces after a restart (D52).
     pub restore_workspaces: bool,
+    /// `false` ignores every `bind_to_monitor` (D60).
+    pub bind_workspaces: bool,
 }
 
 // The defaults of an absent key are GlazeWM's.
@@ -78,6 +80,7 @@ impl Default for General {
             show_all_in_taskbar: false,
             hold_duration_ms: 300,
             restore_workspaces: true,
+            bind_workspaces: true,
         }
     }
 }
@@ -258,14 +261,34 @@ pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    /// A position counted from 0, left to right; a monitor's name (`NAME#2` is
+    /// the second of two), `id:<part of its device path>`, `internal` or
+    /// `primary`; or a list of these, the first one connected winning.
     #[serde(default)]
-    pub bind_to_monitor: Option<u32>,
+    pub bind_to_monitor: Option<MonitorBinding>,
     #[serde(default)]
     pub keep_alive: bool,
     #[serde(default)]
     pub layout: WorkspaceLayout,
     #[serde(default)]
     pub scroll: Scroll,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(
+    untagged,
+    expecting = "bind_to_monitor takes a monitor number from 0, a name, `id:<text>`, `internal`, `primary` or a list of these"
+)]
+pub enum MonitorBinding {
+    One(MonitorKey),
+    Preference(Vec<MonitorKey>),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MonitorKey {
+    Position(u32),
+    Name(String),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema)]

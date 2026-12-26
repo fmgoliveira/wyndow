@@ -14,6 +14,9 @@ fn model_on(yaml: &str, width: i32, height: i32) -> Model {
     let config = Arc::new(crate::config::load(&yaml).unwrap().config);
     let monitor = MonitorInfo {
         device: "\\\\.\\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(0, 0, width, height),
         work_area: Rect::new(0, 0, width, height - 40),
         dpi: 96,
@@ -289,6 +292,9 @@ fn a_scroll_slides_columns_out_and_in_on_their_own_monitor() {
     let config = Arc::new(crate::config::load(yaml).unwrap().config);
     let monitor = MonitorInfo {
         device: "\\\\.\\DISPLAY1".into(),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(0, 0, 1920, 1080),
         work_area: AREA,
         dpi: 96,
@@ -361,6 +367,9 @@ animations: {events: {workspace_switch: {style: slide, axis: horizontal}}}")
     );
     let monitor = |index: i32| MonitorInfo {
         device: format!("\\\\.\\DISPLAY{}", index + 1),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(index * 1920, 0, 1920, 1080),
         work_area: Rect::new(index * 1920, 0, 1920, 1040),
         dpi: 96,

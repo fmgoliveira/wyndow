@@ -107,11 +107,14 @@ Workspace = {
 }
 
 Monitor = {
-  "type": "monitor", "deviceName": "\\\\.\\DISPLAY1", "dpi": 96,
+  "type": "monitor", "deviceName": "\\\\.\\DISPLAY1",
+  "name": "DELL U2723QE", "id": "\\\\?\\DISPLAY#DEL41C5#…", "internal": false, "dpi": 96,
   "primary": true, "hasFocus": true, "children": [Workspace],
   "x": 0, "y": 0, "width": 1920, "height": 1080
 }
 ```
+
+`name` is what Windows' display settings call the monitor (often empty for a laptop's own screen), `id` its device path, and `internal` says it is a laptop's own screen: the values [`bind_to_monitor`](CONFIG_REFERENCE.md#binding-to-monitors) matches. The GlazeWM WebSocket does not report them.
 
 `children` of a workspace is in focus order, most recently focused first.
 

@@ -27,6 +27,7 @@ https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
 
 - **No layout modes.** A new window splits the tile under the cursor, Hyprland dwindle style.
 - **Drag to rearrange.** Drag a tiled window by its title bar to re-insert it somewhere else.
+- **Workspaces bound to monitors.** By position, by name (`"DELL U2723QE"`, `internal`, `primary`) or a list in order of preference, so docking does not scramble them.
 - **Scrolling workspaces.** Any workspace can switch to a strip of columns, and each monitor scrolls on its own.
 - **Scratchpads**, floating and ignore rules, presel, equalize and rotate.
 - **Sticky windows.** A video or a timer can stay on screen across workspaces (`toggle-sticky`).

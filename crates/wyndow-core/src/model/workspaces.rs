@@ -2,8 +2,11 @@
 
 use std::sync::Arc;
 
+use smallvec::SmallVec;
+
 use super::{Effect, Model, ModelEvent, MonitorId, WindowState, Workspace, WorkspaceId};
 use crate::command::WorkspaceTarget;
+use crate::config::MonitorRef;
 use crate::geom::Direction;
 use crate::layout::{Tiling, WindowId};
 
@@ -54,43 +57,77 @@ impl Model {
         id
     }
 
-    fn monitor_index(&self, monitor: MonitorId) -> Option<u32> {
-        self.monitor_order
-            .iter()
-            .position(|id| *id == monitor)
-            .map(|index| index as u32)
+    fn find_monitor(&self, wanted: &MonitorRef) -> Option<MonitorId> {
+        let mut all = self.monitor_order.iter().copied();
+        let monitor = |id: &MonitorId| &self.monitors[*id];
+        match wanted {
+            MonitorRef::Position(position) => all.nth(*position as usize),
+            MonitorRef::Primary => all.find(|id| monitor(id).primary),
+            MonitorRef::Internal => all.find(|id| monitor(id).internal),
+            MonitorRef::Id(part) => all.find(|id| {
+                let path = monitor(id).id.as_bytes();
+                path.windows(part.len())
+                    .any(|at| at.eq_ignore_ascii_case(part.as_bytes()))
+            }),
+            MonitorRef::Name { name, nth } => all
+                .filter(|id| {
+                    let found = monitor(id).name.chars().flat_map(char::to_lowercase);
+                    found.eq(name.chars())
+                })
+                .nth(*nth as usize - 1),
+        }
     }
 
-    fn inactive_configs(&self) -> impl Iterator<Item = (usize, Option<u32>)> {
+    /// The monitor the workspace at `index` of the config is bound to among
+    /// those connected, and the entry of its list that says so (T50).
+    pub(super) fn binding(&self, index: usize) -> Option<(&MonitorRef, MonitorId)> {
+        if !self.config.general.bind_workspaces {
+            return None;
+        }
+        self.config.workspaces[index]
+            .bind_to_monitor
+            .iter()
+            .find_map(|wanted| Some((wanted, self.find_monitor(wanted)?)))
+    }
+
+    pub(super) fn bound_monitor(&self, index: usize) -> Option<MonitorId> {
+        self.binding(index).map(|(_, monitor)| monitor)
+    }
+
+    fn inactive_configs(&self) -> impl Iterator<Item = (usize, Option<MonitorId>)> {
         self.config
             .workspaces
             .iter()
             .enumerate()
             .filter(|(_, config)| self.workspace_by_name(&config.name).is_none())
-            .map(|(index, config)| (index, config.bind_to_monitor))
+            .map(|(index, _)| (index, self.bound_monitor(index)))
     }
 
     /// The workspace to open on a monitor that has none: one bound to it, else
-    /// the first unbound one, else the first one.
+    /// the first unbound one, else the first one. A binding to a monitor that
+    /// is not there counts as none.
     fn config_for_monitor(&self, monitor: MonitorId) -> Option<usize> {
-        let index = self.monitor_index(monitor);
         self.inactive_configs()
-            .find(|(_, bound)| *bound == index)
+            .find(|(_, bound)| *bound == Some(monitor))
             .or_else(|| self.inactive_configs().find(|(_, bound)| bound.is_none()))
             .or_else(|| self.inactive_configs().next())
             .map(|(index, _)| index)
     }
 
-    pub(super) fn populate_monitor(&mut self, monitor: MonitorId) {
-        let index = self.monitor_index(monitor);
-        let bound: Vec<usize> = self
+    /// Opens the `keep_alive` workspaces bound to `monitor` that are not open.
+    pub(super) fn activate_bound(&mut self, monitor: MonitorId) {
+        let bound: SmallVec<[usize; 16]> = self
             .inactive_configs()
-            .filter(|(at, bound)| *bound == index && self.config.workspaces[*at].keep_alive)
+            .filter(|(at, bound)| *bound == Some(monitor) && self.config.workspaces[*at].keep_alive)
             .map(|(at, _)| at)
             .collect();
         for config in bound {
             self.activate(config, monitor);
         }
+    }
+
+    pub(super) fn populate_monitor(&mut self, monitor: MonitorId) {
+        self.activate_bound(monitor);
         if self.monitors[monitor].workspaces.is_empty() {
             match self.config_for_monitor(monitor) {
                 Some(config) => {
@@ -138,9 +175,8 @@ impl Model {
             return Some(id);
         }
         let index = self.config.workspaces.iter().position(|w| w.name == name)?;
-        let monitor = self.config.workspaces[index]
-            .bind_to_monitor
-            .and_then(|bound| self.monitor_order.get(bound as usize).copied())
+        let monitor = self
+            .bound_monitor(index)
             .unwrap_or(self.workspaces[self.focused_workspace].monitor);
         Some(self.activate(index, monitor))
     }
@@ -219,6 +255,10 @@ impl Model {
         }
         // From a scratchpad, what counts is the workspace behind it.
         let origin = self.underlying(self.focused_workspace);
+        if origin != target {
+            // Gone elsewhere: a monitor that returns leaves the focus alone.
+            self.forget_stand_ins();
+        }
         self.display(target);
         self.focused_workspace = target;
         if origin != target {

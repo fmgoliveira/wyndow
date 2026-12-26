@@ -11,6 +11,9 @@ use crate::session::{self, Session};
 fn monitor(index: i32) -> MonitorInfo {
     MonitorInfo {
         device: format!("DISPLAY{index}"),
+        name: String::new(),
+        id: String::new(),
+        internal: false,
         rect: Rect::new(index * 1000, 0, 1000, 600),
         work_area: Rect::new(index * 1000, 0, 1000, 560),
         dpi: 96,

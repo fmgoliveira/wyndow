@@ -53,6 +53,7 @@ Value syntaxes used below:
 | `show_all_in_taskbar` | `false` | `true` keeps the taskbar buttons of hidden windows |
 | `hold_duration_ms` | `300` | How long a `..` binding is held when it names no duration |
 | `restore_workspaces` | `true` | After any restart, windows that are still open go back to their workspaces |
+| `bind_workspaces` | `true` | `false` ignores every [`bind_to_monitor`](#binding-to-monitors) |
 
 With `restore_workspaces`, each monitor shows the workspace it showed before, with the layout kind `toggle-layout` gave it (otherwise the config's), and tiles return in the same order. Split directions, ratios, stacked columns and column widths are not kept. Floating windows stay where they are, and scratchpad windows go back into their scratchpad. `false` turns this off and clears what was recorded.
 
@@ -144,7 +145,7 @@ A list. With none, each monitor gets a numbered one.
 |---|---|---|
 | `name` | required | What commands and keybindings call it. Names must differ |
 | `display_name` | none | What a bar shows instead |
-| `bind_to_monitor` | none | Monitor number, counted from `0`, left to right then top to bottom |
+| `bind_to_monitor` | none | The monitor it belongs on: see [below](#binding-to-monitors) |
 | `keep_alive` | `false` | Keep it when it is empty |
 | `layout` | `tree` | `tree`: new windows split the tile under the cursor. `scroll`: a scrolling strip of columns |
 | `scroll.column_width` | `50%` | Width of a new column, `10%` to `100%` |
@@ -163,6 +164,29 @@ workspaces:
 ```
 
 In a scrolling workspace a column that is partly off screen shows as a dimmed preview, and clicking it scrolls to it.
+
+### Binding to monitors
+
+`bind_to_monitor` takes a number, a name, or a list of these in order of preference. The first that is connected wins; if none is, the workspace counts as unbound.
+
+| Value | The monitor |
+|---|---|
+| `0`, `1`, … | By position, counted left to right, then top to bottom, as in GlazeWM. Docking or moving a screen changes these |
+| `"DELL U2723QE"` | By the name Windows' display settings show, ignoring case |
+| `"DELL U2723QE#2"` | The second of that name, from the left |
+| `"id:DEL41C5"` | Part of its device path, which holds the model and the connection |
+| `internal` | A laptop's own screen |
+| `primary` | The main display |
+
+`wyndow query monitors` shows each monitor's `name`, `id` and `internal`. A device path has backslashes, so quote an `id:` value with single quotes.
+
+```yaml
+workspaces:
+  - name: "1"
+    bind_to_monitor: ["DELL U2723QE", internal]
+```
+
+Whenever a monitor connects or disconnects, each open bound workspace goes to its best connected match, and to the primary only if none matches. When a monitor only disconnects, a number moves no workspace off a monitor that is still there, although the positions are counted anew. Rearranging screens or changing the main one moves nothing. A workspace moved by hand with `move-workspace` stays until monitors next connect or disconnect. Reloading the config moves no open workspace.
 
 ## `window_rules`
 

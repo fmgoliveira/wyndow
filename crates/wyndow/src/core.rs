@@ -18,8 +18,8 @@ use wyndow_core::geom::Rect;
 use wyndow_core::ipc::glazewm;
 use wyndow_core::layout::WindowId;
 use wyndow_core::model::{
-    Board, Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, Neighbourhood, NewWindow,
-    Placement, WindowState,
+    Board, Effect, Enforce, Hwnd, Model, ModelEvent, MonitorId, MonitorInfo, Neighbourhood,
+    NewWindow, Placement, WindowState,
 };
 use wyndow_core::preview::Pointer;
 use wyndow_core::rules::manageable::{Verdict, manageable};
@@ -81,6 +81,8 @@ struct Client {
 
 pub struct Core {
     model: Model,
+    /// Read at start and on display changes only (T50).
+    monitor_names: monitor::Identities,
     config_path: PathBuf,
     guard: Guard,
     /// Which window is on which workspace, for the next start (T42).
@@ -189,9 +191,11 @@ impl Core {
         filter.set_follow_cursor(config.general.focus_follows_cursor);
         let mut guard = guard;
         guard.hide_from_taskbar = !config.general.show_all_in_taskbar;
-        let model = Model::new(config, monitor::monitors());
+        let mut identities = monitor::Identities::default();
+        let model = Model::new(config, named_monitors(&mut identities));
         Core {
             model,
+            monitor_names: identities,
             config_path,
             guard,
             session,
@@ -747,7 +751,9 @@ impl Core {
             }
             Event::DisplayChanged => {
                 self.instant = true;
-                let changed = self.model.update_monitors(&monitor::monitors());
+                self.monitor_names = monitor::Identities::read();
+                let found = named_monitors(&mut self.monitor_names);
+                let changed = self.model.update_monitors(&found);
                 if std::mem::take(&mut self.resumed) && !changed {
                     self.model.redraw();
                 }
@@ -756,7 +762,8 @@ impl Core {
             Event::SettingChanged => {
                 self.motion.read_system_setting();
                 self.instant = true;
-                self.model.update_monitors(&monitor::monitors());
+                let found = named_monitors(&mut self.monitor_names);
+                self.model.update_monitors(&found);
             }
             Event::Resumed | Event::SessionUnlocked => self.resumed = true,
             // The modifier's release goes to the lock screen.
@@ -1735,6 +1742,17 @@ impl Core {
 }
 
 /// Applies the batch, noting the moves it had to correct.
+/// The monitors, named from `names`, which is read again only when it is not of
+/// these monitors.
+fn named_monitors(names: &mut monitor::Identities) -> Vec<MonitorInfo> {
+    let mut found = monitor::monitors();
+    if !names.apply(&mut found) {
+        *names = monitor::Identities::read();
+        names.apply(&mut found);
+    }
+    found
+}
+
 fn flush(batch: &mut Batch, filter: &Filter, placed: &mut [(Hwnd, Rect, Rect)]) {
     batch.apply(|corrected| {
         filter.expect(corrected.hwnd, corrected.outer);

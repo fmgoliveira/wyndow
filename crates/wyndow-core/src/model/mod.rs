@@ -169,7 +169,7 @@ pub struct Workspace {
     pub name: Arc<str>,
     pub display_name: Option<Arc<str>>,
     pub monitor: MonitorId,
-    /// The device of the monitor it was on before that one went away.
+    /// The key of the monitor it was on before that one went away.
     home: Option<String>,
     /// The tree or the scrolling strip its tiled windows are in (D7).
     pub tiling: Tiling,
@@ -189,6 +189,12 @@ pub struct Workspace {
 #[derive(Debug)]
 pub struct Monitor {
     pub device: String,
+    /// What display settings calls it; often empty for a laptop's own screen.
+    pub name: String,
+    /// The device path: the same monitor on the same connection keeps it.
+    pub id: String,
+    /// A laptop's own screen.
+    pub internal: bool,
     pub rect: Rect,
     pub work_area: Rect,
     pub dpi: u32,
@@ -197,9 +203,24 @@ pub struct Monitor {
     pub workspaces: Vec<WorkspaceId>,
 }
 
+impl Monitor {
+    /// What tells it from the others after they are plugged in again: its
+    /// device path, else its device name, which Windows hands out anew.
+    pub(crate) fn key(&self) -> &str {
+        if self.id.is_empty() {
+            &self.device
+        } else {
+            &self.id
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MonitorInfo {
     pub device: String,
+    pub name: String,
+    pub id: String,
+    pub internal: bool,
     pub rect: Rect,
     pub work_area: Rect,
     pub dpi: u32,
@@ -231,6 +252,8 @@ pub struct Model {
     jump_requested: bool,
     serial: u64,
     settling: Tracker,
+    /// What the monitors that went were showing.
+    away: Vec<monitors::Away>,
 }
 
 impl Model {
@@ -256,10 +279,14 @@ impl Model {
             jump_requested: false,
             serial: 0,
             settling: Tracker::default(),
+            away: Vec::new(),
         };
         for info in monitors {
             let id = model.monitors.insert(Monitor {
                 device: info.device,
+                name: info.name,
+                id: info.id,
+                internal: info.internal,
                 rect: info.rect,
                 work_area: info.work_area,
                 dpi: info.dpi,
@@ -406,6 +433,10 @@ impl Model {
         self.redraw();
     }
 }
+
+#[cfg(test)]
+#[path = "bind_tests.rs"]
+mod bind_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]
