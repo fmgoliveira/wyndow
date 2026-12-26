@@ -56,7 +56,7 @@ text:
   family: "Segoe UI Variable"
   size: 12px
 
-gesture:                       # touchpad swipes (T52)
+gesture:                       # touchpad swipes (T52); checked against the T51 recording, which has only quick swipes
   lock: 3%                     # travel before the axis is chosen, of the touchpad's side
   step: 25%                    # travel for one whole workspace, of the touchpad's side
   commit: 35%                  # of a step: a slow swipe this far goes through
