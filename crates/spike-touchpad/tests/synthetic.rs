@@ -3,6 +3,7 @@
 
 #![cfg(windows)]
 
+use std::io::Write;
 use std::process::Command;
 
 #[test]
@@ -14,7 +15,8 @@ fn synthetic_session_writes_every_section() {
         .status()
         .unwrap();
     let text = std::fs::read_to_string(&out).unwrap_or_default();
-    println!("{text}");
+    // Not `println!`, which the test harness keeps: CI's log shows the file.
+    let _ = std::io::stdout().write_all(text.as_bytes());
     let _ = std::fs::remove_file(&out);
     assert!(status.success());
     for wanted in [
