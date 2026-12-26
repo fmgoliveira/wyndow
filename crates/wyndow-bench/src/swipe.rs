@@ -325,9 +325,12 @@ pub fn run() -> Result<Vec<Check>, String> {
         let at = focused(wm)?;
         Ok(!window::is_cloaked(at))
     };
-    // The last window opened has the focus: the viewport is at the far end.
+    // Where the columns went depends on the cursor: go to one end first.
+    wm.command("debug-swipe 3 40 0 20 lift")?;
+    pause();
     let (cloaks, at) = (hidden(), focused(&wm)?);
     check("some columns are out of view", cloaks.contains(&true));
+    check("at one end, the focused column is in view", in_view(&wm)?);
     for (name, swipe) in [
         ("strip cancel", "debug-swipe 3 1 0 30 lift"),
         ("strip silence", "debug-swipe 3 1 0 30"),
@@ -340,8 +343,8 @@ pub fn run() -> Result<Vec<Check>, String> {
             hidden() == cloaks,
         );
     }
-    // Fingers right, far: the content follows, to earlier columns.
-    wm.command("debug-swipe 3 40 0 20 lift")?;
+    // Fingers left, far: the content follows, to the other end.
+    wm.command("debug-swipe 3 -40 0 20 lift")?;
     pause();
     check(
         "a swipe along the strip focuses another column",
@@ -350,7 +353,7 @@ pub fn run() -> Result<Vec<Check>, String> {
     check("the focused column is in view", in_view(&wm)?);
     check("the strip moved", hidden() != cloaks);
 
-    wm.command("debug-swipe 3 -40 0 20")?;
+    wm.command("debug-swipe 3 40 0 20")?;
     wm.child.kill().map_err(|error| error.to_string())?;
     wm.child.wait().map_err(|error| error.to_string())?;
     drop(wm);
