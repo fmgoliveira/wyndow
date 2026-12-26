@@ -7,12 +7,13 @@
 
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Devices::HumanInterfaceDevice::*;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Threading::SetEvent;
 use windows::Win32::UI::Input::{
     GetRawInputDeviceInfoW, GetRawInputDeviceList, RAWINPUT, RAWINPUTDEVICE, RAWINPUTDEVICELIST,
     RID_DEVICE_INFO, RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICEINFO, RIDI_PREPARSEDDATA,
@@ -37,15 +38,34 @@ const USAGE_SCAN_TIME: u16 = 0x56;
 /// The finger's progress through a swipe, in steps: written by the Input thread
 /// at every report and read by whatever draws, at every frame.
 #[derive(Clone, Default)]
-pub struct Finger(Arc<AtomicU32>);
+pub struct Finger(Arc<Read>);
+
+#[derive(Default)]
+struct Read {
+    progress: AtomicU32,
+    /// An event set at every report, for a drawer that has no frames of its
+    /// own; 0 for none.
+    wake: AtomicIsize,
+}
 
 impl Finger {
     pub fn get(&self) -> f32 {
-        f32::from_bits(self.0.load(Ordering::Relaxed))
+        f32::from_bits(self.0.progress.load(Ordering::Acquire))
     }
 
     pub fn set(&self, progress: f32) {
-        self.0.store(progress.to_bits(), Ordering::Relaxed);
+        self.0.progress.store(progress.to_bits(), Ordering::Release);
+        let wake = self.0.wake.load(Ordering::Relaxed);
+        if wake != 0 {
+            // SAFETY: an event of `Previews`, which outlives the swipe; a
+            // closed one only makes the call fail.
+            let _ = unsafe { SetEvent(HANDLE(wake as *mut c_void)) };
+        }
+    }
+
+    pub(crate) fn wake(&self, event: Option<HANDLE>) {
+        let handle = event.map_or(0, |event| event.0 as isize);
+        self.0.wake.store(handle, Ordering::Relaxed);
     }
 }
 

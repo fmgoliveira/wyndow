@@ -87,6 +87,15 @@ fn focused(wm: &Wm) -> Result<Hwnd, String> {
         .ok_or_else(|| "nothing is focused".into())
 }
 
+/// Whether the overview's windows are up.
+fn overview_shown(wm: &Wm) -> bool {
+    window::enum_top_level().into_iter().any(|hwnd| {
+        window::process_id(hwnd) == wm.child.id()
+            && window::is_visible(hwnd)
+            && window::class_name(hwnd) == "wyndow.overview"
+    })
+}
+
 pub fn run() -> Result<Vec<Check>, String> {
     let test = TestWindows::new()?;
     let mut failures = 0;
@@ -215,6 +224,65 @@ pub fn run() -> Result<Vec<Check>, String> {
     let after = picture(&wm)?;
     check("not natural, up: back", displayed(&after) == first);
     check("not natural, up: settled", settled(&after));
+    drop(wm);
+
+    // Four fingers: the overview.
+    let mut wm = Wm::start_with(&config())?;
+    pause();
+    let first = displayed(&picture(&wm)?);
+    let steps: [(&str, &str, bool); 6] = [
+        (
+            "overview: a short swipe up springs back",
+            "debug-swipe 4 0 -1 60 lift",
+            false,
+        ),
+        (
+            "overview: silence springs back",
+            "debug-swipe 4 0 -10 20",
+            false,
+        ),
+        (
+            "overview: a swipe up opens",
+            "debug-swipe 4 0 -10 20 lift",
+            true,
+        ),
+        (
+            "overview: a short swipe down keeps it",
+            "debug-swipe 4 0 1 60 lift",
+            true,
+        ),
+        (
+            "overview: a swipe down closes",
+            "debug-swipe 4 0 10 20 lift",
+            false,
+        ),
+        (
+            "overview: and up opens again",
+            "debug-swipe 4 0 -10 20 lift",
+            true,
+        ),
+    ];
+    for (name, swipe, open) in steps {
+        wm.command(swipe)?;
+        pause();
+        check(name, overview_shown(&wm) == open);
+    }
+    // Core knows it is open: the command closes it.
+    wm.command("toggle-overview")?;
+    pause();
+    check(
+        "overview: toggled closed after a swipe",
+        !overview_shown(&wm),
+    );
+    // A command in the middle drops the swipe and then runs.
+    wm.command("debug-swipe 4 0 -10 20")?;
+    wm.command("focus --workspace 2")?;
+    wm.command("debug-lift")?;
+    pause();
+    let after = picture(&wm)?;
+    check("overview: a command drops the swipe", !overview_shown(&wm));
+    check("overview: and then runs", displayed(&after) != first);
+    check("overview: settled", settled(&after));
     drop(wm);
 
     // With no settle spring the jobs end at once, and the Animator leaves.

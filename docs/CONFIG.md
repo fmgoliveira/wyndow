@@ -111,7 +111,7 @@ gestures:                             # touchpad swipes that the content follows
   enabled: false                      # off: the touchpad is not read
   workspace_switch: { enabled: true, fingers: 3 }  # up and down; fingers 3 or 4
   scroll: { enabled: true, fingers: 3 }            # left and right, on a scrolling workspace
-  overview: { enabled: true, fingers: 4 }          # not built yet; not the same fingers as workspace_switch
+  overview: { enabled: true, fingers: 4 }          # up opens, down closes; not the same fingers as workspace_switch
   natural: true                       # the content moves with the fingers
 
 perf:

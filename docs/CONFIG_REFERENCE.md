@@ -502,7 +502,7 @@ theme:
 
 ## `gestures`
 
-Touchpad swipes that the content follows. `overview` is not built yet. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
+Touchpad swipes that the content follows. Needs a precision touchpad. Off by default, and then the touchpad is not read at all.
 
 ```yaml
 gestures:
@@ -518,7 +518,7 @@ gestures:
 | `enabled` | `false` | Read the touchpad for swipes |
 | `workspace_switch.enabled`, `.fingers` | `true`, `3` | Swipe up or down to change workspace, in config order, without wrapping round |
 | `scroll.enabled`, `.fingers` | `true`, `3` | Swipe left or right to move along a scrolling workspace: the strip follows the fingers, a quarter of the touchpad for one screen width, and lands on a column, which gets the focus |
-| `overview.enabled`, `.fingers` | `true`, `4` | Swipe up for the overview, down to close it |
+| `overview.enabled`, `.fingers` | `true`, `4` | Swipe up for the overview, down to close it. It zooms with the fingers |
 | `natural` | `true` | The content moves with the fingers. `false` reverses `workspace_switch` and `scroll` |
 
 `fingers` is 3 or 4. `workspace_switch` and `overview` cannot use the same number. Turn Windows' own swipes for that number off first: Settings, Bluetooth & devices, Touchpad, set the swipes to Nothing. Wyndow says so if they are on, and does not change the setting.

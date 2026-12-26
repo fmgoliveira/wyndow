@@ -13,6 +13,7 @@ use wyndow_platform::window;
 use super::Core;
 use crate::animator::Driver;
 use crate::motion::visual;
+use crate::overview;
 use crate::trace;
 
 pub(super) struct Swiping {
@@ -39,6 +40,13 @@ enum Drag {
         width: i32,
         /// The offset's direction for a positive progress.
         towards: f32,
+    },
+    /// Four fingers: up opens the overview, down closes it.
+    Overview {
+        /// It was open: the swipe closes it.
+        closing: bool,
+        /// The overview follows the fingers.
+        drawn: bool,
     },
 }
 
@@ -101,25 +109,37 @@ impl Core {
             }
             Swipe::Move { .. } => {}
             Swipe::End { progress, speed } => self.swipe_ended(progress, speed),
-            Swipe::Lost => {
-                if self.swiping.take().is_some() {
+            Swipe::Lost => match self.swiping.take().map(|swiping| swiping.drag) {
+                Some(Drag::Overview {
+                    closing,
+                    drawn: true,
+                }) => self.previews.let_go(closing, 0.0, false),
+                Some(_) => {
                     self.motion
                         .spring_back(self.model.config(), 0.0, &mut self.guard);
                 }
-            }
+                None => {}
+            },
         }
     }
 
-    /// The overview comes later.
     fn swipe_began(&mut self, gesture: Gesture, sign: f32) {
         trace::record(trace::Kind::SwipeBegin, 0);
         let began = Instant::now();
-        if gesture == Gesture::Overview || self.model.paused || self.overview.is_some() {
+        if self.model.paused {
+            return;
+        }
+        // Over the overview only its own swipe down does anything.
+        let closing = self.overview;
+        if closing.is_some() && (gesture != Gesture::Overview || sign < 0.0) {
+            return;
+        }
+        if gesture == Gesture::Overview && closing.is_none() && sign > 0.0 {
             return;
         }
         self.abort_swipe();
         self.read_cursor();
-        let Some(monitor) = self.model.monitor_at(self.model.cursor) else {
+        let Some(monitor) = closing.or_else(|| self.model.monitor_at(self.model.cursor)) else {
             return;
         };
         // Whatever still moves there, the last swipe's spring included.
@@ -138,10 +158,61 @@ impl Core {
         for hwnd in self.motion.finish_all(&windows, &mut self.guard) {
             window::close(hwnd);
         }
-        if gesture == Gesture::Scroll {
-            self.prepare_scroll(monitor, began);
-        } else {
-            self.prepare_workspace(monitor, sign, began);
+        match gesture {
+            Gesture::Workspace => self.prepare_workspace(monitor, sign, began),
+            Gesture::Scroll => self.prepare_scroll(monitor, began),
+            Gesture::Overview => self.prepare_overview(monitor, closing.is_some()),
+        }
+    }
+
+    fn prepare_overview(&mut self, monitor: MonitorId, closing: bool) {
+        let config = self.model.config().clone();
+        let wanted = match closing {
+            true => self.shown_overview.clone(),
+            false => overview::wanted(&self.model, monitor).map(|(wanted, _)| wanted),
+        };
+        let Some(wanted) = wanted else {
+            return;
+        };
+        let drawn = self.motion.enabled(&config);
+        self.swiping = Some(Swiping {
+            monitor,
+            drag: Drag::Overview { closing, drawn },
+        });
+        if drawn {
+            let catch_up = config.theme.gesture.catch_up;
+            self.previews
+                .hand_overview(wanted, self.finger.clone(), catch_up);
+        }
+    }
+
+    /// The fingers let go of the overview.
+    fn overview_let_go(
+        &mut self,
+        monitor: MonitorId,
+        closing: bool,
+        drawn: bool,
+        open: bool,
+        speed: f64,
+    ) {
+        if drawn {
+            // What Core knows of it follows what the thread that draws it does.
+            self.previews.let_go(open, speed, false);
+        }
+        if open == closing {
+            return;
+        }
+        self.overview = open.then_some(monitor);
+        self.overview_held = false;
+        self.close_after_drop = false;
+        self.overview_drag = None;
+        if drawn {
+            let (wanted, board) = self
+                .overview
+                .and_then(|monitor| overview::wanted(&self.model, monitor))
+                .unzip();
+            self.shown_overview = wanted;
+            self.overview_board = board;
         }
     }
 
@@ -262,6 +333,14 @@ impl Core {
         let config = self.model.config().clone();
         let tokens = &config.theme.gesture;
         match swiping.drag {
+            Drag::Overview { closing, drawn } => {
+                // Up, a negative progress, opens.
+                let way = if closing { 1.0 } else { -1.0 };
+                let through = finishes(progress, speed, tokens.commit, tokens.flick)
+                    && progress.signum() == way;
+                let open = through != closing;
+                self.overview_let_go(swiping.monitor, closing, drawn, open, f64::from(-speed));
+            }
             Drag::Workspace { sign, target } => {
                 let along = f64::from(speed * sign);
                 let through = finishes(progress, speed, tokens.commit, tokens.flick)
@@ -314,8 +393,13 @@ impl Core {
 
     /// Drops a swipe under way, as if it had not happened.
     pub(super) fn abort_swipe(&mut self) {
-        if self.swiping.take().is_some() {
-            self.motion.abort_drive(&mut self.guard);
+        match self.swiping.take().map(|swiping| swiping.drag) {
+            Some(Drag::Overview {
+                closing,
+                drawn: true,
+            }) => self.previews.let_go(closing, 0.0, true),
+            Some(_) => self.motion.abort_drive(&mut self.guard),
+            None => {}
         }
     }
 

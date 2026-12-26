@@ -7,7 +7,7 @@
 
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
@@ -28,6 +28,7 @@ use crate::dwm::{self, Corner};
 use crate::overlay::Overlay;
 use crate::overview_pointer::{self as pointer, Drag, Parts};
 use crate::thumbnail::Thumbnail;
+use crate::touchpad::Finger;
 use crate::window::{self, Hwnd};
 
 pub type Rgb = (u8, u8, u8);
@@ -361,19 +362,107 @@ impl Zoom {
         }
     }
 
-    /// Moves between `from` and `to` of the way open, a frame at a time. It
-    /// holds this thread for the few hundred milliseconds that takes.
-    fn travel(&self, motion: Motion, from: f64, to: f64) {
+    /// Moves from `from` to `to` of the way open, a frame at a time, setting
+    /// off at `speed` of the way a second. It holds this thread for the few
+    /// hundred milliseconds that takes.
+    fn travel(&self, motion: Motion, from: f64, to: f64, speed: f64) {
         /// Progress in units a spring's rest threshold suits.
         const WHOLE: f64 = 1000.0;
         let period = composition::frame_period();
         let epoch = Instant::now();
-        let mut timeline = Timeline::new(motion, [from * WHOLE], [to * WHOLE], 0.5, 0.0);
+        let mut timeline = Timeline::new(motion, [from * WHOLE], [from * WHOLE], 0.5, 0.0);
+        timeline.release(motion, [to * WHOLE], [speed * WHOLE], 0.0);
         while !timeline.done() {
             composition::flush();
             let [value] = timeline.sample(epoch.elapsed().as_secs_f64(), period);
             self.frame(value / WHOLE);
         }
+    }
+}
+
+/// The overview the fingers are opening or closing (T52).
+pub(crate) struct Hand {
+    zoom: Zoom,
+    /// Under the zoom, over the screen as it was.
+    backdrop: Pane,
+    wanted: Overview,
+    finger: Finger,
+    /// How far open it was: 0 or 1.
+    base: f64,
+    shown: f64,
+    catch_up: Duration,
+    last: Instant,
+}
+
+impl Hand {
+    /// Takes over the `open` overview to close it, or starts one.
+    pub(crate) fn begin(
+        open: Option<Open>,
+        wanted: &Overview,
+        finger: Finger,
+        catch_up: Duration,
+    ) -> Option<Hand> {
+        pointer::reset(Rect::default());
+        let zoom = Zoom::new(wanted)?;
+        let base = if open.is_some() { 1.0 } else { 0.0 };
+        zoom.frame(base);
+        composition::flush();
+        let backdrop = match open {
+            // Its panes go, unseen under the zoom.
+            Some(open) => open.backdrop,
+            None => backdrop(wanted, Some(zoom.overlay.window))?,
+        };
+        let mut hand = Hand {
+            zoom,
+            backdrop,
+            wanted: wanted.clone(),
+            finger,
+            base,
+            shown: base,
+            catch_up,
+            last: Instant::now(),
+        };
+        hand.frame();
+        Some(hand)
+    }
+
+    /// Draws it where the fingers are: up opens, down closes. Late, it catches
+    /// up rather than jumps.
+    pub(crate) fn frame(&mut self) {
+        let target = (self.base - f64::from(self.finger.get())).clamp(0.0, 1.0);
+        let now = Instant::now();
+        let tau = self.catch_up.as_secs_f64();
+        let elapsed = now.duration_since(self.last).as_secs_f64();
+        self.last = now;
+        let part = if tau > 0.0 {
+            1.0 - (-elapsed / tau).exp()
+        } else {
+            1.0
+        };
+        self.shown += (target - self.shown) * part;
+        self.zoom.frame(self.shown);
+    }
+
+    /// Ends it open or closed, along its motion, or at once when `instant`.
+    pub(crate) fn let_go(self, open: bool, speed: f64, instant: bool) -> Option<Open> {
+        let (motion, to) = if open {
+            (self.wanted.opening, 1.0)
+        } else {
+            (self.wanted.closing, 0.0)
+        };
+        if let Some(motion) = motion.filter(|_| !instant) {
+            self.zoom.travel(motion, self.shown, to, speed);
+        }
+        if !open {
+            drop(self.backdrop);
+            composition::flush();
+            return None;
+        }
+        pointer::reset(self.wanted.area);
+        let panes = panes(&self.wanted);
+        composition::flush();
+        drop(self.zoom);
+        Some(panes.open(&self.wanted, self.backdrop))
     }
 }
 
@@ -395,7 +484,7 @@ pub(crate) fn apply(
                 zoom.frame(1.0);
                 composition::flush();
                 drop(open.panes);
-                zoom.travel(motion, 1.0, 0.0);
+                zoom.travel(motion, 1.0, 0.0, 0.0);
                 // Now like the screen itself: the backdrop first.
                 drop(open.backdrop);
                 composition::flush();
@@ -416,7 +505,7 @@ pub(crate) fn apply(
         composition::flush();
         // Under the zoom, which covers the screen as it was.
         let backdrop = backdrop(wanted, Some(zoom.overlay.window))?;
-        zoom.travel(motion, 0.0, 1.0);
+        zoom.travel(motion, 0.0, 1.0, 0.0);
         let panes = panes(wanted);
         composition::flush();
         drop(zoom);
