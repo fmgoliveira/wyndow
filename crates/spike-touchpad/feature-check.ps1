@@ -16,7 +16,7 @@ param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\..\target\release\wyndow.exe'),
     [string]$Usual = (Join-Path $env:LOCALAPPDATA 'Programs\Wyndow\wyndow.exe'),
     [string]$Config = (Join-Path $env:USERPROFILE '.config\wyndow\config.yaml'),
-    [string]$Out = (Join-Path (Get-Location) 'gestures-results.txt')
+    [string]$Out = (Join-Path (Get-Location) $(if ($CpuOnly) { 'gestures-cpu.txt' } else { 'gestures-results.txt' }))
 )
 $ErrorActionPreference = 'Stop'
 $invariant = [cultureinfo]::InvariantCulture
