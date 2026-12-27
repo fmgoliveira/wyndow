@@ -22,7 +22,7 @@ Wyndow started as a replacement for GlazeWM on its author's own PC, and tries to
 > [!IMPORTANT]
 > **Wyndow is a personal project.** Its releases are stable and meant for daily use, and [what you build on them keeps working within 1.x](docs/STABILITY.md). Still, it is made by one person for their own PC and tested mainly on one laptop. It comes as is, without warranty or guaranteed support: read [Known limitations](#known-limitations) before relying on it.
 
-https://github.com/user-attachments/assets/261a8ca3-48ab-47b4-85fb-5e63e1a48c1f
+https://github.com/user-attachments/assets/31652ef2-818e-4f82-af06-bf7b17c6e6c5
 
 ## Features
 
