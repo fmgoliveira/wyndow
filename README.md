@@ -185,7 +185,11 @@ The program is `target\release\wyndow.exe`, a single file you can copy anywhere.
 - **Installed with the installer:** uninstall **Wyndow** from Settings, Apps. It exits Wyndow and removes the program, its `PATH` entry and its Start with Windows setting.
 - **Built from source:** turn off **Start with Windows** in the tray menu, choose **Exit**, then delete `wyndow.exe`.
 
-Either way the config stays in `%USERPROFILE%\.config\wyndow` and the log in `%LOCALAPPDATA%\wyndow`.
+Either way the config stays in `%USERPROFILE%\.config\wyndow` and the log in `%LOCALAPPDATA%\wyndow`. Delete both folders to remove everything.
+
+## Privacy
+
+Wyndow has no telemetry and sends nothing over the internet. The [privacy policy](PRIVACY.md) says what it reads, logs and stores on your PC.
 
 ## Contributing
 
